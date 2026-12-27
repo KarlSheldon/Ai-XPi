@@ -1001,12 +1001,16 @@ bool m68060_was_explicit_poweroff(void) {
 }
 
 static bool pv_is_qemu_tcg(void) {
+#if defined(__x86_64__) || defined(_M_X64)
     uint32_t eax = 1U, ebx = 0, ecx = 0, edx = 0;
     __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
     if (!(ecx & (1U << 31))) return false;
     eax = 0x40000000U; ebx = ecx = edx = 0;
     __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
     return (ebx == 0x54474354U && ecx == 0x43544743U && edx == 0x47435447U);
+#else
+    return false;
+#endif
 }
 
 /* PV_HMEM backend: 2 MiB chunks from the ukernel high-memory pool (identity mapped) */
@@ -1148,7 +1152,7 @@ void m68060_boot_and_run(const BootInfo *bi) {
         }
         if (g_cpu.stopped && g_cpu.pending_irq == 0) {
             /* Wake on serial RX or HID event */
-            __asm__ volatile("hlt");
+            cpu_halt();
         }
     }
 }

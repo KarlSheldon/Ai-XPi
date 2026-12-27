@@ -15,7 +15,11 @@ typedef uint64_t EFI_PHYSICAL_ADDRESS;
 typedef uint64_t EFI_VIRTUAL_ADDRESS;
 typedef uint64_t EFI_LBA;
 
+#if defined(__aarch64__)
+#define EFIAPI
+#else
 #define EFIAPI __attribute__((ms_abi))
+#endif
 
 #define EFI_SUCCESS              0ULL
 #define EFI_ERROR_BIT            (1ULL << 63)
@@ -245,5 +249,7 @@ static const EFI_GUID gEfiAcpi20TableGuid =
     {0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}};
 static const EFI_GUID gEfiAcpi10TableGuid =
     {0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}};
+static const EFI_GUID gEfiDtbTableGuid =
+    {0xb1b621d5, 0xf19c, 0x41a5, {0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0}};
 
 #endif /* AMIGAOS68K_EFI_TYPES_H */

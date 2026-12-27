@@ -7,6 +7,7 @@
 #include "bootinfo.h"
 
 /* Compiler / asm helpers */
+#if defined(__x86_64__)
 static inline void outb(uint16_t port, uint8_t val) {
     __asm__ volatile("outb %0, %1" : : "a"(val), "Nd"(port));
 }
@@ -66,6 +67,36 @@ static inline void irq_restore(uint64_t f) {
 }
 static inline void cpu_pause(void) { __asm__ volatile("pause"); }
 static inline void cpu_halt(void)  { __asm__ volatile("hlt"); }
+#elif defined(__aarch64__)
+static inline void outb(uint16_t port, uint8_t val) { (void)port; (void)val; }
+static inline uint8_t inb(uint16_t port) { (void)port; return 0xFFU; }
+static inline void outw(uint16_t port, uint16_t val) { (void)port; (void)val; }
+static inline uint16_t inw(uint16_t port) { (void)port; return 0xFFFFU; }
+static inline void outl(uint16_t port, uint32_t val) { (void)port; (void)val; }
+static inline uint32_t inl(uint16_t port) { (void)port; return 0xFFFFFFFFU; }
+static inline void io_wait(void) { __asm__ volatile("yield"); }
+static inline uint64_t rdmsr(uint32_t msr) { (void)msr; return 0; }
+static inline void wrmsr(uint32_t msr, uint64_t val) { (void)msr; (void)val; }
+static inline uint64_t read_cr3(void) {
+    uint64_t v; __asm__ volatile("mrs %0, ttbr0_el1" : "=r"(v)); return v;
+}
+static inline void write_cr3(uint64_t val) {
+    __asm__ volatile("msr ttbr0_el1, %0\n\tisb" : : "r"(val) : "memory");
+}
+static inline void irq_disable(void) { __asm__ volatile("msr daifset, #2" : : : "memory"); }
+static inline void irq_enable(void)  { __asm__ volatile("msr daifclr, #2" : : : "memory"); }
+static inline uint64_t irq_save(void) {
+    uint64_t f; __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(f) : : "memory"); return f;
+}
+static inline void irq_restore(uint64_t f) {
+    __asm__ volatile("msr daif, %0" : : "r"(f) : "memory");
+}
+static inline void cpu_pause(void) { __asm__ volatile("yield"); }
+void arch_idle_pause(void);
+static inline void cpu_halt(void)  { arch_idle_pause(); }
+bool arch_is_rpi5(void);
+const char *arch_soc_name(void);
+#endif
 
 /* Spinlock */
 typedef struct { volatile uint32_t lock; } spinlock_t;
