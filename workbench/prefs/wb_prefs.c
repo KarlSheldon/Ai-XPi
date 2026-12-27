@@ -4625,6 +4625,9 @@ void wb_app_aminetsearch(const char *arg)  { wb_launch_aw_app("/usr/bin/aminetse
 void wb_app_aixdev(const char *arg)        { wb_launch_aw_app("/usr/bin/aixdev", arg); }
 void wb_app_aixasm(const char *arg)        { wb_launch_aw_app("/usr/bin/aixasm", arg); }
 void wb_app_aixhelp(const char *arg)       { wb_launch_aw_app("/usr/bin/aixhelp", arg); }
+void wb_app_boingball(const char *arg)     { wb_launch_aw_app("/usr/bin/boingball", arg); }
+void wb_app_bobsdemo(const char *arg)      { wb_launch_aw_app("/usr/bin/bobsdemo", arg); }
+void wb_app_pascalsprites(const char *arg) { wb_launch_aw_app("/usr/bin/pascalsprites", arg); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4640,6 +4643,9 @@ int cmd_aminetsearch(const char *args)  { return exec_any_binary("/usr/bin/amine
 int cmd_aixdev(const char *args)        { return exec_any_binary("/usr/bin/aixdev", (args && args[0]) ? args : ""); }
 int cmd_aixasm(const char *args)        { return exec_any_binary("/usr/bin/aixasm", (args && args[0]) ? args : ""); }
 int cmd_aixhelp(const char *args)       { return exec_any_binary("/usr/bin/aixhelp", (args && args[0]) ? args : ""); }
+int cmd_boingball(const char *args)     { return exec_any_binary("/usr/bin/boingball", (args && args[0]) ? args : ""); }
+int cmd_bobsdemo(const char *args)      { return exec_any_binary("/usr/bin/bobsdemo", (args && args[0]) ? args : ""); }
+int cmd_pascalsprites(const char *args) { return exec_any_binary("/usr/bin/pascalsprites", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4655,6 +4661,9 @@ void wb_app_aminetsearch(const char *arg)  { (void)arg; }
 void wb_app_aixdev(const char *arg)        { (void)arg; }
 void wb_app_aixasm(const char *arg)        { (void)arg; }
 void wb_app_aixhelp(const char *arg)       { (void)arg; }
+void wb_app_boingball(const char *arg)     { (void)arg; }
+void wb_app_bobsdemo(const char *arg)      { (void)arg; }
+void wb_app_pascalsprites(const char *arg) { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */

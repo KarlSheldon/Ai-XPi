@@ -1199,7 +1199,57 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(aixasm_m68k ALL DEPENDS ${AIXASM_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN})
+        set(BOINGBALL_BIN ${CMAKE_BINARY_DIR}/boingball)
+        add_custom_command(
+            OUTPUT ${BOINGBALL_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/demos/boingball.c ${NDK_LIBAMIGA_ELF}
+                    -o ${BOINGBALL_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${BOINGBALL_BIN} ${BOINGBALL_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${BOINGBALL_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/demos/boingball.c ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(boingball_m68k ALL DEPENDS ${BOINGBALL_BIN})
+
+        set(BOBSDEMO_BIN ${CMAKE_BINARY_DIR}/bobsdemo)
+        add_custom_command(
+            OUTPUT ${BOBSDEMO_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/demos/bobsdemo.c ${NDK_LIBAMIGA_ELF}
+                    -o ${BOBSDEMO_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${BOBSDEMO_BIN} ${BOBSDEMO_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${BOBSDEMO_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/demos/bobsdemo.c ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(bobsdemo_m68k ALL DEPENDS ${BOBSDEMO_BIN})
+
+        set(PASCALSPRITES_BIN ${CMAKE_BINARY_DIR}/pascalsprites)
+        set(BP7_STAGE_DIR ${CMAKE_BINARY_DIR}/bp7_host_stage)
+        add_custom_command(
+            OUTPUT ${PASCALSPRITES_BIN}
+            COMMAND ${CMAKE_COMMAND} -E rm -rf ${BP7_STAGE_DIR}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${BP7_STAGE_DIR}/lib
+            COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/pascal/units ${BP7_STAGE_DIR}/units
+            COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/pascal/include ${BP7_STAGE_DIR}/include
+            COMMAND ${CMAKE_COMMAND} -E copy ${BP7_RTL_POSIX} ${BP7_SDK_POSIX} ${BP7_STAGE_DIR}/lib/
+            COMMAND $<TARGET_FILE:bpc_host>
+                    --bp7=${BP7_STAGE_DIR}
+                    --ndk=${CMAKE_BINARY_DIR}/ndk_stage
+                    --sysroot=${AW_SYSROOT}
+                    --as=/usr/bin/m68k-linux-gnu-as
+                    --ld=/usr/bin/m68k-linux-gnu-ld
+                    --elf2hunk=${CMAKE_BINARY_DIR}/elf2hunk
+                    -Mtp -Tposix
+                    ${CMAKE_SOURCE_DIR}/pascal/examples/pascal_sprite_demo.pas
+                    -o ${PASCALSPRITES_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${PASCALSPRITES_BIN} ${PASCALSPRITES_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${PASCALSPRITES_BIN}.unstripped
+            DEPENDS bpc_host ${BP7_RTL_POSIX} ${BP7_SDK_POSIX} ${NDK_STAMP}
+                    ${CMAKE_SOURCE_DIR}/pascal/examples/pascal_sprite_demo.pas
+        )
+        add_custom_target(pascalsprites_m68k ALL DEPENDS ${PASCALSPRITES_BIN})
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")

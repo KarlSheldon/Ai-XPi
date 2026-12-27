@@ -1022,7 +1022,7 @@ static void populate_desktop_icons(void) {
     add_desk_icon("Trashcan", "SYS:Trashcan", WBGARBAGE, 24, trash_y);
 
     WORD ry = 34;
-    static const struct { const char *lbl; const char *path; int wt; } right_icons[8] = {
+    static const struct { const char *lbl; const char *path; int wt; } right_icons[9] = {
         { "Shell",      "SYS:System/Shell",                WBTOOL },
         { "AmigaWeb",   "SYS:Tools/AmigaWeb",              WBTOOL },
         { "FontViewer", "SYS:Tools/FontViewer",            WBTOOL },
@@ -1031,8 +1031,9 @@ static void populate_desktop_icons(void) {
         { "Calculator", "SYS:Tools/Calculator",            WBTOOL },
         { "Exchange",   "SYS:Tools/Commodities/Exchange",  WBTOOL },
         { "Welcome",    "SYS:Samples/welcome.guide",       WBPROJECT },
+        { "Demos",      "SYS:Demos",                       WBDRAWER },
     };
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         if (ry + 56 > sh && i > 0) {
             ry = 34;
             rx = (WORD)(rx - 86);
@@ -1418,6 +1419,9 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "AiXDev") == 0) { wb_app_aixdev(NULL); return; }
     if (wb_stricmp(base, "AiXAsm") == 0) { wb_app_aixasm(NULL); return; }
     if (wb_stricmp(base, "AiXHelp") == 0) { wb_app_aixhelp(NULL); return; }
+    if (wb_stricmp(base, "BoingBall") == 0) { wb_app_boingball(NULL); return; }
+    if (wb_stricmp(base, "BobsDemo") == 0) { wb_app_bobsdemo(NULL); return; }
+    if (wb_stricmp(base, "PascalSprites") == 0) { wb_app_pascalsprites(NULL); return; }
     if (wb_stricmp(base, "PrintPreview") == 0) { wb_app_print_preview(NULL, NULL, NULL, 0, 0); return; }
     if (wb_stricmp(base, "Overscan") == 0) { wb_app_prefs_overscan(); return; }
     if (wb_stricmp(base, "Sound") == 0) { wb_app_prefs_sound(); return; }
@@ -1608,6 +1612,9 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "AiXHelp") == 0) { wb_app_aixhelp(arg); return; }
     if (wb_stricmp(app_name, "AmiDock") == 0) { wb_app_amidock(arg); return; }
     if (wb_stricmp(app_name, "SysSpeed") == 0) { wb_app_sysspeed(arg); return; }
+    if (wb_stricmp(app_name, "BoingBall") == 0) { wb_app_boingball(arg); return; }
+    if (wb_stricmp(app_name, "BobsDemo") == 0) { wb_app_bobsdemo(arg); return; }
+    if (wb_stricmp(app_name, "PascalSprites") == 0) { wb_app_pascalsprites(arg); return; }
     if (wb_stricmp(app_name, "BP7IDE") == 0 || wb_stricmp(app_name, "BP") == 0) { wb_app_bp7ide(arg); return; }
     if (wb_stricmp(app_name, "DiskDoctor") == 0) { wb_app_diskdoctor(arg); return; }
     if (wb_stricmp(app_name, "FastMemFirst") == 0) { wb_app_fastmemfirst(); return; }
@@ -2124,6 +2131,13 @@ static const struct NewMenu g_wb_newmenu[] = {
     { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"AmigaPDF Viewer...", NULL, 0, 0, NULL },
     { NM_ITEM,  0, (STRPTR)"About Ai XBench 64 v0.7", NULL, 0, 0, NULL },
+
+    { NM_TITLE, 0, (STRPTR)"Demos", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Boing Ball Demo...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"BOBs & Blitter Demo...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Pascal Sprite Demo...", NULL, 0, 0, NULL },
+    { NM_ITEM,  0, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM,  0, (STRPTR)"Open SYS:Demos Drawer", NULL, 0, 0, NULL },
     { NM_END, 0, NULL, NULL, 0, 0, NULL }
 };
 
@@ -2350,6 +2364,11 @@ void wb_handle_menu_pick(UWORD code) {
         else if (it == 5) wb_app_aixhelp("--manual custom-libs");
         else if (it == 7) wb_app_amigapdf(NULL);
         else if (it == 8) open_about_dialog();
+    } else if (m == 7) { /* Demos */
+        if (it == 0) wb_app_boingball(NULL);
+        else if (it == 1) wb_app_bobsdemo(NULL);
+        else if (it == 2) wb_app_pascalsprites(NULL);
+        else if (it == 4) wb_desktop_open_drawer("SYS:Demos");
     }
 }
 

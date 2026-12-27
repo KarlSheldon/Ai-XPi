@@ -142,14 +142,28 @@ void bp7_g2d_grad_rect(uint32_t buf_ptr, int32_t dw, int32_t dh,
     if (!buf_ptr || rw <= 0 || rh <= 0) return;
     uint32_t *d = (uint32_t *)(uintptr_t)buf_ptr;
     int32_t span = vertical ? (rh > 1 ? rh - 1 : 1) : (rw > 1 ? rw - 1 : 1);
-    for (int32_t py = 0; py < rh; py++) {
-        int32_t yy = y + py;
-        if (yy < 0 || yy >= dh) continue;
+    if (vertical) {
+        for (int32_t py = 0; py < rh; py++) {
+            int32_t yy = y + py;
+            if (yy < 0 || yy >= dh) continue;
+            uint32_t t = (uint32_t)(py * 255 / span);
+            uint32_t col = bp7sdk_lerp_argb(c0, c1, t);
+            uint32_t *row = d + (uint32_t)yy * (uint32_t)dw;
+            for (int32_t px = 0; px < rw; px++) {
+                int32_t xx = x + px;
+                if (xx >= 0 && xx < dw) row[xx] = col;
+            }
+        }
+    } else {
         for (int32_t px = 0; px < rw; px++) {
             int32_t xx = x + px;
             if (xx < 0 || xx >= dw) continue;
-            uint32_t t = (uint32_t)((vertical ? py : px) * 255 / span);
-            d[(uint32_t)yy * (uint32_t)dw + (uint32_t)xx] = bp7sdk_lerp_argb(c0, c1, t);
+            uint32_t t = (uint32_t)(px * 255 / span);
+            uint32_t col = bp7sdk_lerp_argb(c0, c1, t);
+            for (int32_t py = 0; py < rh; py++) {
+                int32_t yy = y + py;
+                if (yy >= 0 && yy < dh) d[(uint32_t)yy * (uint32_t)dw + (uint32_t)xx] = col;
+            }
         }
     }
 }

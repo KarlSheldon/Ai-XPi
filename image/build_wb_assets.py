@@ -3093,6 +3093,7 @@ def main():
         ("NDK", (200,160,50)), ("MUI", (105,75,180)), ("MUI/Libs", (100,105,165)),
         ("MUI/Libs/mui", (120,85,185)), ("MUI/Demos", (75,145,195)), ("MUI/Docs", (205,165,65)),
         ("Documentation", (45,110,175)), ("Documentation/PDF", (190,55,55)),
+        ("Demos", (215,65,65)),
     ]
     for d, col in drawer_defs:
         wt = 5 if d == "Trashcan" else 2
@@ -3140,6 +3141,9 @@ def main():
         ],
         "MUI": [
             ("MUI",(105,75,180)), ("PSI",(85,125,195)),
+        ],
+        "Demos": [
+            ("BoingBall",(220,45,45)), ("BobsDemo",(55,165,225)), ("PascalSprites",(85,190,95)),
         ],
     }
     app_tooltypes = {
