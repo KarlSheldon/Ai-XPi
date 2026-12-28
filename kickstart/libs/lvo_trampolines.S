@@ -895,6 +895,17 @@ k68_call_hook_abi:
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
 
+/* Amiga Hook Register ABI (a0=hook/IClass, a2=object, a1=msg) -> C ABI (cl, obj, msg) */
+.global boopsi_c_hook_entry
+boopsi_c_hook_entry:
+    move.l  %a1, -(%sp)     /* msg */
+    move.l  %a2, -(%sp)     /* obj */
+    move.l  %a0, -(%sp)     /* cl (== &cl->cl_Dispatcher) */
+    move.l  12(%a0), %a0    /* hook->h_SubEntry (C dispatcher fn) */
+    jsr     (%a0)
+    lea     12(%sp), %sp
+    rts
+
 /* ==================== Additional graphics.library RTG/Blit LVOs ==================== */
 LVO10 lvo2_gfx_bltbm,    BltBitMapMask,      %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %d6, %d7
 LVO3 lvo2_gfx_writepx,   WritePixel,         %a1, %d0, %d1

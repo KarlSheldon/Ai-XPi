@@ -93,7 +93,7 @@ static int nvme_io_rw(nvme_ctrl_t *c, bool is_write, uint64_t lba, uint32_t coun
     uint32_t done = 0;
     uint8_t *p = (uint8_t *)buf;
     uint32_t sec_sz = c->blk.sector_size ? c->blk.sector_size : 512U;
-    uint32_t max_chunk = 65536U / sec_sz; /* safe for both 512B and 4Kn M.2 SSDs */
+    uint32_t max_chunk = 262144U / sec_sz; /* 256 KiB per NVMe command (64 PRP pages) */
     if (max_chunk == 0) max_chunk = 1U;
     while (done < count) {
         uint32_t chunk = count - done;
@@ -203,10 +203,10 @@ static void nvme_probe_one(const pci_dev_t *d) {
     c->acq = (nvme_cqe_t *)dma_alloc_coherent(4096, &c->acq_phys);
     c->isq = (nvme_sqe_t *)dma_alloc_coherent(4096, &c->isq_phys);
     c->icq = (nvme_cqe_t *)dma_alloc_coherent(4096, &c->icq_phys);
-    c->dma_buf = (uint8_t *)dma_alloc_coherent(65536, &c->dma_phys);
+    c->dma_buf = (uint8_t *)dma_alloc_coherent(262144U, &c->dma_phys);
     c->prp_list = (uint64_t *)dma_alloc_coherent(4096, &c->prp_list_phys);
     if (!c->asq || !c->acq || !c->isq || !c->icq || !c->dma_buf || !c->prp_list) return;
-    for (int i = 0; i < 15; i++) c->prp_list[i] = c->dma_phys + (uint64_t)(i + 1) * 4096ULL;
+    for (int i = 0; i < 63; i++) c->prp_list[i] = c->dma_phys + (uint64_t)(i + 1) * 4096ULL;
     c->acq_phase = 1;
     c->icq_phase = 1;
 

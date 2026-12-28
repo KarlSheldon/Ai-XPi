@@ -266,6 +266,8 @@ uint32_t fb_width(void);
 uint32_t fb_height(void);
 uint32_t fb_pitch(void);
 uint32_t *fb_ptr(void);
+uint32_t *fb_shadow_ptr(void);
+void fb_shadow_init(void);
 uint32_t fb_format(void);
 uint64_t fb_phys(void);
 uint64_t fb_size(void);

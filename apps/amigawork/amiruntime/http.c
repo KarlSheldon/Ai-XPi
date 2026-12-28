@@ -5,8 +5,15 @@
 
 static int valid_method(const char *method)
 {
-    return method && (!strcmp(method, "GET") || !strcmp(method, "POST") ||
+    return method && (!strcmp(method, "GET") || !strcmp(method, "HEAD") ||
+                      !strcmp(method, "POST") || !strcmp(method, "PUT") ||
                       !strcmp(method, "PATCH") || !strcmp(method, "DELETE"));
+}
+
+int ah_is_redirect(unsigned status)
+{
+    return status == 301U || status == 302U || status == 303U ||
+           status == 307U || status == 308U;
 }
 
 static void *ami_memdup(const void *src, size_t size)
@@ -29,7 +36,7 @@ static int build_request(ah_operation *op)
     op->request = (char *)malloc(capacity);
     if (!op->request) return 0;
     length = snprintf(op->request, capacity,
-                      "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: AmiRuntime/1.0\r\n"
+                      "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: AmiRuntime/2.0\r\n"
                       "Connection: close\r\nContent-Length: %lu\r\n\r\n",
                       op->method, op->url.path, host, (unsigned long)op->body_size);
     if (length < 0 || (size_t)length >= capacity) return 0;
@@ -64,6 +71,7 @@ static int request_common(ah_operation *op, const ami_transport *io, const char 
             goto memory_error;
         }
     } else if (!ahp_init(&op->parser, AH_HEADER_LIMIT, AH_BODY_LIMIT)) goto memory_error;
+    op->parser.is_head = (strcmp(method, "HEAD") == 0);
     op->parser_ready = 1;
     op->state = AH_RESOLVE;
     return 1;
@@ -157,7 +165,7 @@ int ah_poll(ah_operation *op)
             return write_part(op, (const unsigned char *)op->body, op->body_size,
                               &op->body_offset, AH_READ);
         case AH_READ: {
-            unsigned char buffer[4096];
+            unsigned char buffer[16384];
             ahp_result parsed;
             status = op->io->read(op->io->context, buffer, sizeof(buffer));
             if (status == AMI_WANT_READ || status == AMI_WANT_WRITE || status == AMI_PENDING) {

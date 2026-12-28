@@ -1071,40 +1071,34 @@ void exec_init_struct(const uint8_t *initTable, uint8_t *memory, ULONG size) {
     if (!initTable || !memory) return;
     if (size) k68_memset(memory, 0, size);
     const uint8_t *p = initTable;
+    ULONG off = 0;
     while (*p != 0x00U) {
         uint8_t cmd = *p++;
         uint8_t dest_mode = (cmd >> 6) & 3U;
         uint8_t type = (cmd >> 4) & 3U;
         ULONG count = (cmd & 0x0FU) + 1U;
         ULONG unit = (type == 0) ? 4U : ((type == 1) ? 2U : 1U);
-        ULONG off = 0;
-        if (dest_mode == 2U || dest_mode == 3U) {
+        if (dest_mode == 2U) {
             off = *p++;
-            if (dest_mode == 3U) {
-                off = (off << 16) | ((ULONG)p[0] << 8) | (ULONG)p[1];
-                p += 2;
-            }
             if ((uintptr_t)p & 1U) p++;
-        } else if (dest_mode == 1U) {
-            if ((uintptr_t)p & 1U) p++;
-            off = ((ULONG)p[0] << 8) | (ULONG)p[1];
-            p += 2;
-        } else {
-            off = *p++;
+        } else if (dest_mode == 3U) {
+            off = ((ULONG)p[0] << 16) | ((ULONG)p[1] << 8) | (ULONG)p[2];
+            p += 3;
             if ((uintptr_t)p & 1U) p++;
         }
-        if (dest_mode == 0U || dest_mode == 2U) {
-            for (ULONG i = 0; i < count; i++) {
-                k68_memcpy(memory + off, p, unit);
-                off += unit;
-                p += unit;
-            }
-        } else {
+        /* dest_mode 0: sequential from running off; dest_mode 1: repeat 1 value from running off */
+        if (dest_mode == 1U) {
             for (ULONG i = 0; i < count; i++) {
                 k68_memcpy(memory + off, p, unit);
                 off += unit;
             }
             p += unit;
+        } else {
+            for (ULONG i = 0; i < count; i++) {
+                k68_memcpy(memory + off, p, unit);
+                off += unit;
+                p += unit;
+            }
         }
         if ((uintptr_t)p & 1U) p++;
     }
@@ -1170,6 +1164,7 @@ struct Library *exec_make_library(const void *funcInit, const uint8_t *structIni
     lib->lib_PosSize = (UWORD)pos_sz;
     if (structInit) exec_init_struct(structInit, (uint8_t *)lib, pos_sz);
     k68_pflusha_asm();
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
     if (libInit) {
         lib = (struct Library *)k68_call_lib_init(libInit, (uint32_t)(uintptr_t)lib,
                                                   (void *)(uintptr_t)segList, (void *)g_sysbase);
@@ -1349,7 +1344,10 @@ ULONG exec_type_of_mem(CONST_APTR addr) {
     return 0;
 }
 
-void  exec_cache_clear_u(void) { k68_pflusha_asm(); }
+void  exec_cache_clear_u(void) {
+    k68_pflusha_asm();
+    pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+}
 ULONG exec_cache_control(ULONG bits, ULONG mask) { (void)bits; (void)mask; return 0x00008001U; }
 
 /* ==================== Exec Message Ports & IORequests ==================== */
@@ -1559,6 +1557,18 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
     }
     if (k68_stricmp(lookup, "ahi.device") == 0) {
         if (ahi_dev_open(unitNum, ior, flags) != 0) return -1;
+    } else if (k68_stricmp(lookup, "audio.device") == 0) {
+        ior->io_Device = dev;
+        ior->io_Error = 0;
+        ior->io_Unit = (struct Unit *)(uintptr_t)unitNum;
+        if (ior->io_Message.mn_Length >= 42U && fs_rd32be(((const UBYTE *)ior) + 38) != 0U) {
+            ior->io_Command = 32U; /* ADCMD_ALLOCATE */
+            LONG arc = sys_dev_dispatch("audio.device", ior);
+            if (arc != 0) {
+                ior->io_Device = (struct Device *)(uintptr_t)0xFFFFFFFFUL;
+                return arc;
+            }
+        }
     } else {
         ior->io_Unit = (struct Unit *)(uintptr_t)unitNum;
         ior->io_Error = 0;
@@ -1930,6 +1940,9 @@ void exec_sync_lib_bases(struct Window *act_win, struct Screen *act_scr,
         fs_wr16be(g_gfx_base_ptr + 218, gw);      /* NormalDisplayColumns */
         fs_wr16be(g_gfx_base_ptr + 220, 1142U);   /* NormalDPMX (dots/meter, standard PAL) */
         fs_wr16be(g_gfx_base_ptr + 222, 1200U);   /* NormalDPMY (dots/meter, standard PAL) */
+        g_gfx_base_ptr[236] = 0x0FU;              /* ChipRevBits0: BIG_BLITS|HR_AGNUS|HR_DENISE|AA_ALICE (AGA) */
+        g_gfx_base_ptr[237] = 0x0FU;              /* ChipRevBits */
+        g_gfx_base_ptr[238] = 0x03U;              /* MemType: BANDWIDTH_4X */
     }
 }
 
@@ -1939,6 +1952,7 @@ static struct Library *alloc_lib_with_lvos(const char *name, UWORD ver, UWORD re
     if (k68_stricmp(name, "intuition.library") == 0)     pos_sz = 96;
     else if (k68_stricmp(name, "graphics.library") == 0) pos_sz = 512;
     else if (k68_stricmp(name, "dos.library") == 0)      pos_sz = 96;
+    else if (k68_stricmp(name, "reqtools.library") == 0) pos_sz = 96;
     uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz + 64, MEMF_PUBLIC | MEMF_CLEAR);
     if (!raw) return NULL;
     struct Library *lib = (struct Library *)(raw + neg_sz);
@@ -3161,29 +3175,34 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
     }
     if (!n) {
         /* ramlib-style on-demand loader for genuine Hunk .library / .mcc / .class files */
-        char probes[13][128];
-        k68_snprintf(probes[0],  sizeof(probes[0]),  "LIBS:%s", lookup);
-        k68_snprintf(probes[1],  sizeof(probes[1]),  "LIBS:Compressors/%s", base);
-        k68_snprintf(probes[2],  sizeof(probes[2]),  "MUI:Libs/%s", lookup);
-        k68_snprintf(probes[3],  sizeof(probes[3]),  "MUI:Libs/mui/%s", base);
-        k68_snprintf(probes[4],  sizeof(probes[4]),  "LIBS:mui/%s", base);
-        k68_snprintf(probes[5],  sizeof(probes[5]),  "SYS:Classes/%s", lookup);
-        k68_snprintf(probes[6],  sizeof(probes[6]),  "CLASSES:%s", lookup);
-        k68_snprintf(probes[7],  sizeof(probes[7]),  "SYS:Classes/Gadgets/%s", base);
-        k68_snprintf(probes[8],  sizeof(probes[8]),  "SYS:Classes/Images/%s", base);
-        k68_snprintf(probes[9],  sizeof(probes[9]),  "PROGDIR:Classes/%s", lookup);
-        k68_snprintf(probes[10], sizeof(probes[10]), "PROGDIR:Libs/%s", lookup);
-        k68_snprintf(probes[11], sizeof(probes[11]), "PROGDIR:%s", lookup);
+        char probes[15][128];
+        int pcnt = 0;
+        for (const char *q = name; *q; q++) {
+            if (*q == ':') { k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s", name); break; }
+        }
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:%s", lookup);
+        if (base != lookup) k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:Compressors/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "MUI:Libs/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "MUI:Libs/mui/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:mui/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Classes/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "CLASSES:%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Classes/Gadgets/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Classes/Images/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Classes/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Libs/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:%s", lookup);
         if (g_cwd[0]) {
             size_t cl = k68_strlen(g_cwd);
             if (cl > 0 && (g_cwd[cl - 1] == '/' || g_cwd[cl - 1] == ':'))
-                k68_snprintf(probes[12], sizeof(probes[12]), "%s%s", g_cwd, lookup);
+                k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s%s", g_cwd, lookup);
             else
-                k68_snprintf(probes[12], sizeof(probes[12]), "%s/%s", g_cwd, lookup);
+                k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s/%s", g_cwd, lookup);
         } else {
-            k68_snprintf(probes[12], sizeof(probes[12]), "%s", lookup);
+            k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s", lookup);
         }
-        for (int pi = 0; pi < 13; pi++) {
+        for (int pi = 0; pi < pcnt; pi++) {
             fs_stat_t st;
             if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
             uint8_t magic[4];
@@ -3277,6 +3296,13 @@ void kickstart_register_all_modules(void) {
     exec_register_library("graphics.library",          47, 7,  "graphics 47.7 (OS3.2 RTG32)", NULL, 1140);
     exec_register_library("layers.library",            47, 2,  "layers 47.2 (OS3.2)",    NULL, 240);
     exec_register_library("intuition.library",         47, 20, "intuition 47.20 (OS3.2)",NULL, 1236);
+    {
+        uint8_t *dosb = (uint8_t *)exec_find_name(&g_sysbase->LibList, "dos.library");
+        if (dosb) {
+            fs_wr32be(dosb + 0x3E, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "utility.library"));
+            fs_wr32be(dosb + 0x42, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "intuition.library"));
+        }
+    }
     exec_register_library("workbench.library",         47, 10, "workbench 47.10 (OS3.2)",NULL, 240);
     exec_register_library("gadtools.library",          47, 2,  "gadtools 47.2 (OS3.2)",  NULL, 240);
     exec_register_library("asl.library",               47, 2,  "asl 47.2 (OS3.2)",       NULL, 120);
@@ -3309,6 +3335,16 @@ void kickstart_register_all_modules(void) {
     exec_register_library("datatypes/animation.datatype",47,3, "animation.datatype 47.3", NULL, 48);
     exec_register_library("datatypes/amigaguide.datatype",47,3,"amigaguide.datatype 47.3", NULL, 48);
     exec_register_library("reqtools.library",          38, 1436,"reqtools 38.1436 (Clean-Room)", NULL, 156);
+    {
+        uint8_t *rtb = (uint8_t *)exec_find_name(&g_sysbase->LibList, "reqtools.library");
+        if (rtb) {
+            fs_wr32be(rtb + 0x2A, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "intuition.library"));
+            fs_wr32be(rtb + 0x2E, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "graphics.library"));
+            fs_wr32be(rtb + 0x32, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "dos.library"));
+            fs_wr32be(rtb + 0x36, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "gadtools.library"));
+            fs_wr32be(rtb + 0x3A, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "utility.library"));
+        }
+    }
     exec_register_library("openurl.library",           7,  11, "openurl 7.11 (AmigaWeb)", NULL, 120);
     exec_register_library("resource.library",          47, 1,  "resource 47.1 (OS3.2 ReAction)", NULL, 96);
 

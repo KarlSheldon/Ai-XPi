@@ -1742,7 +1742,6 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                             pv_w32(KPV_AUD_BASE + 0x00, 3);
                             k68_free(u8);
                         }
-                        io->io_Actual = len;
                     }
                 }
                 return 0;
@@ -1774,21 +1773,35 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
                     char ph[512];
                     k68_memcpy(ph, io->io_Data, len);
                     ph[len] = '\0';
-                    int speed_pct = 100, pitch_pct = 100;
+                    int speed_pct = 100, pitch_pct = 100, mode = NARRATOR_MODE_NATURAL, vol_64 = 64;
+                    ULONG play_rate = NARRATOR_SAMPLE_RATE;
                     BOOL female = FALSE;
                     if (ior->io_Message.mn_Length >= 56U) {
                         const UBYTE *raw = (const UBYTE *)ior;
                         UWORD nrate  = fs_rd16be(raw + 48);
                         UWORD npitch = fs_rd16be(raw + 50);
+                        UWORD nmode  = fs_rd16be(raw + 52);
                         UWORD nsex   = fs_rd16be(raw + 54);
                         if (nrate >= 40U && nrate <= 400U) speed_pct = (int)(((ULONG)nrate * 100U) / 150U);
                         if (npitch >= 65U && npitch <= 320U) pitch_pct = (int)(((ULONG)npitch * 100U) / 110U);
+                        if (nmode <= 2U) mode = (int)nmode;
                         if (nsex == 1U) female = TRUE;
+                        if (ior->io_Message.mn_Length >= 64U) {
+                            UWORD nvol = fs_rd16be(raw + 62);
+                            if (nvol > 0U && nvol <= 64U) vol_64 = (int)nvol;
+                        }
+                        if (ior->io_Message.mn_Length >= 66U) {
+                            UWORD nfreq = fs_rd16be(raw + 64);
+                            if (nfreq >= 5000U && nfreq <= 28000U && nfreq != 22200U) {
+                                ULONG scaled = ((ULONG)NARRATOR_SAMPLE_RATE * (ULONG)nfreq) / 22200U;
+                                if (scaled >= 8000U && scaled <= 32000U) play_rate = scaled;
+                            }
+                        }
                     }
                     int16_t *pcm = (int16_t *)k68_malloc((size_t)NARRATOR_MAX_SAMPLES * sizeof(int16_t));
                     if (pcm) {
-                        ULONG n = narrator_synth_phonemes(ph, pitch_pct, speed_pct, female, pcm, NARRATOR_MAX_SAMPLES);
-                        if (n > 0U) narrator_play_pcm16(pcm, n, NARRATOR_SAMPLE_RATE);
+                        ULONG n = narrator_synth_phonemes_ex(ph, pitch_pct, speed_pct, female, mode, vol_64, pcm, NARRATOR_MAX_SAMPLES);
+                        if (n > 0U) narrator_play_pcm16(pcm, n, play_rate);
                         k68_free(pcm);
                     }
                     io->io_Actual = io->io_Length;

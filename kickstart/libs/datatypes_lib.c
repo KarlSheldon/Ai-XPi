@@ -2502,7 +2502,20 @@ static ndk_dth_t g_ndk_dth[MAX_DT_TYPES];
 static ndk_dt_t  g_ndk_dt[MAX_DT_TYPES];
 
 void *ObtainDataTypeA_NDK(ULONG type, APTR handle, const struct TagItem *attrs) {
-    struct DataType *dt = ObtainDataTypeA(type, handle, attrs);
+    APTR resolved = handle;
+    if (type == DTST_FILE) {
+        if (!handle) return NULL;
+#ifdef __m68k__
+        char pbuf[256];
+        extern BOOL dos_NameFromLock(BPTR lock_b, STRPTR buf, LONG len);
+        if (!dos_NameFromLock((BPTR)(uintptr_t)handle, pbuf, (LONG)sizeof(pbuf))) return NULL;
+        resolved = pbuf;
+#endif
+    } else if (type != 0) {
+        /* DTST_RAM / DTST_CLIPBOARD / DTST_HOTLINK / DTST_MEMORY are not C strings */
+        return NULL;
+    }
+    struct DataType *dt = ObtainDataTypeA(type, resolved, attrs);
     if (!dt) return NULL;
     int idx = (int)(dt - g_dts);
     if (idx < 0 || idx >= MAX_DT_TYPES) return NULL;

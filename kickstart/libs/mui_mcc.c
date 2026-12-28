@@ -409,6 +409,8 @@ static IPTR nlist_common(struct IClass *cl, APTR obj, Msg msg) {
     if (mid == OM_SET || mid == OM_UPDATE) return mcc_super_translated(cl, obj, msg, nlist_map_attr);
     if (mid == OM_GET) {
         struct opGet *og = (struct opGet *)msg;
+        if (og->opg_Storage && og->opg_AttrID == MUIA_Version)  { *og->opg_Storage = 20;  return 1; }
+        if (og->opg_Storage && og->opg_AttrID == MUIA_Revision) { *og->opg_Storage = 121; return 1; }
         Tag m = nlist_map_attr(og->opg_AttrID);
         if (og->opg_AttrID == MCC_NLA_DoubleClick) m = MUIA_List_Active;
         if (m) { struct opGet g = *og; g.opg_AttrID = m; return boopsi_do_super(cl, obj, (Msg)&g); }
@@ -479,6 +481,8 @@ static IPTR nlistview_dispatch(struct IClass *cl, APTR obj, Msg msg) {
     if (mid == OM_SET || mid == OM_UPDATE) return mcc_super_translated(cl, obj, msg, nlistview_map_attr);
     if (mid == OM_GET) {
         struct opGet *og = (struct opGet *)msg;
+        if (og->opg_Storage && og->opg_AttrID == MUIA_Version)  { *og->opg_Storage = 20;  return 1; }
+        if (og->opg_Storage && og->opg_AttrID == MUIA_Revision) { *og->opg_Storage = 121; return 1; }
         Tag m = nlist_map_attr(og->opg_AttrID);
         if (m) { struct opGet g = *og; g.opg_AttrID = m; return boopsi_do_super(cl, obj, (Msg)&g); }
         return boopsi_do_super(cl, obj, msg);
@@ -2250,6 +2254,440 @@ static IPTR ab_dispatch(struct IClass *cl, APTR obj, Msg msg) {
 }
 
 /* ========================================================================= */
+/* Listtree.mcc (public IDs per Klaus Melchior / MorphOS mui/Listtree_mcc.h) */
+/* ========================================================================= */
+#define MUIC_Listtree "Listtree.mcc"
+
+#define MUIM_Listtree_Close       0x8002001fUL
+#define MUIM_Listtree_Exchange    0x80020008UL
+#define MUIM_Listtree_FindName    0x8002003cUL
+#define MUIM_Listtree_GetEntry    0x8002002bUL
+#define MUIM_Listtree_GetNr       0x8002000eUL
+#define MUIM_Listtree_Insert      0x80020011UL
+#define MUIM_Listtree_Move        0x80020009UL
+#define MUIM_Listtree_Open        0x8002001eUL
+#define MUIM_Listtree_Remove      0x80020012UL
+#define MUIM_Listtree_Rename      0x8002000cUL
+#define MUIM_Listtree_SetDropMark 0x8002004cUL
+#define MUIM_Listtree_Sort        0x80020029UL
+#define MUIM_Listtree_TestPos     0x8002004bUL
+
+#define MUIA_Listtree_Quiet             0x8002000aUL
+#define MUIA_Listtree_DoubleClick       0x8002000dUL
+#define MUIA_Listtree_SortHook          0x80020010UL
+#define MUIA_Listtree_TreeColumn        0x80020013UL
+#define MUIA_Listtree_Format            0x80020014UL
+#define MUIA_Listtree_Title             0x80020015UL
+#define MUIA_Listtree_ConstructHook     0x80020016UL
+#define MUIA_Listtree_DestructHook      0x80020017UL
+#define MUIA_Listtree_DisplayHook       0x80020018UL
+#define MUIA_Listtree_Active            0x80020020UL
+#define MUIA_Listtree_EmptyNodes        0x80020030UL
+#define MUIA_Listtree_DragDropSort      0x80020031UL
+#define MUIA_Listtree_OpenHook          0x80020032UL
+#define MUIA_Listtree_CloseHook         0x80020033UL
+#define MUIA_Listtree_DuplicateNodeName 0x8002003dUL
+#define MUIA_Listtree_MultiSelect       0x800200c3UL
+#define MUIA_Listtree_NList             0x800200c4UL
+
+#define MUIS_LT_TNF_OPEN   (1U << 0)
+#define MUIS_LT_TNF_LIST   (1U << 1)
+#define MUIS_LT_TNF_FROZEN (1U << 2)
+#define MUIS_LT_TNF_NOSIGN (1U << 3)
+
+typedef struct lt_node {
+    /* Public MUIS_Listtree_TreeNode prefix (exact offsets 0..17) */
+    LONG   tn_Private1;
+    LONG   tn_Private2;
+    char  *tn_Name;
+    UWORD  tn_Flags;
+    APTR   tn_User;
+    /* Private tree links */
+    struct lt_node *parent;
+    struct lt_node *first_child;
+    struct lt_node *last_child;
+    struct lt_node *prev;
+    struct lt_node *next;
+    char   label[128];
+} lt_node_t;
+
+typedef struct {
+    lt_node_t *root_first;
+    lt_node_t *root_last;
+    lt_node_t *active;
+    struct Hook *display_hook;
+    struct Hook *construct_hook;
+    struct Hook *destruct_hook;
+    struct Hook *sort_hook;
+    struct Hook *open_hook;
+    struct Hook *close_hook;
+    IPTR  format;
+    IPTR  title;
+    LONG  tree_col;
+    LONG  dbl_click;
+    BOOL  quiet;
+    BOOL  empty_nodes;
+    BOOL  dup_names;
+    BOOL  drag_sort;
+} lt_data_t;
+
+static void lt_link_after(lt_data_t *d, lt_node_t *parent, lt_node_t *prev, lt_node_t *nd) {
+    nd->parent = parent;
+    lt_node_t **head = parent ? &parent->first_child : &d->root_first;
+    lt_node_t **tail = parent ? &parent->last_child  : &d->root_last;
+    if (!prev) {
+        nd->prev = NULL;
+        nd->next = *head;
+        if (*head) (*head)->prev = nd;
+        else *tail = nd;
+        *head = nd;
+    } else if (prev == (lt_node_t *)(intptr_t)-1) {
+        nd->next = NULL;
+        nd->prev = *tail;
+        if (*tail) (*tail)->next = nd;
+        else *head = nd;
+        *tail = nd;
+    } else {
+        nd->prev = prev;
+        nd->next = prev->next;
+        if (prev->next) prev->next->prev = nd;
+        else *tail = nd;
+        prev->next = nd;
+    }
+}
+
+static void lt_unlink(lt_data_t *d, lt_node_t *nd) {
+    lt_node_t **head = nd->parent ? &nd->parent->first_child : &d->root_first;
+    lt_node_t **tail = nd->parent ? &nd->parent->last_child  : &d->root_last;
+    if (nd->prev) nd->prev->next = nd->next;
+    else *head = nd->next;
+    if (nd->next) nd->next->prev = nd->prev;
+    else *tail = nd->prev;
+    nd->prev = nd->next = NULL;
+}
+
+static void lt_free_subtree(lt_data_t *d, lt_node_t *nd) {
+    if (!nd) return;
+    lt_node_t *c = nd->first_child;
+    while (c) {
+        lt_node_t *nx = c->next;
+        lt_free_subtree(d, c);
+        c = nx;
+    }
+    if (d->active == nd) d->active = NULL;
+    wb_free(nd);
+}
+
+static LONG lt_count_subtree(const lt_node_t *head, BOOL recurse) {
+    LONG cnt = 0;
+    for (const lt_node_t *n = head; n; n = n->next) {
+        cnt++;
+        if (recurse && n->first_child) cnt += lt_count_subtree(n->first_child, TRUE);
+    }
+    return cnt;
+}
+
+static lt_node_t *lt_resolve_list(lt_data_t *d, APTR lp) {
+    intptr_t v = (intptr_t)lp;
+    if (v == 0) return NULL;               /* Root */
+    if (v == -1) return d->active ? d->active->parent : NULL;
+    if (v == -2) return (d->active && (d->active->tn_Flags & MUIS_LT_TNF_LIST)) ? d->active : NULL;
+    return (lt_node_t *)lp;
+}
+
+static lt_node_t *lt_resolve_node(lt_data_t *d, lt_node_t *list_nd, APTR np) {
+    intptr_t v = (intptr_t)np;
+    lt_node_t *head = list_nd ? list_nd->first_child : d->root_first;
+    lt_node_t *tail = list_nd ? list_nd->last_child  : d->root_last;
+    if (v == 0) return head;
+    if (v == -1) return tail;
+    if (v == -2) return d->active;
+    return (lt_node_t *)np;
+}
+
+static void lt_emit_visible(struct IClass *cl, APTR obj, lt_node_t *first, int depth) {
+    for (lt_node_t *n = first; n; n = n->next) {
+        int pos = 0;
+        for (int i = 0; i < depth && pos + 2 < (int)sizeof(n->label); i++) {
+            n->label[pos++] = ' ';
+            n->label[pos++] = ' ';
+        }
+        if (n->tn_Flags & MUIS_LT_TNF_LIST) {
+            n->label[pos++] = (n->tn_Flags & MUIS_LT_TNF_OPEN) ? '-' : '+';
+            n->label[pos++] = ' ';
+        }
+        const char *nm = n->tn_Name ? n->tn_Name : "";
+        for (int i = 0; nm[i] && pos + 1 < (int)sizeof(n->label); i++) {
+            n->label[pos++] = nm[i];
+        }
+        n->label[pos] = '\0';
+        struct { ULONG MethodID; APTR entry; LONG pos; } im;
+        im.MethodID = MUIM_List_InsertSingle;
+        im.entry = (APTR)n->label;
+        im.pos = MUIV_List_Insert_Bottom;
+        (void)boopsi_do_super(cl, obj, (Msg)&im);
+        if ((n->tn_Flags & MUIS_LT_TNF_LIST) && (n->tn_Flags & MUIS_LT_TNF_OPEN) && n->first_child) {
+            lt_emit_visible(cl, obj, n->first_child, depth + 1);
+        }
+    }
+}
+
+static void lt_rebuild(struct IClass *cl, APTR obj, lt_data_t *d) {
+    if (d->quiet) return;
+    ULONG clr = MUIM_List_Clear;
+    (void)boopsi_do_super(cl, obj, (Msg)&clr);
+    lt_emit_visible(cl, obj, d->root_first, 0);
+}
+
+static lt_node_t *lt_find_by_name(lt_node_t *first, const char *name, BOOL recurse) {
+    if (!name) return NULL;
+    for (lt_node_t *n = first; n; n = n->next) {
+        if (n->tn_Name && wb_stricmp(n->tn_Name, name) == 0) return n;
+        if (recurse && n->first_child) {
+            lt_node_t *f = lt_find_by_name(n->first_child, name, TRUE);
+            if (f) return f;
+        }
+    }
+    return NULL;
+}
+
+static lt_node_t *lt_nth_child(lt_node_t *first, LONG idx) {
+    LONG i = 0;
+    for (lt_node_t *n = first; n; n = n->next, i++) {
+        if (i == idx) return n;
+    }
+    return NULL;
+}
+
+static void lt_apply_tags(struct IClass *cl, APTR obj, lt_data_t *d, struct TagItem *tags) {
+    struct TagItem *ti = tags;
+    int guard = 0;
+    BOOL need_rebuild = FALSE;
+    while (ti && guard++ < 128) {
+        ULONG t = ti->ti_Tag;
+        if (t == TAG_DONE) break;
+        if (t == TAG_MORE) { ti = (struct TagItem *)(uintptr_t)ti->ti_Data; continue; }
+        if (t == TAG_IGNORE) { ti++; continue; }
+        if (t == TAG_SKIP) { ti += 1 + (LONG)ti->ti_Data; continue; }
+        switch (t) {
+            case MUIA_Listtree_Quiet:
+                d->quiet = (BOOL)(ti->ti_Data != 0);
+                if (!d->quiet) need_rebuild = TRUE;
+                break;
+            case MUIA_Listtree_Format:      d->format = ti->ti_Data; break;
+            case MUIA_Listtree_Title:       d->title = ti->ti_Data; break;
+            case MUIA_Listtree_TreeColumn:  d->tree_col = (LONG)ti->ti_Data; break;
+            case MUIA_Listtree_DoubleClick: d->dbl_click = (LONG)ti->ti_Data; break;
+            case MUIA_Listtree_EmptyNodes:  d->empty_nodes = (BOOL)(ti->ti_Data != 0); break;
+            case MUIA_Listtree_DuplicateNodeName: d->dup_names = (BOOL)(ti->ti_Data != 0); break;
+            case MUIA_Listtree_DragDropSort: d->drag_sort = (BOOL)(ti->ti_Data != 0); break;
+            case MUIA_Listtree_DisplayHook:   d->display_hook = (struct Hook *)(uintptr_t)ti->ti_Data; break;
+            case MUIA_Listtree_ConstructHook: d->construct_hook = (struct Hook *)(uintptr_t)ti->ti_Data; break;
+            case MUIA_Listtree_DestructHook:  d->destruct_hook = (struct Hook *)(uintptr_t)ti->ti_Data; break;
+            case MUIA_Listtree_SortHook:      d->sort_hook = (struct Hook *)(uintptr_t)ti->ti_Data; break;
+            case MUIA_Listtree_OpenHook:      d->open_hook = (struct Hook *)(uintptr_t)ti->ti_Data; break;
+            case MUIA_Listtree_CloseHook:     d->close_hook = (struct Hook *)(uintptr_t)ti->ti_Data; break;
+            case MUIA_Listtree_Active:
+                d->active = (ti->ti_Data == 0) ? NULL : (lt_node_t *)(uintptr_t)ti->ti_Data;
+                break;
+            default: break;
+        }
+        ti++;
+    }
+    if (need_rebuild) lt_rebuild(cl, obj, d);
+}
+
+static IPTR listtree_dispatch(struct IClass *cl, APTR obj, Msg msg) {
+    ULONG mid = msg[0];
+    if (mid == OM_NEW) {
+        struct opSet *os = (struct opSet *)msg;
+        APTR o = (APTR)boopsi_do_super(cl, obj, msg);
+        if (o) {
+            lt_data_t *d = (lt_data_t *)INST_DATA(cl, o);
+            wb_memset(d, 0, sizeof(*d));
+            lt_apply_tags(cl, o, d, os ? os->ops_AttrList : NULL);
+        }
+        return (IPTR)(uintptr_t)o;
+    }
+    lt_data_t *d = (lt_data_t *)INST_DATA(cl, obj);
+    switch (mid) {
+        case OM_DISPOSE: {
+            lt_node_t *n = d->root_first;
+            while (n) {
+                lt_node_t *nx = n->next;
+                lt_free_subtree(d, n);
+                n = nx;
+            }
+            d->root_first = d->root_last = d->active = NULL;
+            return boopsi_do_super(cl, obj, msg);
+        }
+        case OM_SET: {
+            struct opSet *os = (struct opSet *)msg;
+            if (os && os->ops_AttrList) lt_apply_tags(cl, obj, d, os->ops_AttrList);
+            return boopsi_do_super(cl, obj, msg);
+        }
+        case OM_GET: {
+            struct opGet *og = (struct opGet *)msg;
+            if (og && og->opg_Storage) {
+                switch (og->opg_AttrID) {
+                    case MUIA_Listtree_Active: *og->opg_Storage = (IPTR)(uintptr_t)d->active; return TRUE;
+                    case MUIA_Listtree_Quiet:  *og->opg_Storage = (IPTR)(d->quiet ? TRUE : FALSE); return TRUE;
+                    case MUIA_Listtree_Format: *og->opg_Storage = d->format; return TRUE;
+                    case MUIA_Listtree_Title:  *og->opg_Storage = d->title; return TRUE;
+                    case MUIA_Listtree_TreeColumn: *og->opg_Storage = (IPTR)d->tree_col; return TRUE;
+                    case MUIA_Listtree_EmptyNodes: *og->opg_Storage = (IPTR)(d->empty_nodes ? TRUE : FALSE); return TRUE;
+                    case MUIA_Listtree_DoubleClick: *og->opg_Storage = (IPTR)d->dbl_click; return TRUE;
+                    case MUIA_Listtree_NList: *og->opg_Storage = FALSE; return TRUE;
+                    case MUIA_Version:  *og->opg_Storage = 17; return TRUE;
+                    case MUIA_Revision: *og->opg_Storage = 30; return TRUE;
+                    default: break;
+                }
+            }
+            return boopsi_do_super(cl, obj, msg);
+        }
+        case MUIM_Listtree_Insert: {
+            const char *name = (const char *)(uintptr_t)msg[1];
+            APTR user = (APTR)(uintptr_t)msg[2];
+            APTR list_p = (APTR)(uintptr_t)msg[3];
+            APTR prev_p = (APTR)(uintptr_t)msg[4];
+            ULONG flags = (ULONG)msg[5];
+            lt_node_t *nd = (lt_node_t *)wb_zalloc(sizeof(lt_node_t));
+            if (!nd) return 0;
+            size_t nl = name ? wb_strlen(name) : 0;
+            if (nl >= sizeof(nd->label)) nl = sizeof(nd->label) - 1;
+            if (name && nl > 0) wb_memcpy(nd->label, name, nl);
+            nd->label[nl] = '\0';
+            nd->tn_Name = nd->label;
+            nd->tn_User = user;
+            nd->tn_Flags = (UWORD)(flags & 0x0FU);
+            lt_node_t *parent = lt_resolve_list(d, list_p);
+            intptr_t pv = (intptr_t)prev_p;
+            lt_node_t *prev = NULL;
+            if (pv == 0) prev = NULL;
+            else if (pv == -1 || pv == -4) prev = (lt_node_t *)(intptr_t)-1;
+            else if (pv == -2) prev = d->active;
+            else prev = (lt_node_t *)prev_p;
+            lt_link_after(d, parent, prev, nd);
+            if (parent) parent->tn_Flags |= MUIS_LT_TNF_LIST;
+            if (flags & (1U << 13)) d->active = nd;
+            lt_rebuild(cl, obj, d);
+            return (IPTR)(uintptr_t)nd;
+        }
+        case MUIM_Listtree_Remove: {
+            lt_node_t *list_nd = lt_resolve_list(d, (APTR)(uintptr_t)msg[1]);
+            intptr_t tv = (intptr_t)msg[2];
+            if (tv == -3) { /* All */
+                lt_node_t **head = list_nd ? &list_nd->first_child : &d->root_first;
+                lt_node_t **tail = list_nd ? &list_nd->last_child  : &d->root_last;
+                lt_node_t *c = *head;
+                while (c) { lt_node_t *nx = c->next; lt_free_subtree(d, c); c = nx; }
+                *head = *tail = NULL;
+            } else {
+                lt_node_t *nd = lt_resolve_node(d, list_nd, (APTR)(uintptr_t)msg[2]);
+                if (nd) { lt_unlink(d, nd); lt_free_subtree(d, nd); }
+            }
+            lt_rebuild(cl, obj, d);
+            return 0;
+        }
+        case MUIM_Listtree_GetEntry: {
+            lt_node_t *base = lt_resolve_list(d, (APTR)(uintptr_t)msg[1]);
+            LONG pos = (LONG)msg[2];
+            lt_node_t *head = base ? base->first_child : d->root_first;
+            lt_node_t *tail = base ? base->last_child  : d->root_last;
+            lt_node_t *res = NULL;
+            if (pos == 0) res = head;
+            else if (pos == -1) res = tail;
+            else if (pos == -2) res = d->active;
+            else if (pos == -3) res = d->active ? d->active->next : head;
+            else if (pos == -4) res = d->active ? d->active->prev : tail;
+            else if (pos == -5) res = d->active ? d->active->parent : NULL;
+            else if (pos > 0) res = lt_nth_child(head, pos);
+            return (IPTR)(uintptr_t)res;
+        }
+        case MUIM_Listtree_GetNr: {
+            intptr_t tv = (intptr_t)msg[1];
+            ULONG flags = (ULONG)msg[2];
+            if (flags & (1U << 12)) return d->root_first ? 0 : 1; /* ListEmpty */
+            if (flags & (1U << 15)) return (IPTR)lt_count_subtree(d->root_first, TRUE); /* CountAll */
+            if (flags & (1U << 14)) { /* CountLevel */
+                lt_node_t *h = (tv == -2 && d->active) ? d->active->first_child : d->root_first;
+                return (IPTR)lt_count_subtree(h, FALSE);
+            }
+            if (flags & (1U << 13)) { /* CountList */
+                lt_node_t *h = (tv == -2 && d->active) ? d->active->first_child : d->root_first;
+                return (IPTR)lt_count_subtree(h, TRUE);
+            }
+            lt_node_t *target = (tv == -2) ? d->active : (lt_node_t *)(uintptr_t)msg[1];
+            if (!target) return (IPTR)-1;
+            LONG idx = 0;
+            for (lt_node_t *n = target->parent ? target->parent->first_child : d->root_first; n; n = n->next, idx++) {
+                if (n == target) return (IPTR)idx;
+            }
+            return (IPTR)-1;
+        }
+        case MUIM_Listtree_Open: {
+            lt_node_t *list_nd = lt_resolve_list(d, (APTR)(uintptr_t)msg[1]);
+            lt_node_t *nd = lt_resolve_node(d, list_nd, (APTR)(uintptr_t)msg[2]);
+            if (nd) nd->tn_Flags |= MUIS_LT_TNF_OPEN;
+            lt_rebuild(cl, obj, d);
+            return 0;
+        }
+        case MUIM_Listtree_Close: {
+            lt_node_t *list_nd = lt_resolve_list(d, (APTR)(uintptr_t)msg[1]);
+            lt_node_t *nd = lt_resolve_node(d, list_nd, (APTR)(uintptr_t)msg[2]);
+            if (nd) nd->tn_Flags &= (UWORD)~MUIS_LT_TNF_OPEN;
+            lt_rebuild(cl, obj, d);
+            return 0;
+        }
+        case MUIM_Listtree_FindName: {
+            lt_node_t *list_nd = lt_resolve_list(d, (APTR)(uintptr_t)msg[1]);
+            const char *name = (const char *)(uintptr_t)msg[2];
+            ULONG flags = (ULONG)msg[3];
+            BOOL same = (flags & (1U << 15)) != 0;
+            lt_node_t *head = list_nd ? list_nd->first_child : d->root_first;
+            return (IPTR)(uintptr_t)lt_find_by_name(head, name, !same);
+        }
+        case MUIM_Listtree_Rename: {
+            lt_node_t *nd = ((intptr_t)msg[1] == -2) ? d->active : (lt_node_t *)(uintptr_t)msg[1];
+            const char *nn = (const char *)(uintptr_t)msg[2];
+            if (nd && nn) {
+                size_t nl = wb_strlen(nn);
+                if (nl >= sizeof(nd->label)) nl = sizeof(nd->label) - 1;
+                wb_memcpy(nd->label, nn, nl);
+                nd->label[nl] = '\0';
+                nd->tn_Name = nd->label;
+                if (!(msg[3] & (1U << 9))) lt_rebuild(cl, obj, d);
+            }
+            return 0;
+        }
+        case MUIM_Listtree_Move: {
+            lt_node_t *nd = lt_resolve_node(d, lt_resolve_list(d, (APTR)(uintptr_t)msg[1]), (APTR)(uintptr_t)msg[2]);
+            lt_node_t *np = lt_resolve_list(d, (APTR)(uintptr_t)msg[3]);
+            if (nd && nd != np) {
+                lt_unlink(d, nd);
+                lt_link_after(d, np, (lt_node_t *)(intptr_t)-1, nd);
+                if (np) np->tn_Flags |= MUIS_LT_TNF_LIST;
+                lt_rebuild(cl, obj, d);
+            }
+            return 0;
+        }
+        case MUIM_Listtree_Exchange:
+        case MUIM_Listtree_Sort:
+        case MUIM_Listtree_SetDropMark:
+            lt_rebuild(cl, obj, d);
+            return 0;
+        case MUIM_Listtree_TestPos: {
+            struct { APTR tree; UWORD flags; LONG entry; UWORD lflags; } *res =
+                (void *)(uintptr_t)msg[3];
+            if (res) { res->tree = NULL; res->flags = 0; res->entry = -1; res->lflags = 0; }
+            return 0;
+        }
+        default: break;
+    }
+    return boopsi_do_super(cl, obj, msg);
+}
+
+/* ========================================================================= */
 /* Registration                                                               */
 /* ========================================================================= */
 void mui_register_mcc_classes(void) {
@@ -2259,6 +2697,7 @@ void mui_register_mcc_classes(void) {
     mw_make(MUIC_NListview, MUIC_Listview, 0, nlistview_dispatch);
     mw_make(MUIC_NFloattext, MUIC_Floattext, 0, nfloattext_dispatch);
     mw_make(MUIC_NBalance, MUIC_Balance, 0, nbalance_dispatch);
+    mw_make(MUIC_Listtree, MUIC_List, sizeof(lt_data_t), listtree_dispatch);
     g_cl_te = mw_make(MUIC_TextEditor, MUIC_Area, sizeof(te_data_t), te_dispatch);
     mw_make(MUIC_Textinputscroll, MUIC_TextEditor, 0, textinputscroll_dispatch);
     mw_make(MUIC_Busy, MUIC_Area, sizeof(busy_data_t), busy_dispatch);

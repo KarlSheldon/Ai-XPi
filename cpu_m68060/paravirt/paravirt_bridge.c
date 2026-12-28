@@ -40,6 +40,10 @@ typedef struct {
     pv_blk_tag_t *blk_cache_tags;
     uint8_t      *blk_ra_buf;
     uint32_t      blk_cache_slots;
+    uint32_t      blk_ra_blks;
+    uint64_t      blk_last_blk;
+    uint32_t      blk_last_sel;
+    uint32_t      blk_seq_streak;
     uint32_t aud_rate, aud_fmt, aud_buf_pa, aud_len, aud_status;
     uint32_t prn_buf_pa, prn_len, prn_res;
     uint32_t net_tx_pa, net_tx_len, net_rx_pa, net_rx_max, net_rx_len, net_res;
@@ -298,6 +302,32 @@ static void pv_blk_cache_invalidate(pv_state_t *s, uint32_t sel, uint64_t lba, u
     }
 }
 
+static void pv_blk_cache_update(pv_state_t *s, uint32_t sel, uint64_t lba, uint32_t nsec, const uint8_t *src) {
+    if (!s->blk_cache_data || !s->blk_cache_tags || s->blk_cache_slots == 0 || !src || nsec == 0) return;
+    uint32_t done = 0;
+    while (done < nsec) {
+        uint64_t cur = lba + (uint64_t)done;
+        uint64_t blk = cur >> 3;
+        uint32_t sub = (uint32_t)(cur & 7ULL);
+        uint32_t take = 8U - sub;
+        if (take > nsec - done) take = nsec - done;
+        uint32_t slot = (uint32_t)((blk ^ ((uint64_t)sel * 2654435761ULL)) & (s->blk_cache_slots - 1U));
+        pv_blk_tag_t *t = &s->blk_cache_tags[slot];
+        uint8_t *cbuf = s->blk_cache_data + (size_t)slot * 4096U;
+        if (take == 8U && sub == 0U) {
+            kmemcpy(cbuf, src + (size_t)done * 512U, 4096U);
+            t->blk = blk;
+            t->sel = sel;
+            t->valid_secs = 8U;
+        } else if (t->valid_secs > 0 && t->sel == sel && t->blk == blk && (sub + take) <= t->valid_secs) {
+            kmemcpy(cbuf + (size_t)sub * 512U, src + (size_t)done * 512U, (size_t)take * 512U);
+        } else if (t->valid_secs > 0 && t->sel == sel && t->blk == blk) {
+            t->valid_secs = 0;
+        }
+        done += take;
+    }
+}
+
 static int pv_blk_cached_read(pv_state_t *s, uk_blk_dev_t *d, uint32_t sel, uint64_t lba, uint32_t nsec, uint8_t *dst) {
     if (!s->blk_cache_data || !s->blk_cache_tags || s->blk_cache_slots == 0 ||
         d->sector_size != 512U || nsec == 0) {
@@ -318,9 +348,26 @@ static int pv_blk_cached_read(pv_state_t *s, uk_blk_dev_t *d, uint32_t sel, uint
             if (base_lba >= d->total_sectors) {
                 return d->read(d, cur, nsec - done, dst + (size_t)done * 512U);
             }
-            if ((blk & 3ULL) == 0 && (base_lba + 32ULL) <= d->total_sectors && s->blk_ra_buf) {
-                if (d->read(d, base_lba, 32U, s->blk_ra_buf) != 0) return -1;
-                for (uint32_t k = 0; k < 4U; k++) {
+            if (sel == s->blk_last_sel && blk == s->blk_last_blk + 1ULL) {
+                if (s->blk_seq_streak < 64U) s->blk_seq_streak++;
+            } else if (sel == s->blk_last_sel && blk == s->blk_last_blk) {
+                /* keep streak */
+            } else {
+                s->blk_seq_streak = 0U;
+            }
+            /* Adaptive read-ahead: 16 KiB cold/random, ramp 64 KiB -> 128 KiB -> 256 KiB sequential */
+            uint32_t want_blks = 4U;
+            if (s->blk_seq_streak >= 16U)     want_blks = 64U;
+            else if (s->blk_seq_streak >= 6U) want_blks = 32U;
+            else if (s->blk_seq_streak >= 1U) want_blks = 16U;
+            uint32_t rem_blks = (uint32_t)((nsec - done + sub + 7U) >> 3);
+            if (rem_blks > want_blks) want_blks = rem_blks;
+            if (want_blks > s->blk_ra_blks) want_blks = s->blk_ra_blks;
+
+            if (s->blk_ra_buf && want_blks > 1U && base_lba + (uint64_t)want_blks * 8ULL <= d->total_sectors) {
+                uint32_t ra_secs = want_blks * 8U;
+                if (d->read(d, base_lba, ra_secs, s->blk_ra_buf) != 0) return -1;
+                for (uint32_t k = 0; k < want_blks; k++) {
                     uint64_t bk = blk + (uint64_t)k;
                     uint32_t sl = (uint32_t)((bk ^ ((uint64_t)sel * 2654435761ULL)) & (s->blk_cache_slots - 1U));
                     kmemcpy(s->blk_cache_data + (size_t)sl * 4096U, s->blk_ra_buf + (size_t)k * 4096U, 4096U);
@@ -328,6 +375,8 @@ static int pv_blk_cached_read(pv_state_t *s, uk_blk_dev_t *d, uint32_t sel, uint
                     s->blk_cache_tags[sl].sel = sel;
                     s->blk_cache_tags[sl].valid_secs = 8U;
                 }
+                s->blk_last_blk = blk + (uint64_t)(want_blks - 1U);
+                s->blk_last_sel = sel;
             } else {
                 uint32_t fetch = 8U;
                 if (base_lba + fetch > d->total_sectors) fetch = (uint32_t)(d->total_sectors - base_lba);
@@ -335,7 +384,12 @@ static int pv_blk_cached_read(pv_state_t *s, uk_blk_dev_t *d, uint32_t sel, uint
                 t->blk = blk;
                 t->sel = sel;
                 t->valid_secs = fetch;
+                s->blk_last_blk = blk;
+                s->blk_last_sel = sel;
             }
+        } else {
+            s->blk_last_blk = blk;
+            s->blk_last_sel = sel;
         }
         kmemcpy(dst + (size_t)done * 512U, cbuf + (size_t)sub * 512U, (size_t)take * 512U);
         done += take;
@@ -680,8 +734,13 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                     } else s->blk_status = 2;
                 } else if (val == 2) {
                     if (s->blk_buf_pa + bytes <= s->ram_size) {
-                        s->blk_status = (uint32_t)d->write(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
-                        pv_blk_cache_invalidate(s, s->blk_sel, lba, s->blk_nsec);
+                        uint32_t rc = (uint32_t)d->write(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
+                        s->blk_status = rc;
+                        if (rc == 0 && d->sector_size == 512U) {
+                            pv_blk_cache_update(s, s->blk_sel, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
+                        } else {
+                            pv_blk_cache_invalidate(s, s->blk_sel, lba, s->blk_nsec);
+                        }
                     } else s->blk_status = 2;
                 } else if (val == 3) {
                     s->blk_status = (uint32_t)(d->flush ? d->flush(d) : 0);
@@ -1057,7 +1116,9 @@ void m68060_boot_and_run(const BootInfo *bi) {
     uint64_t sys_total = mm_total_ram_bytes();
     if (post_free > (64ULL * 1024ULL * 1024ULL)) {
         uint32_t slots = PV_BLK_CACHE_SLOTS; /* 16 MiB default */
-        if (sys_total >= (3800ULL * 1024ULL * 1024ULL) && post_free >= (256ULL * 1024ULL * 1024ULL)) {
+        if (sys_total >= (7600ULL * 1024ULL * 1024ULL) && post_free >= (512ULL * 1024ULL * 1024ULL)) {
+            slots = 32768U; /* 128 MiB on 8+ GiB systems */
+        } else if (sys_total >= (3800ULL * 1024ULL * 1024ULL) && post_free >= (256ULL * 1024ULL * 1024ULL)) {
             slots = 16384U; /* 64 MiB on 4+ GiB systems */
         } else if (sys_total >= (1800ULL * 1024ULL * 1024ULL) && post_free >= (128ULL * 1024ULL * 1024ULL)) {
             slots = 8192U;  /* 32 MiB on 2+ GiB systems */
@@ -1065,15 +1126,21 @@ void m68060_boot_and_run(const BootInfo *bi) {
         uint64_t data_phys = pmm_alloc_pages(slots);
         uint32_t tag_pages = (uint32_t)((slots * sizeof(pv_blk_tag_t) + 4095U) / 4096U);
         uint64_t tag_phys  = pmm_alloc_pages(tag_pages);
-        uint64_t ra_phys   = pmm_alloc_pages(4U);
+        uint32_t ra_blks   = 64U; /* 256 KiB adaptive read-ahead */
+        uint64_t ra_phys   = pmm_alloc_pages(ra_blks);
+        if (!ra_phys) { ra_blks = 4U; ra_phys = pmm_alloc_pages(ra_blks); }
         if (data_phys && tag_phys && ra_phys) {
             g_pv.blk_cache_data  = (uint8_t *)(uintptr_t)data_phys;
             g_pv.blk_cache_tags  = (pv_blk_tag_t *)(uintptr_t)tag_phys;
             g_pv.blk_ra_buf      = (uint8_t *)(uintptr_t)ra_phys;
             kmemset(g_pv.blk_cache_tags, 0, slots * sizeof(pv_blk_tag_t));
             g_pv.blk_cache_slots = slots;
-            kprintf("[68060-BLK] Write-through block cache online (%u MiB, 4 KiB blocks + 16 KiB RA)\n",
-                    (slots * 4U) / 1024U);
+            g_pv.blk_ra_blks     = ra_blks;
+            g_pv.blk_last_blk    = ~0ULL;
+            g_pv.blk_last_sel    = ~0U;
+            g_pv.blk_seq_streak  = 0U;
+            kprintf("[68060-BLK] Write-through block cache online (%u MiB, 4 KiB blocks + %u KiB adaptive RA)\n",
+                    (slots * 4U) / 1024U, ra_blks * 4U);
         }
     }
 

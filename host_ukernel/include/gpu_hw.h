@@ -26,6 +26,8 @@
 #define GPU_CAP_HW_MODESET   (1U << 5)
 #define GPU_CAP_FAST_BE_BLIT (1U << 6)
 #define GPU_CAP_HW_MASK_BLIT (1U << 7)
+#define GPU_CAP_SHADOW_FB    (1U << 8)
+#define GPU_CAP_NT_STREAM    (1U << 9)
 
 typedef struct gpu_hw_info {
     uint16_t vendor_id;
@@ -108,6 +110,18 @@ void gpu_fast_blit_argb_be(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t 
                            const uint8_t *src_be, uint32_t src_stride);
 void gpu_fast_copy_rect(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
                         uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h);
+
+/* Shadow-FB-backed zero-PCIe-read primitives (read/compose in cached RAM, stream write-only to WC VRAM) */
+void gpu_shadow_fill_argb(uint32_t *fb, uint32_t *shadow, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
+                          uint32_t fmt, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb);
+void gpu_shadow_blit_argb(uint32_t *fb, uint32_t *shadow, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
+                          uint32_t fmt, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                          const uint32_t *src, uint32_t src_pitch);
+void gpu_shadow_blit_argb_be(uint32_t *fb, uint32_t *shadow, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
+                             uint32_t fmt, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                             const uint8_t *src_be, uint32_t src_stride);
+void gpu_shadow_copy_rect(uint32_t *fb, uint32_t *shadow, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
+                          uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h);
 
 /* Global GPU info registry & telemetry */
 void gpu_hw_set_info(const gpu_hw_info_t *info);

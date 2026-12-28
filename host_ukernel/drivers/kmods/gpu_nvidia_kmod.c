@@ -9,6 +9,7 @@
 const char kmod_desc[] = "NVIDIA GeForce/RTX (NV04-Blackwell) Accelerator v1.0 (.kmod)";
 
 static uint32_t *g_fb = NULL;
+static uint32_t *g_shadow = NULL;
 static uint32_t  g_w = 0, g_h = 0, g_pitch = 0, g_fmt = 0;
 static volatile uint8_t *g_mmio = NULL;
 static bool      g_nv_vsync = false;
@@ -21,29 +22,29 @@ static uint32_t nv_w(void) { return g_w; }
 static uint32_t nv_h(void) { return g_h; }
 
 static void nv_clear(uint32_t argb) {
-    gpu_fast_fill_argb(g_fb, g_w, g_h, g_pitch, g_fmt, 0, 0, g_w, g_h, argb);
+    gpu_shadow_fill_argb(g_fb, g_shadow, g_w, g_h, g_pitch, g_fmt, 0, 0, g_w, g_h, argb);
     gpu_hw_record_op(0U, (uint64_t)g_w * (uint64_t)g_h, false);
 }
 
 static void nv_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb) {
-    gpu_fast_fill_argb(g_fb, g_w, g_h, g_pitch, g_fmt, x, y, w, h, argb);
+    gpu_shadow_fill_argb(g_fb, g_shadow, g_w, g_h, g_pitch, g_fmt, x, y, w, h, argb);
     gpu_hw_record_op(0U, (uint64_t)w * (uint64_t)h, false);
 }
 
 static void nv_blit_argb(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                          const uint32_t *src, uint32_t src_pitch) {
-    gpu_fast_blit_argb(g_fb, g_w, g_h, g_pitch, g_fmt, x, y, w, h, src, src_pitch);
+    gpu_shadow_blit_argb(g_fb, g_shadow, g_w, g_h, g_pitch, g_fmt, x, y, w, h, src, src_pitch);
     gpu_hw_record_op(1U, (uint64_t)w * (uint64_t)h, false);
 }
 
 static void nv_blit_argb_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                             const uint8_t *src_be, uint32_t src_stride) {
-    gpu_fast_blit_argb_be(g_fb, g_w, g_h, g_pitch, g_fmt, x, y, w, h, src_be, src_stride);
+    gpu_shadow_blit_argb_be(g_fb, g_shadow, g_w, g_h, g_pitch, g_fmt, x, y, w, h, src_be, src_stride);
     gpu_hw_record_op(1U, (uint64_t)w * (uint64_t)h, false);
 }
 
 static void nv_copy_rect(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h) {
-    gpu_fast_copy_rect(g_fb, g_w, g_h, g_pitch, sx, sy, dx, dy, w, h);
+    gpu_shadow_copy_rect(g_fb, g_shadow, g_w, g_h, g_pitch, sx, sy, dx, dy, w, h);
     gpu_hw_record_op(2U, (uint64_t)w * (uint64_t)h, false);
 }
 
@@ -64,6 +65,7 @@ static void nv_wait_vblank(void) {
 
 static void nv_reconfigure(uint32_t w, uint32_t h, uint32_t pitch) {
     g_w = w; g_h = h; g_pitch = pitch;
+    g_shadow = fb_shadow_ptr();
 }
 
 static const gpu_drv_ops_t g_nv_ops = {
@@ -102,6 +104,7 @@ int kmod_init(void) {
         return 0;
     }
     g_fb = fb_ptr(); g_w = fb_width(); g_h = fb_height(); g_pitch = fb_pitch(); g_fmt = fb_format();
+    g_shadow = fb_shadow_ptr();
     if (!g_fb || !g_w || !g_h) {
         kprintf("[GPU-NVIDIA] No linear framebuffer available (standby).\n");
         return 0;
@@ -157,15 +160,19 @@ int kmod_init(void) {
     info.device_id = dev->device_id;
     info.arch_code = arch;
     info.vram_mb = vram_mb;
-    info.caps = GPU_CAP_FAST_BE_BLIT | GPU_CAP_HW_VSYNC | (wc_ok ? GPU_CAP_WC_VRAM : 0U);
+    info.caps = GPU_CAP_FAST_BE_BLIT | GPU_CAP_HW_VSYNC | GPU_CAP_NT_STREAM |
+                (g_shadow ? GPU_CAP_SHADOW_FB : 0U) |
+                (wc_ok ? GPU_CAP_WC_VRAM : 0U);
     kstrncpy(info.active_driver, "gpu_nvidia", sizeof(info.active_driver));
     kstrncpy(info.chip_name, chip, sizeof(info.chip_name));
     gpu_hw_set_info(&info);
 
     fb_register_gpu_ops(&g_nv_ops);
-    kprintf("[GPU-NVIDIA] Online: %s (ven=%04x dev=%04x arch=0x%x boot0=0x%08x, %u MiB, %s, owns_fb=%d)\n",
+    kprintf("[GPU-NVIDIA] Online: %s (ven=%04x dev=%04x arch=0x%x boot0=0x%08x, %u MiB, %s, path=%s, owns_fb=%d)\n",
             chip, dev->vendor_id, dev->device_id, arch, boot0, vram_mb,
-            wc_ok ? "PAT-WC" : "WB/WT", owns_fb ? 1 : 0);
+            wc_ok ? "PAT-WC" : "WB/WT",
+            g_shadow ? "ShadowFB+movntiq" : "PAT-WC-movntiq",
+            owns_fb ? 1 : 0);
     return 0;
 }
 

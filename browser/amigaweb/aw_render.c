@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "aw_common.h"
 
 #include <stdio.h>
@@ -17,6 +17,7 @@
 #define NANOSVGRAST_IMPLEMENTATION
 #include <nanosvg/nanosvgrast.h>
 #include <amigaos68k/amiga_lvo.h>
+#include "aw_fast_ascii.h"
 
 static uint32_t aw_ren_now_ms(void) {
     struct timespec ts;
@@ -24,20 +25,27 @@ static uint32_t aw_ren_now_ms(void) {
     return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
 }
 
-static FT_Library g_ft = NULL;
-static FT_Face    g_face_sans = NULL;
-static FT_Face    g_face_mono = NULL;
-static bool       g_mono_tried = false;
-static int        g_last_sans_px = 0;
-static int        g_last_mono_px = 0;
+#define AW_FACE_SANS_REG  0
+#define AW_FACE_SANS_BOLD 1
+#define AW_FACE_SANS_ITAL 2
+#define AW_FACE_SANS_BI   3
+#define AW_FACE_SERIF_REG 4
+#define AW_FACE_SERIF_BLD 5
+#define AW_FACE_MONO_REG  6
+#define AW_FACE_MONO_BOLD 7
+#define AW_FACE_COUNT     8
 
-/* 2-way set-associative 512-slot FreeType Glyph Cache backed by a single 96 KiB slab */
-#define AW_GLYPH_SETS        256
+static FT_Library g_ft = NULL;
+static FT_Face    g_faces[AW_FACE_COUNT];
+static int        g_face_px[AW_FACE_COUNT];
+
+/* 2-way set-associative 1024-slot FreeType Glyph Cache backed by a single 256 KiB slab */
+#define AW_GLYPH_SETS        512
 #define AW_GLYPH_WAYS        2
-#define AW_GLYPH_SLAB_BYTES  (96U * 1024U)
+#define AW_GLYPH_SLAB_BYTES  (256U * 1024U)
 
 typedef struct aw_glyph_entry {
-    uint32_t key; /* (mono<<16) | (px<<8) | ch, 0 = empty */
+    uint32_t key; /* (face_idx<<24) | (px<<16) | ch, 0 = empty */
     int16_t  bmp_left;
     int16_t  bmp_top;
     uint16_t w;
@@ -66,43 +74,121 @@ void aw_glyph_cache_stats(uint32_t *hits, uint32_t *misses, size_t *bytes) {
     if (bytes) *bytes = g_glyph_used;
 }
 
-static FT_Face aw_get_mono_face(void);
+static FT_Face aw_try_load_face(const char *p1, const char *p2, const char *p3, const char *p4) {
+    FT_Face f = NULL;
+    if (p1 && FT_New_Face(g_ft, p1, 0, &f) == 0) return f;
+    if (p2 && FT_New_Face(g_ft, p2, 0, &f) == 0) return f;
+    if (p3 && FT_New_Face(g_ft, p3, 0, &f) == 0) return f;
+    if (p4 && FT_New_Face(g_ft, p4, 0, &f) == 0) return f;
+    return NULL;
+}
+
+static bool aw_face_tried[AW_FACE_COUNT];
+
+static void aw_ensure_face(int idx) {
+    if (idx < 0 || idx >= AW_FACE_COUNT || g_faces[idx] || aw_face_tried[idx] || !g_ft) return;
+    aw_face_tried[idx] = true;
+    switch (idx) {
+        case AW_FACE_SANS_REG:
+            g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/LiberationSans-Regular.ttf",
+                "/sys/Fonts/_TrueType/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+            break;
+        case AW_FACE_SANS_BOLD:
+            g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/LiberationSans-Bold.ttf",
+                "/sys/Fonts/_TrueType/DejaVuSans-Bold.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
+            break;
+        case AW_FACE_SANS_ITAL:
+            g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/LiberationSans-Italic.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+                NULL, NULL);
+            break;
+        case AW_FACE_SANS_BI:
+            g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/LiberationSans-BoldItalic.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
+                NULL, NULL);
+            break;
+        case AW_FACE_SERIF_REG:
+            g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/LiberationSerif-Regular.ttf",
+                "/sys/Fonts/_TrueType/DejaVuSerif.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
+            break;
+        case AW_FACE_SERIF_BLD:
+            g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/LiberationSerif-Bold.ttf",
+                "/sys/Fonts/_TrueType/DejaVuSerif-Bold.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf");
+            break;
+        case AW_FACE_MONO_REG:
+            g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/DejaVuSansMono.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+                NULL);
+            break;
+        case AW_FACE_MONO_BOLD:
+            g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/DejaVuSansMono-Bold.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+                NULL);
+            break;
+        default: break;
+    }
+}
 
 int aw_render_init(void) {
+    memset(g_faces, 0, sizeof(g_faces));
+    memset(g_face_px, 0, sizeof(g_face_px));
+    memset(aw_face_tried, 0, sizeof(aw_face_tried));
     if (FT_Init_FreeType(&g_ft) == 0) {
-        if (FT_New_Face(g_ft, "/sys/Fonts/_TrueType/DejaVuSans.ttf", 0, &g_face_sans) != 0) {
-            (void)FT_New_Face(g_ft, "/sys/Fonts/_TrueType/LiberationSans-Regular.ttf", 0, &g_face_sans);
-        }
-        (void)aw_get_mono_face();
+        aw_ensure_face(AW_FACE_SANS_REG);
     }
-    g_last_sans_px = 0;
-    g_last_mono_px = 0;
     if (!g_glyph_slab) g_glyph_slab = (uint8_t *)malloc(AW_GLYPH_SLAB_BYTES);
     aw_glyph_cache_clear();
     return 0;
 }
 
-static FT_Face aw_get_mono_face(void) {
-    if (!g_mono_tried) {
-        g_mono_tried = true;
-        if (g_ft && FT_New_Face(g_ft, "/sys/Fonts/_TrueType/DejaVuSansMono.ttf", 0, &g_face_mono) != 0) {
-            g_face_mono = NULL;
-        }
-        g_last_mono_px = 0;
+static int aw_pick_face_idx(uint16_t font_flags) {
+    int idx = AW_FACE_SANS_REG;
+    if (font_flags & AW_FONT_MONO) {
+        idx = (font_flags & AW_FONT_BOLD) ? AW_FACE_MONO_BOLD : AW_FACE_MONO_REG;
+        aw_ensure_face(idx);
+        if (!g_faces[idx]) { idx = AW_FACE_MONO_REG; aw_ensure_face(idx); }
+    } else if (font_flags & AW_FONT_SERIF) {
+        idx = (font_flags & AW_FONT_BOLD) ? AW_FACE_SERIF_BLD : AW_FACE_SERIF_REG;
+        aw_ensure_face(idx);
+        if (!g_faces[idx]) { idx = AW_FACE_SERIF_REG; aw_ensure_face(idx); }
+    } else {
+        if ((font_flags & AW_FONT_BOLD) && (font_flags & AW_FONT_ITALIC)) idx = AW_FACE_SANS_BI;
+        else if (font_flags & AW_FONT_BOLD) idx = AW_FACE_SANS_BOLD;
+        else if (font_flags & AW_FONT_ITALIC) idx = AW_FACE_SANS_ITAL;
+        aw_ensure_face(idx);
+        if (!g_faces[idx] && (font_flags & AW_FONT_BOLD)) { idx = AW_FACE_SANS_BOLD; aw_ensure_face(idx); }
     }
-    return g_face_mono ? g_face_mono : g_face_sans;
+    if (!g_faces[idx]) { idx = AW_FACE_SANS_REG; aw_ensure_face(idx); }
+    return idx;
 }
 
 void aw_render_shutdown(void) {
     aw_glyph_cache_clear();
     free(g_glyph_slab);
     g_glyph_slab = NULL;
-    if (g_face_mono && g_face_mono != g_face_sans) FT_Done_Face(g_face_mono);
-    if (g_face_sans) FT_Done_Face(g_face_sans);
-    g_face_mono = g_face_sans = NULL;
-    g_mono_tried = false;
-    g_last_sans_px = 0;
-    g_last_mono_px = 0;
+    for (int i = 0; i < AW_FACE_COUNT; i++) {
+        if (g_faces[i]) { FT_Done_Face(g_faces[i]); g_faces[i] = NULL; }
+        g_face_px[i] = 0;
+        aw_face_tried[i] = false;
+    }
     if (g_ft) { FT_Done_FreeType(g_ft); g_ft = NULL; }
 }
 
@@ -227,15 +313,33 @@ static void aw_downscale_argb_inplace(uint32_t **argb, int *w, int *h, int max_w
     if (dh < 1) dh = 1;
     uint32_t *dst = (uint32_t *)malloc((size_t)dw * (size_t)dh * 4U);
     if (!dst) return;
-    uint32_t step_x = ((uint32_t)sw << 16) / (uint32_t)dw;
-    uint32_t step_y = ((uint32_t)sh << 16) / (uint32_t)dh;
-    uint32_t sy_fp = 0;
-    for (int y = 0; y < dh; y++, sy_fp += step_y) {
-        const uint32_t *sr = (*argb) + (size_t)(sy_fp >> 16) * (size_t)sw;
-        uint32_t *dr = dst + (size_t)y * (size_t)dw;
-        uint32_t sx_fp = 0;
-        for (int x = 0; x < dw; x++, sx_fp += step_x) {
-            dr[x] = sr[sx_fp >> 16];
+    const uint32_t *src = *argb;
+    for (int y = 0; y < dh; y++) {
+        int sy0 = (int)(((long long)y * sh) / dh);
+        int sy1 = (int)(((long long)(y + 1) * sh) / dh);
+        if (sy1 <= sy0) sy1 = sy0 + 1;
+        if (sy1 > sh) sy1 = sh;
+        for (int x = 0; x < dw; x++) {
+            int sx0 = (int)(((long long)x * sw) / dw);
+            int sx1 = (int)(((long long)(x + 1) * sw) / dw);
+            if (sx1 <= sx0) sx1 = sx0 + 1;
+            if (sx1 > sw) sx1 = sw;
+            uint32_t sa = 0, sr = 0, sg = 0, sb = 0, cnt = 0;
+            for (int yy = sy0; yy < sy1; yy++) {
+                const uint32_t *srow = src + (size_t)yy * (size_t)sw;
+                for (int xx = sx0; xx < sx1; xx++) {
+                    uint32_t p = srow[xx];
+                    sa += (p >> 24) & 255U;
+                    sr += (p >> 16) & 255U;
+                    sg += (p >> 8) & 255U;
+                    sb += p & 255U;
+                    cnt++;
+                }
+            }
+            if (cnt == 0) cnt = 1;
+            dst[(size_t)y * (size_t)dw + (size_t)x] =
+                aw_argb((uint8_t)(sa / cnt), (uint8_t)(sr / cnt),
+                        (uint8_t)(sg / cnt), (uint8_t)(sb / cnt));
         }
     }
     free(*argb);
@@ -257,12 +361,21 @@ static inline void aw_put_px_fast(uint32_t *dst_ptr, uint32_t c) {
 }
 
 static void aw_fill_rect(uint32_t *fb, int fw, int fh, int x, int y, int w, int h, uint32_t c) {
+    uint32_t a = c >> 24;
+    if (a == 0U) return;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > fw) w = fw - x;
     if (y + h > fh) h = fh - y;
     if (w <= 0 || h <= 0) return;
     int end = x + w;
+    if (a < 255U) {
+        for (int j = y; j < y + h; j++) {
+            uint32_t *row = fb + j * fw;
+            for (int i = x; i < end; i++) aw_put_px_fast(&row[i], c);
+        }
+        return;
+    }
     for (int j = y; j < y + h; j++) {
         uint32_t *row = fb + j * fw;
         int i = x;
@@ -308,10 +421,13 @@ static void aw_blit_img(uint32_t *fb, int fw, int fh, int dx, int dy,
     }
 }
 
-static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, uint32_t ch) {
-    uint32_t key = ((uint32_t)(mono ? 1U : 0U) << 24) | ((uint32_t)(px & 0xFF) << 16) | (ch & 0xFFFFU);
+static const aw_glyph_entry_t *aw_glyph_get(int face_idx, int px, uint32_t ch) {
+    if (face_idx < 0 || face_idx >= AW_FACE_COUNT) face_idx = AW_FACE_SANS_REG;
+    FT_Face face = g_faces[face_idx];
+    if (!face) return NULL;
+    uint32_t key = ((uint32_t)(face_idx & 0x0F) << 24) | ((uint32_t)(px & 0xFF) << 16) | (ch & 0xFFFFU);
     if (key == 0U) key = 1U;
-    uint32_t set = ((key * 2654435761U) >> 24) & (AW_GLYPH_SETS - 1U);
+    uint32_t set = ((key * 2654435761U) >> 23) & (AW_GLYPH_SETS - 1U);
     if (g_glyph_slab) {
         if (g_glyph_tab[set][0].key == key) {
             g_glyph_hits++;
@@ -325,17 +441,16 @@ static const aw_glyph_entry_t *aw_glyph_get(FT_Face face, bool mono, int px, uin
         }
     }
     g_glyph_misses++;
-    int *last_px = (face == g_face_mono) ? &g_last_mono_px : &g_last_sans_px;
-    if (*last_px != px) {
+    if (g_face_px[face_idx] != px) {
         FT_Set_Pixel_Sizes(face, 0, (FT_UInt)px);
-        *last_px = px;
+        g_face_px[face_idx] = px;
     }
     if (FT_Load_Char(face, (FT_ULong)ch, FT_LOAD_RENDER | FT_LOAD_NO_HINTING) != 0) return NULL;
     FT_GlyphSlot g = face->glyph;
     size_t gw = g->bitmap.width;
     size_t gh = g->bitmap.rows;
     size_t need = gw * gh;
-    if (!g_glyph_slab || need > 2048U) return NULL;
+    if (!g_glyph_slab || need > 4096U) return NULL;
     if (g_glyph_used + need > AW_GLYPH_SLAB_BYTES) aw_glyph_cache_clear();
     uint32_t off = (uint32_t)g_glyph_used;
     for (size_t r = 0; r < gh; r++) {
@@ -373,18 +488,56 @@ static uint32_t aw_utf8_next(const char **pp) {
     }
     if ((c & 0xF8U) == 0xF0U && s[1] && s[2] && s[3]) {
         *pp = (const char *)(s + 4);
-        return '?';
+        return 0x2022U; /* compact fallback for 4-byte emoji/sym */
     }
     *pp = (const char *)(s + 1);
     return (uint32_t)c;
 }
 
-static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
-                        int px_size, uint32_t color, bool mono, int max_w, int clip_y0, int clip_y1) {
+int aw_measure_char(uint32_t cp, int px, uint16_t font_flags) {
+    if (px < 8) px = 12;
+    if (px > 48) px = 48;
+    int fidx = aw_pick_face_idx(font_flags);
+    if (!g_faces[fidx]) {
+        return (px * 58) / 100 > 4 ? (px * 58) / 100 : 4;
+    }
+    const aw_glyph_entry_t *ge = aw_glyph_get(fidx, px, cp);
+    if (!ge) return (cp == ' ') ? (px / 3) : (px / 2);
+    return ge->adv_x > 0 ? (int)ge->adv_x : (px / 3);
+}
+
+int aw_measure_text(const char *s, size_t len, int px, uint16_t font_flags) {
+    if (!s || len == 0) return 0;
+    if (px < 8) px = 12;
+    if (px > 48) px = 48;
+    int fidx = aw_pick_face_idx(font_flags);
+    bool have_ft = (g_faces[fidx] != NULL);
+    int total = 0;
+    const char *p = s;
+    const char *end = s + len;
+    while (p < end && *p) {
+        if (*p == '\n') break;
+        const char *prev = p;
+        uint32_t ch = aw_utf8_next(&p);
+        if (p > end) p = end;
+        if (p == prev) break;
+        if (ch < 32U) continue;
+        if (!have_ft) {
+            total += (px * 58) / 100 > 4 ? (px * 58) / 100 : 4;
+        } else {
+            const aw_glyph_entry_t *ge = aw_glyph_get(fidx, px, ch);
+            total += ge ? (int)ge->adv_x : (px / 3);
+        }
+    }
+    return total;
+}
+
+static int aw_draw_text_styled(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
+                               int px_size, uint32_t color, uint16_t font_flags,
+                               int max_w, int clip_y0, int clip_y1) {
     if (!s || !s[0]) return 0;
-    FT_Face face = mono ? aw_get_mono_face() : g_face_sans;
-    if (!face) face = g_face_sans;
-    if (!face) {
+    int fidx = aw_pick_face_idx(font_flags);
+    if (!g_faces[fidx]) {
         int cx = x;
         for (const char *p = s; *p && (max_w <= 0 || cx - x + 7 <= max_w); p++) {
             if (*p != ' ') aw_fill_rect(fb, fw, fh, cx + 1, y - 6, 4, 6, color);
@@ -394,7 +547,6 @@ static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *
     }
     int px = px_size > 8 ? px_size : 12;
     if (px > 48) px = 48;
-    bool use_mono = (face == g_face_mono);
     uint32_t opaque_c = 0xFF000000U | (color & 0x00FFFFFFU);
     uint32_t fg_rb = color & 0x00FF00FFU;
     uint32_t fg_g  = color & 0x0000FF00U;
@@ -407,7 +559,7 @@ static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *
         uint32_t ch = aw_utf8_next(&p);
         if (ch < 32U) continue;
         if (max_w > 0 && cx - x + px / 2 > max_w) break;
-        const aw_glyph_entry_t *ge = aw_glyph_get(face, use_mono, px, ch);
+        const aw_glyph_entry_t *ge = aw_glyph_get(fidx, px, ch);
         if (!ge) {
             if (g_glyph_slab) { cx += px / 2; continue; }
             continue;
@@ -442,36 +594,51 @@ static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *
     return cx - x;
 }
 
+static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
+                        int px_size, uint32_t color, bool mono, int max_w, int clip_y0, int clip_y1) {
+    return aw_draw_text_styled(fb, fw, fh, x, y, s, px_size, color,
+                               mono ? AW_FONT_MONO : 0U, max_w, clip_y0, clip_y1);
+}
+
 static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
-                             int px_size, uint32_t color, bool mono, int max_w, int clip_y0, int clip_y1) {
+                             int px_size, uint32_t color, uint16_t font_flags,
+                             int max_w, int clip_y0, int clip_y1) {
     if (!s || !s[0]) return 0;
     int lh = px_size + 5;
-    int cw = (px_size * (mono ? 62 : 64)) / 100;
-    if (cw < 6) cw = 6;
-    int max_chars = max_w / cw;
-    if (max_chars < 16) max_chars = 16;
+    if (max_w < 24) max_w = 24;
     const char *p = s;
     int row = 0;
-    while (*p) {
+    while (*p && row < 200) {
         const char *nl = strchr(p, '\n');
         size_t seg_len = nl ? (size_t)(nl - p) : strlen(p);
-        if (seg_len == 0 && nl) { row++; p = nl + 1; if (row > 36) break; continue; }
-        size_t take = seg_len < (size_t)max_chars ? seg_len : (size_t)max_chars;
-        if (!mono && take < seg_len) {
-            size_t sp = take;
-            while (sp > 0 && p[sp] != ' ') sp--;
-            if (sp > 0) take = sp;
+        if (seg_len == 0 && nl) { row++; p = nl + 1; continue; }
+        /* Measure how much fits in max_w */
+        size_t take = 0, last_sp = 0;
+        int wsum = 0;
+        const char *scan = p;
+        const char *seg_end = p + seg_len;
+        while (scan < seg_end) {
+            const char *prev = scan;
+            uint32_t cp = aw_utf8_next(&scan);
+            if (scan > seg_end) scan = seg_end;
+            if (scan == prev) break;
+            int cw = aw_measure_char(cp, px_size, font_flags);
+            if (wsum + cw > max_w && take > 0) break;
+            wsum += cw;
+            take = (size_t)(scan - p);
+            if (cp == ' ') last_sp = take;
         }
-        char line[256];
+        if (take < seg_len && last_sp > 0 && !(font_flags & AW_FONT_MONO)) take = last_sp;
+        if (take == 0) take = seg_len < 16 ? seg_len : 16;
+        char line[512];
         size_t cp = take < sizeof(line) - 1 ? take : sizeof(line) - 1;
         memcpy(line, p, cp);
         line[cp] = 0;
-        aw_draw_text(fb, fw, fh, x, y + row * lh + px_size, line, px_size, color, mono, max_w, clip_y0, clip_y1);
+        aw_draw_text_styled(fb, fw, fh, x, y + row * lh + px_size, line, px_size, color, font_flags, max_w + 8, clip_y0, clip_y1);
         p += take;
         if (take == seg_len && nl) p = nl + 1;
-        else if (!mono) while (*p == ' ') p++;
+        else while (*p == ' ') p++;
         row++;
-        if (row > 36) break;
     }
     return row * lh;
 }
@@ -621,6 +788,273 @@ static bool aw_buf_contains_svg(const uint8_t *data, size_t len) {
     return false;
 }
 
+/* Clean-room in-memory BMP decoder (24/32-bit uncompressed) */
+static int aw_dec_bmp(const uint8_t *d, size_t len, uint32_t **out, int *ow, int *oh) {
+    if (len < 54 || d[0] != 'B' || d[1] != 'M') return -1;
+    uint32_t off = (uint32_t)d[10] | ((uint32_t)d[11] << 8) | ((uint32_t)d[12] << 16) | ((uint32_t)d[13] << 24);
+    int32_t w = (int32_t)((uint32_t)d[18] | ((uint32_t)d[19] << 8) | ((uint32_t)d[20] << 16) | ((uint32_t)d[21] << 24));
+    int32_t h = (int32_t)((uint32_t)d[22] | ((uint32_t)d[23] << 8) | ((uint32_t)d[24] << 16) | ((uint32_t)d[25] << 24));
+    uint16_t bpp = (uint16_t)((uint16_t)d[28] | ((uint16_t)d[29] << 8));
+    bool top_down = false;
+    if (h < 0) { h = -h; top_down = true; }
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || (bpp != 24 && bpp != 32)) return -1;
+    size_t row_bytes = (((size_t)w * bpp + 31U) / 32U) * 4U;
+    if ((size_t)off + row_bytes * (size_t)h > len) return -1;
+    uint32_t *argb = (uint32_t *)malloc((size_t)w * (size_t)h * 4U);
+    if (!argb) return -1;
+    for (int y = 0; y < h; y++) {
+        int sy = top_down ? y : (h - 1 - y);
+        const uint8_t *sr = d + off + (size_t)sy * row_bytes;
+        uint32_t *dr = argb + (size_t)y * (size_t)w;
+        if (bpp == 32) {
+            for (int x = 0; x < w; x++) {
+                uint8_t b = sr[x * 4], g = sr[x * 4 + 1], r = sr[x * 4 + 2], a = sr[x * 4 + 3];
+                dr[x] = aw_argb(a ? a : 255, r, g, b);
+            }
+        } else {
+            for (int x = 0; x < w; x++) {
+                dr[x] = aw_argb(255, sr[x * 3 + 2], sr[x * 3 + 1], sr[x * 3]);
+            }
+        }
+    }
+    int iw = w, ih = h;
+    aw_downscale_argb_inplace(&argb, &iw, &ih, AW_IMG_MAX_W, AW_IMG_MAX_H);
+    *out = argb; *ow = iw; *oh = ih;
+    return 0;
+}
+
+/* Clean-room in-memory GIF87a/89a first-frame LZW decoder */
+static int aw_dec_gif(const uint8_t *d, size_t len, uint32_t **out, int *ow, int *oh) {
+    if (len < 14 || (memcmp(d, "GIF87a", 6) != 0 && memcmp(d, "GIF89a", 6) != 0)) return -1;
+    int gw = (int)d[6] | ((int)d[7] << 8);
+    int gh = (int)d[8] | ((int)d[9] << 8);
+    uint8_t packed = d[10];
+    if (gw <= 0 || gh <= 0 || gw > 2048 || gh > 2048) return -1;
+    size_t pos = 13;
+    uint32_t gct[256];
+    for (int i = 0; i < 256; i++) gct[i] = 0xFF000000U;
+    if (packed & 0x80U) {
+        int n = 1 << ((packed & 7U) + 1);
+        if (pos + (size_t)n * 3U > len) return -1;
+        for (int i = 0; i < n; i++) {
+            gct[i] = aw_argb(255, d[pos], d[pos + 1], d[pos + 2]);
+            pos += 3;
+        }
+    }
+    int trans_idx = -1;
+    while (pos < len) {
+        uint8_t blk = d[pos++];
+        if (blk == 0x3BU) break;
+        if (blk == 0x21U) {
+            if (pos >= len) break;
+            uint8_t lbl = d[pos++];
+            if (lbl == 0xF9U && pos < len && d[pos] == 4 && pos + 5 <= len) {
+                if (d[pos + 1] & 1U) trans_idx = d[pos + 4];
+            }
+            while (pos < len) {
+                uint8_t sz = d[pos++];
+                if (sz == 0) break;
+                pos += sz;
+            }
+            continue;
+        }
+        if (blk == 0x2CU) {
+            if (pos + 9 > len) return -1;
+            int ix = (int)d[pos] | ((int)d[pos + 1] << 8);
+            int iy = (int)d[pos + 2] | ((int)d[pos + 3] << 8);
+            int iw = (int)d[pos + 4] | ((int)d[pos + 5] << 8);
+            int ih = (int)d[pos + 6] | ((int)d[pos + 7] << 8);
+            uint8_t ipk = d[pos + 8];
+            pos += 9;
+            uint32_t *ct = gct;
+            uint32_t lct[256];
+            if (ipk & 0x80U) {
+                int n = 1 << ((ipk & 7U) + 1);
+                if (pos + (size_t)n * 3U > len) return -1;
+                for (int i = 0; i < n; i++) {
+                    lct[i] = aw_argb(255, d[pos], d[pos + 1], d[pos + 2]);
+                    pos += 3;
+                }
+                ct = lct;
+            }
+            if (pos >= len) return -1;
+            int min_cs = d[pos++];
+            if (min_cs < 2 || min_cs > 8) return -1;
+            /* Concatenate sub-blocks */
+            size_t bcap = len - pos + 4, blen = 0;
+            uint8_t *bs = (uint8_t *)malloc(bcap);
+            if (!bs) return -1;
+            while (pos < len) {
+                uint8_t sz = d[pos++];
+                if (sz == 0) break;
+                if (pos + sz > len) { free(bs); return -1; }
+                memcpy(bs + blen, d + pos, sz);
+                blen += sz;
+                pos += sz;
+            }
+            size_t npix = (size_t)gw * (size_t)gh;
+            uint32_t *argb = (uint32_t *)calloc(npix, 4U);
+            if (!argb) { free(bs); return -1; }
+            int clear = 1 << min_cs, eoi = clear + 1, next_code = eoi + 1;
+            int cs = min_cs + 1, mask = (1 << cs) - 1;
+            int prefix[4096]; uint8_t suffix[4096], stack[4096];
+            for (int i = 0; i < clear; i++) { prefix[i] = -1; suffix[i] = (uint8_t)i; }
+            size_t bit_pos = 0, out_i = 0, max_out = (size_t)iw * (size_t)ih;
+            int old_code = -1, first = 0;
+            bool interlace = (ipk & 0x40U) != 0;
+            static const int istart[4] = { 0, 4, 2, 1 };
+            static const int istep[4]  = { 8, 8, 4, 2 };
+            int ipass = 0, irow = 0;
+            while (out_i < max_out && (bit_pos >> 3) < blen) {
+                size_t byte_i = bit_pos >> 3;
+                uint32_t acc = bs[byte_i];
+                if (byte_i + 1 < blen) acc |= (uint32_t)bs[byte_i + 1] << 8;
+                if (byte_i + 2 < blen) acc |= (uint32_t)bs[byte_i + 2] << 16;
+                int code = (int)((acc >> (bit_pos & 7)) & (uint32_t)mask);
+                bit_pos += (size_t)cs;
+                if (code == clear) {
+                    cs = min_cs + 1; mask = (1 << cs) - 1; next_code = eoi + 1; old_code = -1; continue;
+                }
+                if (code == eoi) break;
+                int in_code = code, sp = 0;
+                if (code >= next_code) {
+                    if (old_code < 0 || sp >= 4096) break;
+                    stack[sp++] = (uint8_t)first;
+                    code = old_code;
+                }
+                while (code >= clear && sp < 4095) {
+                    stack[sp++] = suffix[code];
+                    code = prefix[code];
+                }
+                if (code < 0 || code >= 256) break;
+                first = suffix[code];
+                stack[sp++] = (uint8_t)first;
+                while (sp > 0 && out_i < max_out) {
+                    uint8_t ci = stack[--sp];
+                    int px = (int)(out_i % (size_t)iw);
+                    int py_raw = (int)(out_i / (size_t)iw);
+                    int py = py_raw;
+                    if (interlace) {
+                        py = istart[ipass] + irow * istep[ipass];
+                        if (px == iw - 1) {
+                            irow++;
+                            while (ipass < 3 && istart[ipass] + irow * istep[ipass] >= ih) { ipass++; irow = 0; }
+                        }
+                    }
+                    int dx = ix + px, dy = iy + py;
+                    if (dx >= 0 && dx < gw && dy >= 0 && dy < gh) {
+                        argb[(size_t)dy * (size_t)gw + (size_t)dx] = (ci == trans_idx) ? 0U : ct[ci];
+                    }
+                    out_i++;
+                }
+                if (old_code >= 0 && next_code < 4096) {
+                    prefix[next_code] = old_code;
+                    suffix[next_code] = (uint8_t)first;
+                    next_code++;
+                    if (next_code > mask && cs < 12) { cs++; mask = (1 << cs) - 1; }
+                }
+                old_code = in_code;
+            }
+            free(bs);
+            aw_downscale_argb_inplace(&argb, &gw, &gh, AW_IMG_MAX_W, AW_IMG_MAX_H);
+            *out = argb; *ow = gw; *oh = gh;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int aw_b64_val(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static uint8_t *aw_b64_decode(const char *s, size_t len, size_t *out_len) {
+    uint8_t *out = (uint8_t *)malloc((len * 3U) / 4U + 4U);
+    if (!out) return NULL;
+    size_t o = 0;
+    int buf = 0, bits = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '=') break;
+        int v = aw_b64_val(c);
+        if (v < 0) continue;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[o++] = (uint8_t)((buf >> bits) & 0xFF);
+        }
+    }
+    out[o] = 0;
+    if (out_len) *out_len = o;
+    return out;
+}
+
+static int aw_hex1(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+int aw_decode_data_uri_image(aw_app_t *app, const char *uri, int *out_w, int *out_h) {
+    if (out_w) *out_w = 0;
+    if (out_h) *out_h = 0;
+    if (!app || !uri || strncasecmp(uri, "data:image/", 11) != 0) return -1;
+    int ci = aw_img_cache_get(app, uri);
+    if (ci >= 0) {
+        if (out_w) *out_w = app->img_cache[ci].w;
+        if (out_h) *out_h = app->img_cache[ci].h;
+        return ci;
+    }
+    const char *comma = strchr(uri, ',');
+    if (!comma) return -1;
+    const char *b64p = strcasestr(uri, ";base64,");
+    const char *svgp = strcasestr(uri, "svg+xml");
+    bool is_b64 = (b64p != NULL && b64p < comma + 1);
+    bool is_svg = (svgp != NULL && svgp < comma);
+    const char *payload = comma + 1;
+    size_t plen = strlen(payload);
+    uint8_t *raw = NULL;
+    size_t rlen = 0;
+    if (is_b64) {
+        raw = aw_b64_decode(payload, plen, &rlen);
+    } else {
+        raw = (uint8_t *)malloc(plen + 1U);
+        if (raw) {
+            for (size_t i = 0; i < plen; i++) {
+                if (payload[i] == '%' && i + 2 < plen) {
+                    int h1 = aw_hex1(payload[i + 1]), h2 = aw_hex1(payload[i + 2]);
+                    if (h1 >= 0 && h2 >= 0) {
+                        raw[rlen++] = (uint8_t)((h1 << 4) | h2);
+                        i += 2;
+                        continue;
+                    }
+                }
+                raw[rlen++] = (uint8_t)payload[i];
+            }
+            raw[rlen] = 0;
+        }
+    }
+    if (!raw || rlen == 0) { free(raw); return -1; }
+    uint32_t *argb = NULL; int iw = 0, ih = 0;
+    int rc = is_svg ? aw_decode_svg_bytes((const char *)raw, &argb, &iw, &ih)
+                    : aw_decode_image_bytes(raw, rlen, "data", &argb, &iw, &ih);
+    free(raw);
+    if (rc != 0 || !argb) return -1;
+    ci = aw_img_cache_put(app, uri, argb, iw, ih);
+    if (ci >= 0) {
+        if (out_w) *out_w = app->img_cache[ci].w;
+        if (out_h) *out_h = app->img_cache[ci].h;
+    }
+    return ci;
+}
+
 int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
                           uint32_t **out_argb, int *out_w, int *out_h) {
     (void)hint;
@@ -629,6 +1063,19 @@ int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
     if (data[0] == 0xFF && data[1] == 0xD8) return aw_dec_jpeg(data, len, out_argb, out_w, out_h);
     if (len >= 12 && memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WEBP", 4) == 0)
         return aw_dec_webp(data, len, out_argb, out_w, out_h);
+    if (memcmp(data, "GIF87a", 6) == 0 || memcmp(data, "GIF89a", 6) == 0)
+        return aw_dec_gif(data, len, out_argb, out_w, out_h);
+    if (data[0] == 'B' && data[1] == 'M')
+        return aw_dec_bmp(data, len, out_argb, out_w, out_h);
+    /* ICO container with embedded PNG or DIB */
+    if (len >= 22 && data[0] == 0 && data[1] == 0 && data[2] == 1 && data[3] == 0) {
+        uint32_t ioff = (uint32_t)data[18] | ((uint32_t)data[19] << 8) | ((uint32_t)data[20] << 16) | ((uint32_t)data[21] << 24);
+        uint32_t isz  = (uint32_t)data[14] | ((uint32_t)data[15] << 8) | ((uint32_t)data[16] << 16) | ((uint32_t)data[17] << 24);
+        if (ioff < len && isz >= 8 && ioff + isz <= len) {
+            if (memcmp(data + ioff, "\x89PNG\r\n\x1a\n", 8) == 0)
+                return aw_dec_png(data + ioff, isz, out_argb, out_w, out_h);
+        }
+    }
     if (aw_buf_contains_svg(data, len)) {
         char *tmp = (char *)malloc(len + 1U);
         if (!tmp) return -1;
@@ -638,26 +1085,7 @@ int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
         free(tmp);
         return rc;
     }
-    /* Fallback to AmigaOS68k DataType bridge for GIF/BMP/ILBM/TGA/QOI/PDF */
-    const char *tp = "/tmp/aw_dt_img";
-    FILE *fp = fopen(tp, "wb");
-    if (fp) { fwrite(data, 1, len, fp); fclose(fp); }
-    amiga_dt_info_t info;
-    uint32_t cap = 640U * 400U * 4U;
-    uint32_t *buf = (uint32_t *)malloc(cap);
-    int rc = -1;
-    if (buf && amiga_dt_decode_argb(tp, &info, buf, cap) == 0 && info.w > 0 && info.h > 0) {
-        size_t need = (size_t)info.w * (size_t)info.h * 4U;
-        uint32_t *shrunk = (uint32_t *)realloc(buf, need);
-        *out_argb = shrunk ? shrunk : buf;
-        *out_w = (int)info.w;
-        *out_h = (int)info.h;
-        rc = 0;
-    } else {
-        free(buf);
-    }
-    unlink(tp);
-    return rc;
+    return -1;
 }
 
 int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
@@ -861,7 +1289,7 @@ void aw_render_frame(aw_app_t *app) {
     }
     {
         char mright[96];
-        snprintf(mright, sizeof(mright), "Search: %s  |  AmigaWeb 1.5", aw_search_engine_name(app->search_engine));
+        snprintf(mright, sizeof(mright), "Search: %s  |  AmigaWeb 2.0", aw_search_engine_name(app->search_engine));
         aw_draw_text(fb, W, H, W - 220, 16, mright, 10, 0xFF94A3B8U, false, 212, 0, AW_MENUBAR_H);
     }
 
@@ -982,15 +1410,47 @@ void aw_render_frame(aw_app_t *app) {
         aw_layout_box_t *b = &tab->boxes[i];
         int dy = vy0 + b->y - tab->scroll_y;
         if (dy + b->h < vy0 || dy >= vy1) continue;
+        uint32_t op = b->opacity ? b->opacity : 255U;
         if (b->flags & AW_BOX_HAS_BG) {
-            int y_top = dy < vy0 ? vy0 : dy;
-            int y_bot = dy + b->h > vy1 ? vy1 : dy + b->h;
-            aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, b->bg);
+            uint32_t bg = b->bg;
+            if (op < 255U) {
+                uint32_t a = (((bg >> 24) & 255U) * op) / 255U;
+                bg = (a << 24) | (bg & 0x00FFFFFFU);
+            }
+            if (b->border_radius >= 2 && dy >= vy0 && dy + b->h <= vy1) {
+                aw_fill_rrect(fb, W, H, b->x, dy, b->w, b->h, bg);
+            } else {
+                int y_top = dy < vy0 ? vy0 : dy;
+                int y_bot = dy + b->h > vy1 ? vy1 : dy + b->h;
+                aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, bg);
+            }
         }
         if (b->flags & AW_BOX_HAS_BORDER) {
             uint32_t bc = b->border_color;
             if ((b->flags & AW_BOX_IS_INPUT) && tab->focused_field == b->img_idx) bc = 0xFF38BDF8U;
-            aw_draw_rect(fb, W, H, b->x, dy, b->w, b->h, b->border_w > 0 ? b->border_w : 1, bc);
+            int bt = b->border_top ? b->border_top : b->border_w;
+            int br = b->border_right ? b->border_right : b->border_w;
+            int bb = b->border_bottom ? b->border_bottom : b->border_w;
+            int bl = b->border_left ? b->border_left : b->border_w;
+            /* If per-side borders were explicitly specified, honor zeros */
+            if (b->border_top || b->border_right || b->border_bottom || b->border_left) {
+                bt = b->border_top; br = b->border_right; bb = b->border_bottom; bl = b->border_left;
+            }
+            if (b->border_radius >= 2 && bt == 1 && br == 1 && bb == 1 && bl == 1 && dy >= vy0 && dy + b->h <= vy1) {
+                aw_draw_rrect(fb, W, H, b->x, dy, b->w, b->h, bc);
+            } else {
+                if (bt > 0 && dy >= vy0 && dy < vy1) aw_fill_rect(fb, W, H, b->x, dy, b->w, bt, bc);
+                if (bb > 0 && dy + b->h - bb >= vy0 && dy + b->h - bb < vy1)
+                    aw_fill_rect(fb, W, H, b->x, dy + b->h - bb, b->w, bb, bc);
+                if (bl > 0) {
+                    int yt = dy < vy0 ? vy0 : dy, yb = dy + b->h > vy1 ? vy1 : dy + b->h;
+                    if (yb > yt) aw_fill_rect(fb, W, H, b->x, yt, bl, yb - yt, bc);
+                }
+                if (br > 0) {
+                    int yt = dy < vy0 ? vy0 : dy, yb = dy + b->h > vy1 ? vy1 : dy + b->h;
+                    if (yb > yt) aw_fill_rect(fb, W, H, b->x + b->w - br, yt, br, yb - yt, bc);
+                }
+            }
         }
         if (b->flags & AW_BOX_IS_INPUT) {
             const char *val = (tab->forms && b->img_idx >= 0 && b->img_idx < tab->form_count)
@@ -1005,30 +1465,54 @@ void aw_render_frame(aw_app_t *app) {
                 mask[ml] = 0;
                 val = mask;
             }
-            int tw_px = aw_draw_text(fb, W, H, b->x + 8, dy + 19, val, 13, b->fg, false, b->w - 16, vy0, vy1);
-            if (tab->focused_field == b->img_idx && dy + 5 >= vy0 && dy + 22 < vy1) {
-                aw_fill_rect(fb, W, H, b->x + 9 + tw_px, dy + 6, 2, 16, 0xFF1A202CU);
+            int fs = b->font_size ? b->font_size : 13;
+            int by = dy + (b->h + fs) / 2 - 2;
+            uint32_t tc = b->fg;
+            if (!val[0] && b->text && b->text[0]) { val = b->text; tc = 0xFF94A3B8U; }
+            int tw_px = aw_draw_text_styled(fb, W, H, b->x + 8, by, val, fs, tc, b->font_flags, b->w - 16, vy0, vy1);
+            if (tab->focused_field == b->img_idx && dy + 5 >= vy0 && dy + b->h - 4 < vy1) {
+                aw_fill_rect(fb, W, H, b->x + 9 + tw_px, dy + 5, 2, b->h - 10, 0xFF0F172AU);
             }
         } else if (b->flags & AW_BOX_IS_BUTTON) {
             const char *lbl = b->text ? b->text : "Submit";
-            int est = (int)strlen(lbl) * 7;
-            int lx = b->x + (b->w > est ? (b->w - est) / 2 : 6);
-            aw_draw_text(fb, W, H, lx, dy + 17, lbl, 12, b->fg, false, b->w - 8, vy0, vy1);
+            int fs = b->font_size ? b->font_size : 13;
+            int tw = aw_measure_text(lbl, strlen(lbl), fs, b->font_flags);
+            int lx = b->x + (b->w > tw ? (b->w - tw) / 2 : 6);
+            int by = dy + (b->h + fs) / 2 - 2;
+            aw_draw_text_styled(fb, W, H, lx, by, lbl, fs, b->fg, b->font_flags, b->w - 6, vy0, vy1);
         } else if ((b->flags & AW_BOX_IS_IMAGE) && b->img_idx >= 0 && b->img_idx < AW_IMG_CACHE_SLOTS) {
             aw_img_entry_t *im = &app->img_cache[b->img_idx];
             if (im->argb) aw_blit_img(fb, W, H, b->x, dy, im->argb, im->w, im->h, vy0, vy1);
+        } else if ((b->flags & AW_BOX_INLINE_RUN) && b->text && b->text[0]) {
+            int fs = b->font_size ? b->font_size : 14;
+            uint16_t ff = b->font_flags;
+            if (b->flags & AW_BOX_BOLD) ff |= AW_FONT_BOLD;
+            if (b->flags & AW_BOX_MONO) ff |= AW_FONT_MONO;
+            int base_y = dy + (b->h + fs) / 2 - 2;
+            int adv = aw_draw_text_styled(fb, W, H, b->x, base_y, b->text, fs, b->fg, ff, b->w + 6, vy0, vy1);
+            bool want_ul = ((b->flags & AW_BOX_UNDERLINE) != 0) ||
+                           (((b->flags & AW_BOX_IS_LINK) != 0) && ((b->flags & AW_BOX_NO_UNDERLINE) == 0));
+            if (want_ul && adv > 1 && base_y + 2 >= vy0 && base_y + 2 < vy1) {
+                aw_fill_rect(fb, W, H, b->x, base_y + 2, adv, 1, b->fg);
+            }
+            if ((b->flags & AW_BOX_STRIKE) && adv > 1 && base_y - fs / 3 >= vy0 && base_y - fs / 3 < vy1) {
+                aw_fill_rect(fb, W, H, b->x, base_y - fs / 3, adv, 1, b->fg);
+            }
         } else if (b->text && b->text[0]) {
             int fs = b->font_size ? b->font_size : 13;
+            uint16_t ff = b->font_flags;
+            if (b->flags & AW_BOX_BOLD) ff |= AW_FONT_BOLD;
+            if (b->flags & AW_BOX_MONO) ff |= AW_FONT_MONO;
             int tx_draw = b->x;
             if (b->flags & (AW_BOX_CENTER | AW_BOX_RIGHT)) {
-                int est = (int)strlen(b->text) * ((fs * 56) / 100);
+                int est = aw_measure_text(b->text, strlen(b->text), fs, ff);
                 if (est < b->w) {
                     if (b->flags & AW_BOX_CENTER) tx_draw = b->x + (b->w - est) / 2;
                     else tx_draw = b->x + b->w - est - 2;
                 }
             }
             aw_draw_text_wrap(fb, W, H, tx_draw, dy, b->text, fs,
-                              b->fg, (b->flags & AW_BOX_MONO) != 0, b->w - (tx_draw - b->x), vy0, vy1);
+                              b->fg, ff, b->w - (tx_draw - b->x), vy0, vy1);
         }
     }
 
@@ -1098,7 +1582,7 @@ void aw_render_frame(aw_app_t *app) {
         aw_fill_rrect(fb, W, H, W - 70, dy + 2, 62, 20, 0xFF15803DU);
         aw_draw_text(fb, W, H, W - 56, dy + 16, "Trim", 11, 0xFFFFFFFFU, true, 50, dy, dy + 24);
         char info[192];
-        snprintf(info, sizeof(info), "AmigaWeb 1.5 | DL: %s", app->downloads_dir_amiga);
+        snprintf(info, sizeof(info), "AmigaWeb 2.0 | DL: %s", app->downloads_dir_amiga);
         aw_draw_text(fb, W, H, 248, dy + 16, info, 11, 0xFF94A3B8U, true, W - 328, dy, dy + 24);
 
         int ry = dy + 40;
@@ -1276,7 +1760,7 @@ void aw_render_frame(aw_app_t *app) {
         }
     }
 
-    /* 9. About AmigaWeb 1.5 Modal Card */
+    /* 9. About AmigaWeb 2.0 Modal Card */
     if (app->show_about) {
         int mw = 420, mh = 196;
         int mx = (W - mw) / 2, my = (H - mh) / 2;
@@ -1285,7 +1769,7 @@ void aw_render_frame(aw_app_t *app) {
         aw_draw_rrect(fb, W, H, mx, my, mw, mh, 0xFF38BDF8U);
         aw_fill_rect(fb, W, H, mx + 1, my + 1, mw - 2, 34, 0xFF243044U);
         aw_icon_globe(fb, W, H, mx + 14, my + 12, 0xFF38BDF8U);
-        aw_draw_text(fb, W, H, mx + 32, my + 23, "About AmigaWeb 1.5", 13, 0xFFFFFFFFU, false, mw - 48, my, my + 35);
+        aw_draw_text(fb, W, H, mx + 32, my + 23, "About AmigaWeb 2.0", 13, 0xFFFFFFFFU, false, mw - 48, my, my + 35);
         char a1[128], a2[128], a3[128];
         snprintf(a1, sizeof(a1), "Native MC68060 Web Browser (libcurl / mbedTLS / Lexbor / FreeType)");
         snprintf(a2, sizeof(a2), "Profile: %s  |  Search: %s  |  TLS CA: %s",

@@ -41,32 +41,52 @@ extern void wb_desktop_open_file(const char *path);
 
 static int rx_apply_theme_preset(const char *name) {
     rx_theme_t th;
-    rx_get_theme(&th);
+    if (!name || !name[0]) return 0;
     if (k68_stricmp(name, "OS32") == 0 || k68_stricmp(name, "DEFAULT") == 0) {
-        th.style = 1; th.bevel = 2; th.win_pattern = 0; th.title_gradient = TRUE;
-        th.palette[0] = 0xFFB4B6BAU; th.palette[1] = 0xFF10141AU;
-        th.palette[2] = 0xFFFFFFFFU; th.palette[3] = 0xFF2E69B5U;
-        th.pat_c0 = 0xFFB4B6BAU; th.pat_c1 = 0xFFA2A4A8U;
-    } else if (k68_stricmp(name, "MAGICWB") == 0) {
-        th.style = 1; th.bevel = 2; th.win_pattern = 2; th.title_gradient = TRUE;
-        th.palette[0] = 0xFF9EA2AAU; th.palette[1] = 0xFF111318U;
-        th.palette[2] = 0xFFEAECEF; th.palette[3] = 0xFF5678A8U;
-        th.pat_c0 = 0xFF9EA2AAU; th.pat_c1 = 0xFF8C9098U;
+        if (!theme_build_preset(THEME_WB31, &th)) return 0;
+        theme_set_active_id(THEME_WB31);
     } else if (k68_stricmp(name, "RETRO13") == 0 || k68_stricmp(name, "OS13") == 0) {
-        th.style = 0; th.bevel = 0; th.win_pattern = 0; th.title_gradient = FALSE;
-        th.palette[0] = 0xFF0055AAU; th.palette[1] = 0xFFFFFFFFU;
-        th.palette[2] = 0xFF000022U; th.palette[3] = 0xFFFF8800U;
-        th.pat_c0 = 0xFF0055AAU; th.pat_c1 = 0xFF004890U;
+        if (!theme_build_preset(THEME_WB13, &th)) return 0;
+        theme_set_active_id(THEME_WB13);
+    } else if (k68_stricmp(name, "MAGICWB") == 0) {
+        if (!theme_build_preset(THEME_WB31, &th)) return 0;
+        th.style = 1; th.bevel = 2; th.win_pattern = 2; th.desktop_pattern = 2; th.title_gradient = TRUE;
+        th.palette[0] = 0xFF9EA2AAU; th.palette[1] = 0xFF111318U;
+        th.palette[2] = 0xFFEAECEFU; th.palette[3] = 0xFF5678A8U;
+        th.pat_c0 = 0xFF9EA2AAU; th.pat_c1 = 0xFF8C9098U;
+        th.desktop_bg = 0xFF9EA2AAU; th.desktop_pat_c1 = 0xFF8C9098U;
+        th.title_active_top = 0xFF6B8FB8U; th.title_active_bot = 0xFF476996U;
+        th.title_inactive = 0xFF8F949EU;
+        th.title_text_active = 0xFFFFFFFFU; th.title_text_inactive = 0xFF2B2F36U;
+        th.menu_bg = 0xFFEAECEFU; th.menu_fg = 0xFF111318U;
+        th.menu_hi_bg = 0xFF5678A8U; th.menu_hi_fg = 0xFFFFFFFFU;
+        th.has_ext_colors = 1;
+        k68_strncpy(th.name, "MagicWB", sizeof(th.name) - 1);
     } else if (k68_stricmp(name, "DARK") == 0) {
-        th.style = 2; th.bevel = 1; th.win_pattern = 1; th.title_gradient = TRUE;
+        if (!theme_build_preset(THEME_WB31, &th)) return 0;
+        th.style = 2; th.bevel = 1; th.win_pattern = 1; th.desktop_pattern = 1; th.title_gradient = TRUE;
+        th.chrome_style = CHROME_AMIGA;
         th.palette[0] = 0xFF2D333BU; th.palette[1] = 0xFFE6EDF3U;
         th.palette[2] = 0xFF545D68U; th.palette[3] = 0xFF316DCAU;
         th.pat_c0 = 0xFF2D333BU; th.pat_c1 = 0xFF24292FU;
+        th.desktop_bg = 0xFF22272EU; th.desktop_pat_c1 = 0xFF1C2128U;
+        th.title_active_top = 0xFF316DCAU; th.title_active_bot = 0xFF2554A3U;
+        th.title_inactive = 0xFF373E47U;
+        th.title_text_active = 0xFFFFFFFFU; th.title_text_inactive = 0xFFADBAC7U;
+        th.menu_bg = 0xFF2D333BU; th.menu_fg = 0xFFE6EDF3U;
+        th.menu_hi_bg = 0xFF316DCAU; th.menu_hi_fg = 0xFFFFFFFFU;
+        th.has_ext_colors = 1;
+        k68_strncpy(th.name, "Dark", sizeof(th.name) - 1);
     } else {
-        return 0;
+        int tid = theme_find_by_name(name);
+        if (tid < 0 || !theme_build_preset(tid, &th)) return 0;
+        theme_set_active_id(tid);
     }
     rx_set_theme(&th);
-    if (wb_desktop_is_running()) intuition_redraw_all();
+    if (wb_desktop_is_running()) {
+        wb_desktop_apply_prefs();
+        intuition_redraw_all();
+    }
     return 1;
 }
 

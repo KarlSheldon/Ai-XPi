@@ -342,10 +342,12 @@ typedef struct {
     char       lock_passkey[32];
 } k68_mount_t;
 
+#define K68_ASSIGN_MAX_EXTRA 12
+
 typedef struct {
     char name[24];      /* e.g. "C", "S", "LIBS", "SYS" */
     char target[96];    /* Primary POSIX path e.g. "/sys/C" */
-    char extra[3][96];  /* Multi-assign targets (ASSIGN ADD) */
+    char extra[K68_ASSIGN_MAX_EXTRA][96];  /* Multi-assign targets (ASSIGN ADD) */
     int  extra_cnt;
     bool is_defer;
     bool is_path;
@@ -386,6 +388,8 @@ int  vfs_assign_set(const char *name, const char *target_amiga_or_posix, const c
 int  vfs_assign_set_flags(const char *name, const char *target_amiga_or_posix, const char *cwd, bool is_defer, bool is_path);
 int  vfs_assign_add(const char *name, const char *target_amiga_or_posix, const char *cwd);
 int  vfs_assign_remove(const char *name);
+int  vfs_assign_count(void);
+int  vfs_assign_get(int idx, k68_assign_t *out);
 int  vfs_assign_list(k68_assign_t *out, int max);
 int  vfs_relabel(const char *drive_or_path, const char *new_label);
 int  vfs_set_lock(const char *drive, bool lock_on, const char *passkey);

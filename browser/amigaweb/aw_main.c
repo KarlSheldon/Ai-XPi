@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <amigaos68k/amiga_lvo.h>
+#include "aw_fast_ascii.h"
 
 #define AW_HOME_URL "https://www.google.com/"
 
@@ -328,8 +329,15 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
         url = api_url;
     }
 
+    uint32_t t_p0 = g_monotonic_ms();
     aw_net_resp_t resp;
     int rc = aw_net_fetch(app, url, is_post ? "POST" : "GET", post_body, post_len, &resp);
+    uint32_t t_p1 = g_monotonic_ms();
+    if (app->perf_stats) {
+        fprintf(stderr, "[AMIGAWEB-PHASE] net_ms=%u status=%ld bytes=%lu url=%s\n",
+                (unsigned)(t_p1 - t_p0), resp.status, (unsigned long)resp.body_len, url);
+        fflush(stderr);
+    }
     tab->last_status = resp.status;
     if (rc != 0 || !resp.body || (strcasestr(url, "aminet.com") != NULL && resp.status == 403)) {
         fprintf(stderr, "[AMIGAWEB-ERR] fetch '%s' failed: status=%ld err='%s'\n",
@@ -431,8 +439,20 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
     } else if (strstr(resp.content_type, "html") ||
                strcasestr((const char *)resp.body, "<html") ||
                strcasestr((const char *)resp.body, "<!doctype")) {
+        uint32_t t_pa0 = g_monotonic_ms();
         aw_dom_parse_html_cs(app, tab, (const char *)resp.body, resp.body_len, resp.content_type);
+        uint32_t t_pa1 = g_monotonic_ms();
+        if (app->perf_stats) {
+            fprintf(stderr, "[AMIGAWEB-PHASE] parse_ms=%u nodes=%d rules=%d\n",
+                    (unsigned)(t_pa1 - t_pa0), tab->node_count, tab->rule_count);
+            fflush(stderr);
+        }
         aw_run_page_scripts(app, tab);
+        uint32_t t_js1 = g_monotonic_ms();
+        if (app->perf_stats) {
+            fprintf(stderr, "[AMIGAWEB-PHASE] js_ms=%u\n", (unsigned)(t_js1 - t_pa1));
+            fflush(stderr);
+        }
     } else {
         size_t wcap = resp.body_len + 256U;
         char *wrap = (char *)malloc(wcap);
@@ -445,7 +465,14 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
         }
     }
     aw_net_resp_free(&resp);
+    uint32_t t_lo0 = g_monotonic_ms();
     aw_layout_tab(app, tab, app->win_w);
+    uint32_t t_lo1 = g_monotonic_ms();
+    if (app->perf_stats) {
+        fprintf(stderr, "[AMIGAWEB-PHASE] layout_ms=%u boxes=%d\n",
+                (unsigned)(t_lo1 - t_lo0), tab->box_count);
+        fflush(stderr);
+    }
     malloc_trim(0);
     if (app->wb_win >= 0) {
         char wt[160];
@@ -1097,7 +1124,7 @@ const char *aw_menu_item_label(const aw_app_t *app, int m, int item, char *buf, 
                 "Welcome Page",
                 "Google Drive (GDRIVE:)",
                 "-",
-                "About AmigaWeb 1.5"
+                "About AmigaWeb 2.0"
             };
             if (item >= 0 && item < 4) snprintf(buf, cap, "%s", h[item]);
             break;
@@ -1468,6 +1495,7 @@ int main(int argc, char **argv) {
     app->zoom_pct = 100;
     app->running = true;
     app->dirty = true;
+    app->use_http2 = false;
     app->js_engine = AW_JS_ENGINE_QJS;
     aw_apply_mem_profile(app, false, false);
 
@@ -1514,6 +1542,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--no-cache") == 0) app->no_cache = true;
         else if (strcmp(argv[i], "--full-ca") == 0) app->use_full_ca = true;
         else if (strcmp(argv[i], "--http2") == 0) app->use_http2 = true;
+        else if (strcmp(argv[i], "--http1") == 0) app->use_http2 = false;
         else if (strcmp(argv[i], "--js-engine") == 0 && i + 1 < argc) {
             const char *je = argv[++i];
             if (strcasecmp(je, "mujs") == 0) app->js_engine = AW_JS_ENGINE_MUJS;
@@ -1531,7 +1560,7 @@ int main(int argc, char **argv) {
             snprintf(app->ready_marker, sizeof(app->ready_marker), "%s", argv[++i]);
         else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) app->hold_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--version") == 0) {
-            printf("AmigaWeb 1.5 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
+            printf("AmigaWeb 2.0 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
                    (unsigned long)sizeof(aw_app_t), (unsigned long)sizeof(aw_tab_t));
             free(app);
             return 0;
@@ -1561,7 +1590,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    app->wb_win = amiga_wb_win_open("AmigaWeb 1.5 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
+    app->wb_win = amiga_wb_win_open("AmigaWeb 2.0 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
     if (app->wb_win < 0) {
         fprintf(stderr, "[AMIGAWEB-ERR] amiga_wb_win_open failed (%d)\n", app->wb_win);
         fflush(stderr);
@@ -1589,7 +1618,12 @@ int main(int argc, char **argv) {
         (void)amiga_wb_win_poll_event(app->wb_win, &ev_boot, 0);
     }
 
+    uint32_t t_init0 = g_monotonic_ms();
     aw_render_init();
+    if (app->perf_stats) {
+        fprintf(stderr, "[AMIGAWEB-PHASE] init_ms=%u\n", (unsigned)(g_monotonic_ms() - t_init0));
+        fflush(stderr);
+    }
     if (cli_search_query && cli_search_query[0]) {
         aw_tab_new(app, NULL);
         char forced_q[AW_MAX_URL];
@@ -1669,7 +1703,7 @@ int main(int argc, char **argv) {
                              (unsigned long)ms.heap_used, (unsigned long)ms.img_cache_bytes,
                              (unsigned long)ms.http_cache_bytes);
                 } else if (strcasecmp(verb, "VERSION") == 0) {
-                    snprintf(rres, sizeof(rres), "AmigaWeb 1.5 (MC68060)");
+                    snprintf(rres, sizeof(rres), "AmigaWeb 2.0 (MC68060)");
                 } else if (strcasecmp(verb, "QUIT") == 0) {
                     app->running = false;
                     snprintf(rres, sizeof(rres), "OK");

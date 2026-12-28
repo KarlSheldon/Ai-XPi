@@ -193,10 +193,16 @@ static ULONG root_hook_entry(struct Hook *h, APTR obj, APTR msg) {
 }
 #endif
 
+#ifdef __m68k__
+_Static_assert(offsetof(struct Hook, h_SubEntry) == 12, "Hook.h_SubEntry != 12");
+extern ULONG boopsi_c_hook_entry(struct Hook *hook, APTR obj, APTR msg);
+#endif
+
 void boopsi_set_dispatcher(struct IClass *cl, boopsi_disp_t fn) {
     if (!cl) return;
 #ifdef __m68k__
-    cl->cl_Dispatcher.h_Entry = (ULONG (*)(struct Hook *, APTR, APTR))(void *)fn;
+    cl->cl_Dispatcher.h_Entry    = boopsi_c_hook_entry;
+    cl->cl_Dispatcher.h_SubEntry = (ULONG (*)(void))(void *)fn;
 #else
     cl->cl_Dispatcher.h_Entry = (ULONG (*)(struct Hook *, APTR, APTR))root_hook_entry;
     host_disp_set(cl, fn);

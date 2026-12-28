@@ -164,7 +164,8 @@ Partition 1 (FAT32, AIXPI):
 
 Partition 2 (PFS3, AmigaSys, 592 MiB):
   Full Ai XBench 64 v0.7 workbench, Ai X Shell, AiXAsm 1.0, BP7 IDE, AiXDev,
-  AmigaWeb 1.5, GCC, ARexx, 13 Themes, IconSets, and 10 PDF manuals.
+  AmigaWeb 2.0, Klatt-80 narrator, AmigaPDF 2.0, GCC 13.3.0, ARexx, 13 Themes,
+  9 IconSets, 25 Aminet .library ports, Demos, and 10 PDF manuals.
 EOF
 
 PART1_LBA=2048

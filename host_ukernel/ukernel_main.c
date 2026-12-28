@@ -40,6 +40,7 @@ void ukernel_main(BootInfo *bi) {
     vmm_init(bi);
     heap_init();
     hmem_init(bi);
+    fb_shadow_init();
     kprintf("[MM] PMM total=%lu MiB free=%lu MiB\n",
             pmm_total_bytes() / (1024ULL * 1024ULL), pmm_free_bytes() / (1024ULL * 1024ULL));
 

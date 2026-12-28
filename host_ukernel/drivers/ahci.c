@@ -49,6 +49,7 @@ typedef struct {
     uint8_t *fb;         uint64_t fb_phys;
     ahci_cmd_tbl_t *tbl; uint64_t tbl_phys;
     uint8_t *dma_buf;    uint64_t dma_phys;
+    uint32_t dma_max_secs;
     bool     is_atapi;
     uint32_t atapi_blk_sz;
     uk_blk_dev_t blk;
@@ -169,9 +170,10 @@ static int ahci_rw(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf, b
     ahci_disk_t *dk = (ahci_disk_t *)dev->priv;
     uint32_t done = 0;
     uint8_t *p = (uint8_t *)buf;
+    uint32_t max_s = dk->dma_max_secs ? dk->dma_max_secs : 128U;
     while (done < count) {
         uint32_t chunk = count - done;
-        if (chunk > 128) chunk = 128;
+        if (chunk > max_s) chunk = max_s;
         if (write) kmemcpy(dk->dma_buf, p + done * 512U, chunk * 512U);
         int rc = ahci_issue_cmd(dk, write ? 0x35 : 0x25, lba + done, (uint16_t)chunk, write);
         if (rc != 0) return rc;
@@ -277,7 +279,13 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
         dk->clb = (ahci_cmd_hdr_t *)dma_alloc_coherent(4096, &dk->clb_phys);
         dk->fb  = (uint8_t *)dma_alloc_coherent(4096, &dk->fb_phys);
         dk->tbl = (ahci_cmd_tbl_t *)dma_alloc_coherent(4096, &dk->tbl_phys);
-        dk->dma_buf = (uint8_t *)dma_alloc_coherent(65536, &dk->dma_phys);
+        dk->dma_buf = (uint8_t *)dma_alloc_coherent(524288U, &dk->dma_phys);
+        if (dk->dma_buf) {
+            dk->dma_max_secs = 1024U;
+        } else {
+            dk->dma_buf = (uint8_t *)dma_alloc_coherent(65536U, &dk->dma_phys);
+            dk->dma_max_secs = 128U;
+        }
 
         pw32(port, PX_CLB,  (uint32_t)dk->clb_phys);
         pw32(port, PX_CLBU, (uint32_t)(dk->clb_phys >> 32));

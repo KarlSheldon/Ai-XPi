@@ -44,6 +44,7 @@ BOOL gfx_pv_fill_rect(ULONG *dst_buf, ULONG dst_stride, LONG dx, LONG dy,
     if (dst_buf) {
         if (dx < 0 || dy < 0) return FALSE;
         dst_pa = k68_pv_buf_to_pa(dst_buf + (ULONG)dy * dst_stride + (ULONG)dx);
+        if (dst_pa >= 0x80000000U) return FALSE;
     }
     pv_w32(KPV_FB_BASE + 0x10U, (ULONG)(dx > 0 ? dx : 0));
     pv_w32(KPV_FB_BASE + 0x14U, (ULONG)(dy > 0 ? dy : 0));
@@ -68,10 +69,12 @@ BOOL gfx_pv_blit_argb(const ULONG *src_buf, ULONG src_stride, LONG sx, LONG sy,
     if (!src_buf || src_stride == 0 || w <= 0 || h <= 0) return FALSE;
     if (sx < 0 || sy < 0) return FALSE;
     ULONG src_pa = k68_pv_buf_to_pa(src_buf + (ULONG)sy * src_stride + (ULONG)sx);
+    if (src_pa >= 0x80000000U) return FALSE;
     ULONG dst_pa = 0;
     if (dst_buf) {
         if (dst_stride == 0 || dx < 0 || dy < 0) return FALSE;
         dst_pa = k68_pv_buf_to_pa(dst_buf + (ULONG)dy * dst_stride + (ULONG)dx);
+        if (dst_pa >= 0x80000000U) return FALSE;
     }
     pv_w32(KPV_FB_BASE + 0x10U, (ULONG)(dx > 0 ? dx : 0));
     pv_w32(KPV_FB_BASE + 0x14U, (ULONG)(dy > 0 ? dy : 0));
@@ -104,6 +107,7 @@ BOOL gfx_pv_blit_masked(const ULONG *src_buf, ULONG src_stride, LONG sx, LONG sy
     ULONG src_pa  = k68_pv_buf_to_pa(src_buf + (ULONG)sy * src_stride + (ULONG)sx);
     ULONG dst_pa  = k68_pv_buf_to_pa(dst_buf + (ULONG)dy * dst_stride + (ULONG)dx);
     ULONG mask_pa = k68_pv_buf_to_pa(mask_buf + (ULONG)my * mask_bpr + (ULONG)(mx >> 3));
+    if (src_pa >= 0x80000000U || dst_pa >= 0x80000000U || mask_pa >= 0x80000000U) return FALSE;
     pv_w32(KPV_FB_BASE + 0x18U, (ULONG)w);
     pv_w32(KPV_FB_BASE + 0x1CU, (ULONG)h);
     pv_w32(KPV_FB_BASE + 0x58U, src_pa);

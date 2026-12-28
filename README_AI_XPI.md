@@ -20,7 +20,7 @@ Insert the card into a Raspberry Pi 5 and power on — it boots straight into th
 | Partition | Type | Label | Start LBA | Size | Contents |
 |---|---|---|---:|---:|---|
 | 1 | `0x0C` FAT32 LBA (boot) | `AIXPI` | `2048` | `64 MiB` | `config.txt`, `cmdline.txt`, `kernel_2712.img` (w/ embedded Kickstart ROMs), `EFI/BOOT/BOOTAA64.EFI`, `boot/ukernel_rpi5.elf`, `boot/kickstart31*.rom` |
-| 2 | `0x83` PFS3 | `AmigaSys` | `133120` | `592 MiB` | Full `Ai XBench 64 v0.7` workbench, `Ai X Shell`, `AiXAsm 1.0`, `BP7 IDE`, `AiXDev`, `AmigaWeb 1.5`, GCC, ARexx, 13 themes, icon sets, and 10 PDF manuals |
+| 2 | `0x83` PFS3 | `AmigaSys` | `133120` | `592 MiB` | Full `Ai XBench 64 v0.7` workbench, `Ai X Shell`, `AiXAsm 1.0`, `BP7 IDE`, `AiXDev`, `AmigaWeb 2.0`, Klatt-80 narrator, `AmigaPDF 2.0`, GCC 13.3.0, ARexx, 13 themes, 9 icon sets, 25 Aminet `.library` ports, demos, and 10 PDF manuals |
 
 ## Building from Source
 

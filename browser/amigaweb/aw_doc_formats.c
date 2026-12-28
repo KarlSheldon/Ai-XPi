@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <amigaos68k/amiga_lvo.h>
+#include "aw_fast_ascii.h"
 
 /* Growable HTML string builder */
 typedef struct aw_sb {
@@ -82,19 +83,19 @@ static char *sb_finish(aw_sb_t *sb) {
 
 /* Shared card/table CSS inspired by AmigaWork/AmigaDrive/src/web.c */
 static const char k_aw_doc_css[] =
-    "body{background:#101c2e;color:#e8eef6;margin:12px;}"
-    "h1{color:#63b3ed;border-bottom:2px solid #2b6cb0;padding-bottom:4px;}"
-    "h2{color:#90cdf4;margin-top:10px;}"
-    "h3{color:#bee3f8;margin-top:8px;}"
-    ".card{background:#1a2c47;border:1px solid #3c6ea8;padding:10px;margin:8px 0;}"
-    "pre{background:#0b1320;border:1px solid #2d3e57;padding:8px;color:#9ae6b4;}"
-    "blockquote{border-left:2px solid #4a5568;padding-left:10px;color:#cbd5e0;}"
-    "table{width:100%;background:#16243a;border:1px solid #2d3e57;}"
-    "th{background:#233856;color:#ffffff;padding:4px;}"
-    "td{padding:4px;color:#e2e8f0;}"
-    "a{color:#63b3ed;}"
-    ".ok{color:#7ef0a6;}"
-    ".err{color:#fc8181;}";
+    "body{background:#0f172a;color:#e2e8f0;margin:14px;font-size:14px;line-height:20px;}"
+    "h1{color:#60a5fa;border-bottom:2px solid #2563eb;padding-bottom:6px;font-size:22px;}"
+    "h2{color:#93c5fd;margin-top:12px;font-size:18px;}"
+    "h3{color:#bfdbfe;margin-top:10px;font-size:15px;}"
+    ".card{background:#1e293b;border:1px solid #334155;border-radius:6px;padding:12px;margin:8px 0;}"
+    "pre{background:#020617;border:1px solid #1e293b;border-radius:4px;padding:10px;color:#86efac;}"
+    "blockquote{border-left:3px solid #3b82f6;padding-left:12px;color:#cbd5e1;margin:6px 0;}"
+    "table{width:100%;background:#1e293b;border:1px solid #334155;margin:8px 0;}"
+    "th{background:#334155;color:#f8fafc;padding:6px;font-weight:bold;}"
+    "td{padding:6px;color:#e2e8f0;border-top:1px solid #293548;}"
+    "a{color:#60a5fa;}"
+    ".ok{color:#4ade80;}"
+    ".err{color:#f87171;}";
 
 static void sb_doc_head(aw_sb_t *sb, const char *title) {
     sb_puts(sb, "<!DOCTYPE html><html><head><title>");
@@ -646,7 +647,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
         aw_mem_stats_t ms;
         aw_collect_mem_stats(app, &ms);
         sb_doc_head(&sb, "about:memory");
-        sb_puts(&sb, "<h1>AmigaWeb 1.5 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
+        sb_puts(&sb, "<h1>AmigaWeb 2.0 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
         sb_puts(&sb, "<tr><th>Metric</th><th>Current</th><th>Notes</th></tr>");
         char row[320];
         snprintf(row, sizeof(row), "<tr><td>aw_app_t struct</td><td>%lu B</td><td>Baseline: 8,353,032 B | Frame: %ums | Blit: %ums</td></tr>",
@@ -694,7 +695,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
 
     if (page && strcasecmp(page, "plugins") == 0) {
         sb_doc_head(&sb, "about:plugins");
-        sb_puts(&sb, "<h1>AmigaWeb 1.5 Plugins, DataTypes &amp; Volumes</h1>");
+        sb_puts(&sb, "<h1>AmigaWeb 2.0 Plugins, DataTypes &amp; Volumes</h1>");
         sb_puts(&sb, "<h2>AMPL OS Plugins (SYS:Plugins/)</h2><table><tr><th>Plugin</th><th>Kind</th><th>Command</th><th>Version</th></tr>");
         DIR *dp = opendir("/sys/Plugins");
         int pcnt = 0;
@@ -745,7 +746,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
     sb_doc_head(&sb, "about:apps");
     sb_puts(&sb, "<h1>AmigaWork Suite &amp; Web Apps</h1>");
     sb_puts(&sb, "<table><tr><th>Application</th><th>Binary / Scheme</th><th>Role</th></tr>");
-    sb_puts(&sb, "<tr><td>AmigaWeb 1.5</td><td>/usr/bin/amigaweb</td><td>Modern icon toolbar, menus, favourites, downloads, search, save, print, TLS 1.3</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaWeb 2.0</td><td>/usr/bin/amigaweb</td><td>Modern icon toolbar, menus, favourites, downloads, search, save, print, TLS 1.3</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaWebIRC</td><td>irc:// / ircs://</td><td>IRC client with mbedTLS 3.6.2 &amp; Workbench GUI</td></tr>");
     sb_puts(&sb, "<tr><td>AmiTelnet</td><td>telnet://</td><td>Telnet client with IAC, NAWS, ANSI &amp; Workbench GUI</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaFTP60</td><td>ftp://</td><td>C++17 FTP client/server with dual-pane Workbench GUI</td></tr>");

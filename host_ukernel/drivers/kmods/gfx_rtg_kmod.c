@@ -9,35 +9,36 @@
 const char kmod_desc[] = "RTG GOP PAT-WC Accelerated Graphics Driver v2.0 (.kmod)";
 
 static uint32_t *g_rtg_fb = NULL;
+static uint32_t *g_rtg_shadow = NULL;
 static uint32_t  g_rtg_w = 0, g_rtg_h = 0, g_rtg_pitch = 0, g_rtg_fmt = 0;
 
 static uint32_t rtg_w(void) { return g_rtg_w; }
 static uint32_t rtg_h(void) { return g_rtg_h; }
 
 static void rtg_clear(uint32_t argb) {
-    gpu_fast_fill_argb(g_rtg_fb, g_rtg_w, g_rtg_h, g_rtg_pitch, g_rtg_fmt, 0, 0, g_rtg_w, g_rtg_h, argb);
+    gpu_shadow_fill_argb(g_rtg_fb, g_rtg_shadow, g_rtg_w, g_rtg_h, g_rtg_pitch, g_rtg_fmt, 0, 0, g_rtg_w, g_rtg_h, argb);
     gpu_hw_record_op(0U, (uint64_t)g_rtg_w * (uint64_t)g_rtg_h, false);
 }
 
 static void rtg_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb) {
-    gpu_fast_fill_argb(g_rtg_fb, g_rtg_w, g_rtg_h, g_rtg_pitch, g_rtg_fmt, x, y, w, h, argb);
+    gpu_shadow_fill_argb(g_rtg_fb, g_rtg_shadow, g_rtg_w, g_rtg_h, g_rtg_pitch, g_rtg_fmt, x, y, w, h, argb);
     gpu_hw_record_op(0U, (uint64_t)w * (uint64_t)h, false);
 }
 
 static void rtg_blit_argb(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                           const uint32_t *src, uint32_t src_pitch) {
-    gpu_fast_blit_argb(g_rtg_fb, g_rtg_w, g_rtg_h, g_rtg_pitch, g_rtg_fmt, x, y, w, h, src, src_pitch);
+    gpu_shadow_blit_argb(g_rtg_fb, g_rtg_shadow, g_rtg_w, g_rtg_h, g_rtg_pitch, g_rtg_fmt, x, y, w, h, src, src_pitch);
     gpu_hw_record_op(1U, (uint64_t)w * (uint64_t)h, false);
 }
 
 static void rtg_blit_argb_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                              const uint8_t *src_be, uint32_t src_stride) {
-    gpu_fast_blit_argb_be(g_rtg_fb, g_rtg_w, g_rtg_h, g_rtg_pitch, g_rtg_fmt, x, y, w, h, src_be, src_stride);
+    gpu_shadow_blit_argb_be(g_rtg_fb, g_rtg_shadow, g_rtg_w, g_rtg_h, g_rtg_pitch, g_rtg_fmt, x, y, w, h, src_be, src_stride);
     gpu_hw_record_op(1U, (uint64_t)w * (uint64_t)h, false);
 }
 
 static void rtg_copy_rect(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h) {
-    gpu_fast_copy_rect(g_rtg_fb, g_rtg_w, g_rtg_h, g_rtg_pitch, sx, sy, dx, dy, w, h);
+    gpu_shadow_copy_rect(g_rtg_fb, g_rtg_shadow, g_rtg_w, g_rtg_h, g_rtg_pitch, sx, sy, dx, dy, w, h);
     gpu_hw_record_op(2U, (uint64_t)w * (uint64_t)h, false);
 }
 
@@ -50,6 +51,7 @@ static void rtg_reconfigure(uint32_t w, uint32_t h, uint32_t pitch) {
     g_rtg_w = w;
     g_rtg_h = h;
     g_rtg_pitch = pitch;
+    g_rtg_shadow = fb_shadow_ptr();
 }
 
 static const gpu_drv_ops_t g_rtg_ops = {
@@ -67,11 +69,12 @@ static const gpu_drv_ops_t g_rtg_ops = {
 };
 
 int kmod_init(void) {
-    g_rtg_fb    = fb_ptr();
-    g_rtg_w     = fb_width();
-    g_rtg_h     = fb_height();
-    g_rtg_pitch = fb_pitch();
-    g_rtg_fmt   = fb_format();
+    g_rtg_fb     = fb_ptr();
+    g_rtg_shadow = fb_shadow_ptr();
+    g_rtg_w      = fb_width();
+    g_rtg_h      = fb_height();
+    g_rtg_pitch  = fb_pitch();
+    g_rtg_fmt    = fb_format();
     if (!g_rtg_fb || g_rtg_w == 0 || g_rtg_h == 0) {
         kprintf("[KMOD-GFX] No linear framebuffer available (standby).\n");
         return 0;
@@ -106,14 +109,17 @@ int kmod_init(void) {
     info.vendor_id = vid;
     info.device_id = did;
     info.vram_mb = vram_mb;
-    info.caps = GPU_CAP_FAST_BE_BLIT | GPU_CAP_HW_VSYNC | (wc_ok ? GPU_CAP_WC_VRAM : 0U);
+    info.caps = GPU_CAP_FAST_BE_BLIT | GPU_CAP_HW_VSYNC | GPU_CAP_NT_STREAM |
+                (g_rtg_shadow ? GPU_CAP_SHADOW_FB : 0U) |
+                (wc_ok ? GPU_CAP_WC_VRAM : 0U);
     kstrncpy(info.active_driver, "gfx_rtg", sizeof(info.active_driver));
     kstrncpy(info.chip_name, adapter, sizeof(info.chip_name));
     gpu_hw_set_info(&info);
 
     fb_register_gpu_ops(&g_rtg_ops);
-    kprintf("[KMOD-GFX] RTG v2.0 online (%s, %ux%u pitch=%u, %s, %u MiB)\n",
-            adapter, g_rtg_w, g_rtg_h, g_rtg_pitch, wc_ok ? "PAT-WC" : "WB/WT", vram_mb);
+    kprintf("[KMOD-GFX] RTG v2.0 online (%s, %ux%u pitch=%u, %s, %s, %u MiB)\n",
+            adapter, g_rtg_w, g_rtg_h, g_rtg_pitch, wc_ok ? "PAT-WC" : "WB/WT",
+            g_rtg_shadow ? "ShadowFB+movntiq" : "PAT-WC-movntiq", vram_mb);
     return 0;
 }
 

@@ -522,6 +522,11 @@ if(BUILD_M68K_OS)
         "poseidon.library:poseidon_lib.c:"
         "toolbar.library:toolbar_lib.c:"
         "classact.library:classact_lib.c:"
+        "wbstart.library:wbstart_lib.c:"
+        "mpega.library:mpega_lib.c:"
+        "agl.library:agl_lib.c:"
+        "aglu.library:aglu_lib.c:"
+        "aglut.library:aglut_lib.c:"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})
@@ -542,7 +547,7 @@ if(BUILD_M68K_OS)
                         -I${CMAKE_SOURCE_DIR}/libs/aminet ${_def_flag}
                         ${CMAKE_SOURCE_DIR}/libs/aminet/${_src_name} -lgcc -o "${_elf_out}"
                 COMMAND $<TARGET_FILE:elf2hunk> "${_elf_out}" "${_lib_out}"
-                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} libs/aminet/stormmesa_internal.h ${AMINET_LIB_LD} elf2hunk
             )
         else()
             add_custom_command(
@@ -553,7 +558,7 @@ if(BUILD_M68K_OS)
                         -I${CMAKE_SOURCE_DIR}/libs/aminet
                         ${CMAKE_SOURCE_DIR}/libs/aminet/${_src_name} -lgcc -o "${_elf_out}"
                 COMMAND $<TARGET_FILE:elf2hunk> "${_elf_out}" "${_lib_out}"
-                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+                DEPENDS libs/aminet/${_src_name} ${AMINET_LIB_COMMON} libs/aminet/stormmesa_internal.h ${AMINET_LIB_LD} elf2hunk
             )
         endif()
         list(APPEND AMINET_LIB_DEPS "${_lib_out}")

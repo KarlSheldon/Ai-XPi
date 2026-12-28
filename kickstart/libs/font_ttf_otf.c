@@ -1340,6 +1340,7 @@ struct TextFont *font_open_sfnt_buf(UBYTE *buf, ULONG len, const char *name, UWO
     tf->tf_EngineClose = otf_close;
     tf->tf_RenderGlyph = otf_render_glyph;
     tf->tf_KernPair = otf_kern_pair;
+    wb_font_reg_native(tf);
     return tf;
 }
 

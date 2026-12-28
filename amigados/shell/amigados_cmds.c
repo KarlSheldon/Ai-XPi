@@ -609,9 +609,12 @@ static void print_assign_entry(const k68_assign_t *a) {
 
 int dcmd_assign(const char *args) {
     if (!args || !args[0]) {
-        k68_assign_t lst[40]; int n = vfs_assign_list(lst, 40);
+        int n = vfs_assign_count();
         kcon_puts("Volumes/Assigns:\n");
-        for (int i = 0; i < n; i++) print_assign_entry(&lst[i]);
+        for (int i = 0; i < n; i++) {
+            k68_assign_t one;
+            if (vfs_assign_get(i, &one) == 0) print_assign_entry(&one);
+        }
         return 0;
     }
     LONG arr[12];
@@ -627,10 +630,11 @@ int dcmd_assign(const char *args) {
     } else clean_nm[0] = '\0';
 
     if (arr[3] && clean_nm[0]) { /* EXISTS */
-        k68_assign_t lst[40]; int n = vfs_assign_list(lst, 40);
+        int n = vfs_assign_count();
         for (int i = 0; i < n; i++) {
-            if (k68_stricmp(lst[i].name, clean_nm) == 0) {
-                print_assign_entry(&lst[i]);
+            k68_assign_t one;
+            if (vfs_assign_get(i, &one) == 0 && k68_stricmp(one.name, clean_nm) == 0) {
+                print_assign_entry(&one);
                 dos_free_args(ra);
                 return 0;
             }
@@ -664,8 +668,11 @@ int dcmd_assign(const char *args) {
         dos_free_args(ra); return 0;
     }
     if (arr[10]) { /* DIRS */
-        k68_assign_t lst[40]; int n = vfs_assign_list(lst, 40);
-        for (int i = 0; i < n; i++) print_assign_entry(&lst[i]);
+        int n = vfs_assign_count();
+        for (int i = 0; i < n; i++) {
+            k68_assign_t one;
+            if (vfs_assign_get(i, &one) == 0) print_assign_entry(&one);
+        }
         dos_free_args(ra); return 0;
     }
     if (arr[4] && clean_nm[0]) { /* DISMOUNT */
@@ -694,7 +701,10 @@ int dcmd_assign(const char *args) {
             if (i == 0 && !is_add) {
                 rc |= (vfs_assign_set_flags(clean_nm, rt, g_cwd, is_defer != 0, is_path != 0) == 0 ? 0 : 10);
             } else {
-                rc |= (vfs_assign_add(clean_nm, rt, g_cwd) == 0 ? 0 : 10);
+                if (vfs_assign_add(clean_nm, rt, g_cwd) != 0) {
+                    kcon_printf("ASSIGN: could not add '%s' to %s:\n", tgts[i], clean_nm);
+                    rc |= 10;
+                }
             }
         }
         dos_free_args(ra); return rc;
@@ -705,10 +715,11 @@ int dcmd_assign(const char *args) {
         dos_free_args(ra); return rc;
     }
     /* Default list */
-    k68_assign_t lst[40]; int n = vfs_assign_list(lst, 40);
+    int n = vfs_assign_count();
     for (int i = 0; i < n; i++) {
-        if (!clean_nm[0] || k68_stricmp(lst[i].name, clean_nm) == 0) {
-            print_assign_entry(&lst[i]);
+        k68_assign_t one;
+        if (vfs_assign_get(i, &one) == 0 && (!clean_nm[0] || k68_stricmp(one.name, clean_nm) == 0)) {
+            print_assign_entry(&one);
         }
     }
     dos_free_args(ra);

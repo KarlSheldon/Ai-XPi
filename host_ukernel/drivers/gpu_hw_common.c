@@ -271,15 +271,41 @@ uint32_t gpu_nvidia_emit_nv2d_copy(uint32_t *fifo, uint64_t src_va, uint32_t src
     return n;
 }
 
-/* ==================== Fast 64-Bit Paired-Pixel VRAM Primitives ==================== */
+/* ==================== Fast 64-Bit / Non-Temporal WC VRAM Primitives ==================== */
 
-static void fast_fill_span(uint32_t *dst, uint32_t count, uint32_t px) {
+#if defined(__x86_64__) && !defined(_MSC_VER)
+static inline void gpu_nt_store64(uint64_t *dst, uint64_t val) {
+    __asm__ volatile("movntiq %1, (%0)" : : "r"(dst), "r"(val) : "memory");
+}
+static inline void gpu_nt_fence(void) {
+    __asm__ volatile("sfence" : : : "memory");
+}
+#define GPU_USE_NT 1
+#else
+#define GPU_USE_NT 0
+#endif
+
+static void fast_fill_span(uint32_t *dst, uint32_t count, uint32_t px, int use_nt) {
     uint64_t p64 = ((uint64_t)px << 32) | (uint64_t)px;
     if (count > 0 && (((uintptr_t)dst) & 7U)) {
         *dst++ = px;
         count--;
     }
     uint64_t *d64 = (uint64_t *)dst;
+#if GPU_USE_NT
+    if (use_nt && count >= 16U) {
+        while (count >= 8U) {
+            gpu_nt_store64(d64 + 0, p64);
+            gpu_nt_store64(d64 + 1, p64);
+            gpu_nt_store64(d64 + 2, p64);
+            gpu_nt_store64(d64 + 3, p64);
+            d64 += 4;
+            count -= 8U;
+        }
+    }
+#else
+    (void)use_nt;
+#endif
     while (count >= 8U) {
         d64[0] = p64;
         d64[1] = p64;
@@ -301,6 +327,37 @@ static void fast_fill_span(uint32_t *dst, uint32_t count, uint32_t px) {
     if (count) *((uint32_t *)d64) = px;
 }
 
+static void fast_stream_copy_row(uint32_t *dst, const uint32_t *src, uint32_t w, int use_nt) {
+    uint32_t c = 0;
+    if (c < w && (((uintptr_t)dst) & 7U)) {
+        dst[c] = src[c];
+        c++;
+    }
+#if GPU_USE_NT
+    if (use_nt && (w - c) >= 16U) {
+        while (c + 8U <= w) {
+            uint64_t v0 = (uint64_t)src[c]      | ((uint64_t)src[c + 1U] << 32);
+            uint64_t v1 = (uint64_t)src[c + 2U] | ((uint64_t)src[c + 3U] << 32);
+            uint64_t v2 = (uint64_t)src[c + 4U] | ((uint64_t)src[c + 5U] << 32);
+            uint64_t v3 = (uint64_t)src[c + 6U] | ((uint64_t)src[c + 7U] << 32);
+            gpu_nt_store64((uint64_t *)(dst + c), v0);
+            gpu_nt_store64((uint64_t *)(dst + c + 2U), v1);
+            gpu_nt_store64((uint64_t *)(dst + c + 4U), v2);
+            gpu_nt_store64((uint64_t *)(dst + c + 6U), v3);
+            c += 8U;
+        }
+    }
+#else
+    (void)use_nt;
+#endif
+    while (c + 2U <= w) {
+        uint64_t v = (uint64_t)src[c] | ((uint64_t)src[c + 1U] << 32);
+        *(uint64_t *)(dst + c) = v;
+        c += 2U;
+    }
+    if (c < w) dst[c] = src[c];
+}
+
 void gpu_fast_fill_argb(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
                         uint32_t fmt, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb) {
     if (!fb || x >= fb_w || y >= fb_h || w == 0 || h == 0) return;
@@ -308,12 +365,15 @@ void gpu_fast_fill_argb(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_
     if (y + h > fb_h) h = fb_h - y;
     uint32_t px = gpu_pack_px(argb, fmt);
     if (x == 0 && w == fb_w && fb_pitch == fb_w) {
-        fast_fill_span(fb + (size_t)y * fb_pitch, w * h, px);
-        return;
+        fast_fill_span(fb + (size_t)y * fb_pitch, w * h, px, 1);
+    } else {
+        for (uint32_t r = 0; r < h; r++) {
+            fast_fill_span(fb + (size_t)(y + r) * fb_pitch + x, w, px, 1);
+        }
     }
-    for (uint32_t r = 0; r < h; r++) {
-        fast_fill_span(fb + (size_t)(y + r) * fb_pitch + x, w, px);
-    }
+#if GPU_USE_NT
+    if (w >= 16U) gpu_nt_fence();
+#endif
 }
 
 void gpu_fast_blit_argb(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
@@ -329,6 +389,21 @@ void gpu_fast_blit_argb(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_
         if (fmt != 1U) {
             uint32_t c = 0;
             if (c < w && (((uintptr_t)dst) & 7U)) { dst[c] = sr[c] & 0x00FFFFFFU; c++; }
+#if GPU_USE_NT
+            if ((w - c) >= 16U) {
+                while (c + 8U <= w) {
+                    uint64_t v0 = (uint64_t)(sr[c] & 0x00FFFFFFU)      | ((uint64_t)(sr[c + 1U] & 0x00FFFFFFU) << 32);
+                    uint64_t v1 = (uint64_t)(sr[c + 2U] & 0x00FFFFFFU) | ((uint64_t)(sr[c + 3U] & 0x00FFFFFFU) << 32);
+                    uint64_t v2 = (uint64_t)(sr[c + 4U] & 0x00FFFFFFU) | ((uint64_t)(sr[c + 5U] & 0x00FFFFFFU) << 32);
+                    uint64_t v3 = (uint64_t)(sr[c + 6U] & 0x00FFFFFFU) | ((uint64_t)(sr[c + 7U] & 0x00FFFFFFU) << 32);
+                    gpu_nt_store64((uint64_t *)(dst + c), v0);
+                    gpu_nt_store64((uint64_t *)(dst + c + 2U), v1);
+                    gpu_nt_store64((uint64_t *)(dst + c + 4U), v2);
+                    gpu_nt_store64((uint64_t *)(dst + c + 6U), v3);
+                    c += 8U;
+                }
+            }
+#endif
             for (; c + 1U < w; c += 2U) {
                 uint64_t v = ((uint64_t)(sr[c] & 0x00FFFFFFU)) |
                              ((uint64_t)(sr[c + 1U] & 0x00FFFFFFU) << 32);
@@ -339,6 +414,9 @@ void gpu_fast_blit_argb(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_
             for (uint32_t c = 0; c < w; c++) dst[c] = gpu_pack_px(sr[c], fmt);
         }
     }
+#if GPU_USE_NT
+    if (fmt != 1U && w >= 16U) gpu_nt_fence();
+#endif
 }
 
 void gpu_fast_blit_argb_be(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
@@ -354,20 +432,37 @@ void gpu_fast_blit_argb_be(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t 
         if (fmt != 1U) {
             uint32_t c = 0;
             if (c < w && (((uintptr_t)dst) & 7U)) {
-                uint32_t v0;
-                const uint8_t *p = sb;
-                v0 = ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
-                dst[c++] = v0;
+                uint32_t raw;
+                raw = *(const uint32_t *)sb;
+                dst[c++] = gpu_bswap32(raw) & 0x00FFFFFFU;
                 sb += 4;
             }
+#if GPU_USE_NT
+            if ((w - c) >= 16U) {
+                while (c + 8U <= w) {
+                    const uint32_t *s32 = (const uint32_t *)sb;
+                    uint64_t v0 = (uint64_t)(gpu_bswap32(s32[0]) & 0x00FFFFFFU) | ((uint64_t)(gpu_bswap32(s32[1]) & 0x00FFFFFFU) << 32);
+                    uint64_t v1 = (uint64_t)(gpu_bswap32(s32[2]) & 0x00FFFFFFU) | ((uint64_t)(gpu_bswap32(s32[3]) & 0x00FFFFFFU) << 32);
+                    uint64_t v2 = (uint64_t)(gpu_bswap32(s32[4]) & 0x00FFFFFFU) | ((uint64_t)(gpu_bswap32(s32[5]) & 0x00FFFFFFU) << 32);
+                    uint64_t v3 = (uint64_t)(gpu_bswap32(s32[6]) & 0x00FFFFFFU) | ((uint64_t)(gpu_bswap32(s32[7]) & 0x00FFFFFFU) << 32);
+                    gpu_nt_store64((uint64_t *)(dst + c), v0);
+                    gpu_nt_store64((uint64_t *)(dst + c + 2U), v1);
+                    gpu_nt_store64((uint64_t *)(dst + c + 4U), v2);
+                    gpu_nt_store64((uint64_t *)(dst + c + 6U), v3);
+                    c += 8U;
+                    sb += 32;
+                }
+            }
+#endif
             for (; c + 1U < w; c += 2U) {
-                uint32_t p0 = ((uint32_t)sb[1] << 16) | ((uint32_t)sb[2] << 8) | (uint32_t)sb[3];
-                uint32_t p1 = ((uint32_t)sb[5] << 16) | ((uint32_t)sb[6] << 8) | (uint32_t)sb[7];
+                const uint32_t *s32 = (const uint32_t *)sb;
+                uint32_t p0 = gpu_bswap32(s32[0]) & 0x00FFFFFFU;
+                uint32_t p1 = gpu_bswap32(s32[1]) & 0x00FFFFFFU;
                 *(uint64_t *)(dst + c) = (uint64_t)p0 | ((uint64_t)p1 << 32);
                 sb += 8;
             }
             if (c < w) {
-                dst[c] = ((uint32_t)sb[1] << 16) | ((uint32_t)sb[2] << 8) | (uint32_t)sb[3];
+                dst[c] = gpu_bswap32(*(const uint32_t *)sb) & 0x00FFFFFFU;
             }
         } else {
             for (uint32_t c = 0; c < w; c++) {
@@ -378,7 +473,9 @@ void gpu_fast_blit_argb_be(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t 
             }
         }
     }
-    (void)gpu_bswap32;
+#if GPU_USE_NT
+    if (fmt != 1U && w >= 16U) gpu_nt_fence();
+#endif
 }
 
 void gpu_fast_copy_rect(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
@@ -399,14 +496,133 @@ void gpu_fast_copy_rect(uint32_t *fb, uint32_t fb_w, uint32_t fb_h, uint32_t fb_
         if (rev_x) {
             for (uint32_t j = w; j > 0; j--) dr[j - 1U] = sr[j - 1U];
         } else {
-            uint32_t c = 0;
-            if (c < w && (((uintptr_t)dr) & 7U)) { dr[c] = sr[c]; c++; }
-            for (; c + 1U < w; c += 2U) {
-                uint64_t v = (uint64_t)sr[c] | ((uint64_t)sr[c + 1U] << 32);
-                *(uint64_t *)(dr + c) = v;
-            }
-            if (c < w) dr[c] = sr[c];
+            fast_stream_copy_row(dr, sr, w, 0);
         }
+    }
+}
+
+/* ==================== Shadow-FB Zero-PCIe-Read Primitives ==================== */
+
+void gpu_shadow_fill_argb(uint32_t *fb, uint32_t *shadow, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
+                          uint32_t fmt, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb) {
+    if (!shadow) {
+        gpu_fast_fill_argb(fb, fb_w, fb_h, fb_pitch, fmt, x, y, w, h, argb);
+        return;
+    }
+    if (x >= fb_w || y >= fb_h || w == 0 || h == 0) return;
+    if (x + w > fb_w) w = fb_w - x;
+    if (y + h > fb_h) h = fb_h - y;
+    uint32_t px = gpu_pack_px(argb, fmt);
+    if (x == 0 && w == fb_w && fb_pitch == fb_w) {
+        fast_fill_span(shadow + (size_t)y * fb_pitch, w * h, px, 0);
+    } else {
+        for (uint32_t r = 0; r < h; r++) {
+            fast_fill_span(shadow + (size_t)(y + r) * fb_pitch + x, w, px, 0);
+        }
+    }
+    if (fb) gpu_fast_fill_argb(fb, fb_w, fb_h, fb_pitch, fmt, x, y, w, h, argb);
+}
+
+void gpu_shadow_blit_argb(uint32_t *fb, uint32_t *shadow, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
+                          uint32_t fmt, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                          const uint32_t *src, uint32_t src_pitch) {
+    if (!shadow) {
+        gpu_fast_blit_argb(fb, fb_w, fb_h, fb_pitch, fmt, x, y, w, h, src, src_pitch);
+        return;
+    }
+    if (!src || x >= fb_w || y >= fb_h || w == 0 || h == 0) return;
+    if (src_pitch == 0) src_pitch = w;
+    if (x + w > fb_w) w = fb_w - x;
+    if (y + h > fb_h) h = fb_h - y;
+    for (uint32_t r = 0; r < h; r++) {
+        uint32_t *sd = shadow + (size_t)(y + r) * fb_pitch + x;
+        const uint32_t *sr = src + (size_t)r * src_pitch;
+        if (fmt != 1U) {
+            fast_stream_copy_row(sd, sr, w, 0);
+        } else {
+            for (uint32_t c = 0; c < w; c++) sd[c] = gpu_pack_px(sr[c], fmt);
+        }
+        if (fb) fast_stream_copy_row(fb + (size_t)(y + r) * fb_pitch + x, sd, w, 1);
+    }
+#if GPU_USE_NT
+    if (fb && w >= 16U) gpu_nt_fence();
+#endif
+}
+
+void gpu_shadow_blit_argb_be(uint32_t *fb, uint32_t *shadow, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
+                             uint32_t fmt, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                             const uint8_t *src_be, uint32_t src_stride) {
+    if (!shadow) {
+        gpu_fast_blit_argb_be(fb, fb_w, fb_h, fb_pitch, fmt, x, y, w, h, src_be, src_stride);
+        return;
+    }
+    if (!src_be || x >= fb_w || y >= fb_h || w == 0 || h == 0) return;
+    if (src_stride == 0) src_stride = w;
+    if (x + w > fb_w) w = fb_w - x;
+    if (y + h > fb_h) h = fb_h - y;
+    for (uint32_t r = 0; r < h; r++) {
+        uint32_t *sd = shadow + (size_t)(y + r) * fb_pitch + x;
+        const uint8_t *sb = src_be + (size_t)r * (size_t)src_stride * 4U;
+        if (fmt != 1U) {
+            const uint32_t *s32 = (const uint32_t *)sb;
+            uint32_t c = 0;
+            for (; c + 1U < w; c += 2U) {
+                uint32_t p0 = gpu_bswap32(s32[c]) & 0x00FFFFFFU;
+                uint32_t p1 = gpu_bswap32(s32[c + 1U]) & 0x00FFFFFFU;
+                *(uint64_t *)(sd + c) = (uint64_t)p0 | ((uint64_t)p1 << 32);
+            }
+            if (c < w) sd[c] = gpu_bswap32(s32[c]) & 0x00FFFFFFU;
+        } else {
+            for (uint32_t c = 0; c < w; c++) {
+                uint32_t v = ((uint32_t)sb[0] << 24) | ((uint32_t)sb[1] << 16) |
+                             ((uint32_t)sb[2] << 8)  | (uint32_t)sb[3];
+                sd[c] = gpu_pack_px(v, fmt);
+                sb += 4;
+            }
+        }
+        if (fb) fast_stream_copy_row(fb + (size_t)(y + r) * fb_pitch + x, sd, w, 1);
+    }
+#if GPU_USE_NT
+    if (fb && w >= 16U) gpu_nt_fence();
+#endif
+}
+
+void gpu_shadow_copy_rect(uint32_t *fb, uint32_t *shadow, uint32_t fb_w, uint32_t fb_h, uint32_t fb_pitch,
+                          uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h) {
+    if (!shadow) {
+        gpu_fast_copy_rect(fb, fb_w, fb_h, fb_pitch, sx, sy, dx, dy, w, h);
+        return;
+    }
+    if (w == 0 || h == 0) return;
+    if (sx >= fb_w || sy >= fb_h || dx >= fb_w || dy >= fb_h) return;
+    if (sx + w > fb_w) w = fb_w - sx;
+    if (dx + w > fb_w) w = fb_w - dx;
+    if (sy + h > fb_h) h = fb_h - sy;
+    if (dy + h > fb_h) h = fb_h - dy;
+    if (sx == dx && sy == dy) return;
+    int rev_y = (dy > sy);
+    int rev_x = (dy == sy && dx > sx);
+    /* 1. Copy strictly inside L1/L2/L3-cached system RAM (ZERO PCIe VRAM reads!) */
+    for (uint32_t i = 0; i < h; i++) {
+        uint32_t r = rev_y ? (h - 1U - i) : i;
+        const uint32_t *sr = shadow + (size_t)(sy + r) * fb_pitch + sx;
+        uint32_t *dr = shadow + (size_t)(dy + r) * fb_pitch + dx;
+        if (rev_x) {
+            for (uint32_t j = w; j > 0; j--) dr[j - 1U] = sr[j - 1U];
+        } else {
+            fast_stream_copy_row(dr, sr, w, 0);
+        }
+    }
+    /* 2. Stream ONLY the dirty destination rectangle write-only to PAT-WC GPU BAR */
+    if (fb) {
+        for (uint32_t r = 0; r < h; r++) {
+            const uint32_t *sr = shadow + (size_t)(dy + r) * fb_pitch + dx;
+            uint32_t *vr = fb + (size_t)(dy + r) * fb_pitch + dx;
+            fast_stream_copy_row(vr, sr, w, 1);
+        }
+#if GPU_USE_NT
+        if (w >= 16U) gpu_nt_fence();
+#endif
     }
 }
 

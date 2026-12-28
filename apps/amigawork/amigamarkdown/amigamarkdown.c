@@ -41,9 +41,72 @@ static void print_html_esc(const char *s, size_t len) {
     }
 }
 
+static void md_emit_inline(const char *s, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        if (s[i] == '[') {
+            const char *cb = (const char *)memchr(s + i + 1, ']', len - i - 1);
+            if (cb && (size_t)(cb - s + 1) < len && cb[1] == '(') {
+                const char *cp = (const char *)memchr(cb + 2, ')', len - (size_t)(cb + 2 - s));
+                if (cp) {
+                    fputs("<a href=\"", stdout);
+                    print_html_esc(cb + 2, (size_t)(cp - (cb + 2)));
+                    fputs("\">", stdout);
+                    print_html_esc(s + i + 1, (size_t)(cb - (s + i + 1)));
+                    fputs("</a>", stdout);
+                    i = (size_t)(cp + 1 - s);
+                    continue;
+                }
+            }
+        }
+        if (s[i] == '*' && i + 1 < len && s[i + 1] == '*') {
+            const char *e = NULL;
+            for (size_t k = i + 2; k + 1 < len; k++) {
+                if (s[k] == '*' && s[k + 1] == '*') { e = s + k; break; }
+            }
+            if (e) {
+                fputs("<strong>", stdout);
+                print_html_esc(s + i + 2, (size_t)(e - (s + i + 2)));
+                fputs("</strong>", stdout);
+                i = (size_t)(e + 2 - s);
+                continue;
+            }
+        }
+        if (s[i] == '*') {
+            const char *e = (const char *)memchr(s + i + 1, '*', len - i - 1);
+            if (e && e > s + i + 1) {
+                fputs("<em>", stdout);
+                print_html_esc(s + i + 1, (size_t)(e - (s + i + 1)));
+                fputs("</em>", stdout);
+                i = (size_t)(e + 1 - s);
+                continue;
+            }
+        }
+        if (s[i] == '`') {
+            const char *e = (const char *)memchr(s + i + 1, '`', len - i - 1);
+            if (e && e > s + i + 1) {
+                fputs("<code>", stdout);
+                print_html_esc(s + i + 1, (size_t)(e - (s + i + 1)));
+                fputs("</code>", stdout);
+                i = (size_t)(e + 1 - s);
+                continue;
+            }
+        }
+        print_html_esc(s + i, 1);
+        i++;
+    }
+}
+
 static void md_to_html(const char *md, size_t len) {
-    puts("<!DOCTYPE html><html><body>");
-    int in_code = 0;
+    puts("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>"
+         "body{background:#0f172a;color:#e2e8f0;max-width:860px;margin:16px auto;padding:0 16px;font-family:sans-serif;}"
+         "h1,h2,h3{color:#60a5fa;}h1{border-bottom:2px solid #2563eb;padding-bottom:6px;}"
+         "pre{background:#020617;border:1px solid #1e293b;border-radius:4px;padding:10px;color:#86efac;}"
+         "code{color:#93c5fd;}blockquote{border-left:3px solid #3b82f6;padding-left:12px;color:#cbd5e1;}"
+         "table{width:100%;background:#1e293b;border:1px solid #334155;}th{background:#334155;padding:6px;}td{padding:6px;border-top:1px solid #293548;}"
+         "a{color:#60a5fa;}"
+         "</style></head><body>");
+    int in_code = 0, in_list = 0, in_table = 0, tbl_hdr_done = 0;
     size_t pos = 0;
     while (pos < len) {
         const char *nl = (const char *)memchr(md + pos, '\n', len - pos);
@@ -52,34 +115,81 @@ static void md_to_html(const char *md, size_t len) {
         pos = nl ? (size_t)(nl + 1 - md) : len;
         if (ll > 0 && ln[ll - 1] == '\r') ll--;
         if (ll >= 3 && memcmp(ln, "```", 3) == 0) {
+            if (in_list) { puts("</ul>"); in_list = 0; }
+            if (in_table) { puts("</table>"); in_table = 0; tbl_hdr_done = 0; }
             fputs(in_code ? "</pre>\n" : "<pre>\n", stdout);
             in_code = !in_code;
             continue;
         }
         if (in_code) { print_html_esc(ln, ll); fputc('\n', stdout); continue; }
-        if (ll == 0) continue;
+        if (ll == 0) {
+            if (in_list) { puts("</ul>"); in_list = 0; }
+            if (in_table) { puts("</table>"); in_table = 0; tbl_hdr_done = 0; }
+            continue;
+        }
+        if (ll >= 3 && (memcmp(ln, "---", 3) == 0 || memcmp(ln, "***", 3) == 0)) {
+            int rule = 1;
+            for (size_t k = 0; k < ll; k++) if (ln[k] != ln[0] && ln[k] != ' ') { rule = 0; break; }
+            if (rule) {
+                if (in_list) { puts("</ul>"); in_list = 0; }
+                if (in_table) { puts("</table>"); in_table = 0; tbl_hdr_done = 0; }
+                puts("<hr>");
+                continue;
+            }
+        }
+        if (ln[0] == '|') {
+            if (in_list) { puts("</ul>"); in_list = 0; }
+            int is_sep = 1;
+            for (size_t k = 0; k < ll; k++) if (ln[k] != '|' && ln[k] != '-' && ln[k] != ':' && ln[k] != ' ') { is_sep = 0; break; }
+            if (is_sep) { tbl_hdr_done = 1; continue; }
+            if (!in_table) { puts("<table>"); in_table = 1; tbl_hdr_done = 0; }
+            const char *ct = tbl_hdr_done ? "td" : "th";
+            fputs("<tr>", stdout);
+            size_t i = 1;
+            while (i < ll) {
+                const char *bar = (const char *)memchr(ln + i, '|', ll - i);
+                size_t cl = bar ? (size_t)(bar - (ln + i)) : (ll - i);
+                while (cl > 0 && ln[i] == ' ') { i++; cl--; }
+                while (cl > 0 && ln[i + cl - 1] == ' ') cl--;
+                if (cl > 0 || bar) {
+                    printf("<%s>", ct);
+                    md_emit_inline(ln + i, cl);
+                    printf("</%s>", ct);
+                }
+                if (!bar) break;
+                i = (size_t)(bar + 1 - ln);
+            }
+            puts("</tr>");
+            continue;
+        }
+        if (in_table) { puts("</table>"); in_table = 0; tbl_hdr_done = 0; }
         if (ln[0] == '#') {
             int lvl = 0;
             while (lvl < 6 && (size_t)lvl < ll && ln[lvl] == '#') lvl++;
             if ((size_t)lvl < ll && ln[lvl] == ' ') {
+                if (in_list) { puts("</ul>"); in_list = 0; }
                 printf("<h%d>", lvl);
-                print_html_esc(ln + lvl + 1, ll - (size_t)(lvl + 1));
+                md_emit_inline(ln + lvl + 1, ll - (size_t)(lvl + 1));
                 printf("</h%d>\n", lvl);
                 continue;
             }
         }
         if (ll >= 2 && (ln[0] == '-' || ln[0] == '*') && ln[1] == ' ') {
-            fputs("<li>", stdout); print_html_esc(ln + 2, ll - 2); fputs("</li>\n", stdout);
+            if (!in_list) { puts("<ul>"); in_list = 1; }
+            fputs("<li>", stdout); md_emit_inline(ln + 2, ll - 2); fputs("</li>\n", stdout);
             continue;
         }
+        if (in_list) { puts("</ul>"); in_list = 0; }
         if (ln[0] == '>' && (ll == 1 || ln[1] == ' ')) {
             fputs("<blockquote>", stdout);
-            print_html_esc(ln + (ll > 1 ? 2 : 1), ll - (ll > 1 ? 2 : 1));
+            md_emit_inline(ln + (ll > 1 ? 2 : 1), ll - (ll > 1 ? 2 : 1));
             fputs("</blockquote>\n", stdout);
             continue;
         }
-        fputs("<p>", stdout); print_html_esc(ln, ll); fputs("</p>\n", stdout);
+        fputs("<p>", stdout); md_emit_inline(ln, ll); fputs("</p>\n", stdout);
     }
+    if (in_list) puts("</ul>");
+    if (in_table) puts("</table>");
     if (in_code) puts("</pre>");
     puts("</body></html>");
 }

@@ -12,6 +12,7 @@
 #include <lua.h>
 #include <lualib.h>
 #include <lauxlib.h>
+#include "aw_fast_ascii.h"
 
 #define AW_MAX_SCRIPT_BYTES (256U * 1024U)
 
@@ -79,11 +80,6 @@ static JSValue js_noop(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     return JS_UNDEFINED;
 }
 
-static JSValue js_noop_false(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    (void)ctx; (void)this_val; (void)argc; (void)argv;
-    return JS_FALSE;
-}
-
 static JSValue js_el_return_arg0(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
     if (argc >= 1) return JS_DupValue(ctx, argv[0]);
@@ -108,6 +104,52 @@ static JSValue js_el_get_attr(JSContext *ctx, JSValueConst this_val, int argc, J
     else if (strcasecmp(an, "style") == 0) val = dn->style_attr;
     JS_FreeCString(ctx, an);
     return val ? JS_NewString(ctx, val) : JS_NULL;
+}
+
+static JSValue js_el_set_attr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    int32_t idx = -1;
+    JSValue iv = JS_GetPropertyStr(ctx, this_val, "__nodeIdx");
+    JS_ToInt32(ctx, &idx, iv);
+    JS_FreeValue(ctx, iv);
+    if (!sc || !sc->tab || idx < 0 || idx >= sc->tab->node_count || argc < 2) return JS_UNDEFINED;
+    const char *an = JS_ToCString(ctx, argv[0]);
+    const char *av = JS_ToCString(ctx, argv[1]);
+    if (an && av) {
+        aw_dom_node_t *dn = &sc->tab->nodes[idx];
+        char *dup = aw_arena_strdup(&sc->tab->doc_arena, av);
+        if (strcasecmp(an, "id") == 0) dn->id_attr = dup;
+        else if (strcasecmp(an, "class") == 0) dn->class_attr = dup;
+        else if (strcasecmp(an, "href") == 0) dn->href = dup;
+        else if (strcasecmp(an, "src") == 0) dn->src = dup;
+        else if (strcasecmp(an, "style") == 0) dn->style_attr = dup;
+    }
+    if (an) JS_FreeCString(ctx, an);
+    if (av) JS_FreeCString(ctx, av);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_cl_contains(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    int32_t idx = -1;
+    JSValue iv = JS_GetPropertyStr(ctx, this_val, "__nodeIdx");
+    JS_ToInt32(ctx, &idx, iv);
+    JS_FreeValue(ctx, iv);
+    if (!sc || !sc->tab || idx < 0 || idx >= sc->tab->node_count || argc < 1) return JS_FALSE;
+    const char *cls = sc->tab->nodes[idx].class_attr;
+    const char *tok = JS_ToCString(ctx, argv[0]);
+    if (!tok || !cls) { if (tok) JS_FreeCString(ctx, tok); return JS_FALSE; }
+    size_t tl = strlen(tok);
+    bool found = false;
+    const char *p = cls;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+        const char *st = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
+        if ((size_t)(p - st) == tl && strncmp(st, tok, tl) == 0) { found = true; break; }
+    }
+    JS_FreeCString(ctx, tok);
+    return JS_NewBool(ctx, found);
 }
 
 static JSValue js_doc_query(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -147,10 +189,11 @@ static JSValue js_make_element_d(JSContext *ctx, int node_idx, int depth) {
     JS_SetPropertyStr(ctx, el, "style", JS_NewObject(ctx));
     JS_SetPropertyStr(ctx, el, "dataset", JS_NewObject(ctx));
     JSValue cl = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, cl, "__nodeIdx", JS_NewInt32(ctx, node_idx));
     JS_SetPropertyStr(ctx, cl, "add", JS_NewCFunction(ctx, js_noop, "add", 1));
     JS_SetPropertyStr(ctx, cl, "remove", JS_NewCFunction(ctx, js_noop, "remove", 1));
     JS_SetPropertyStr(ctx, cl, "toggle", JS_NewCFunction(ctx, js_noop, "toggle", 1));
-    JS_SetPropertyStr(ctx, cl, "contains", JS_NewCFunction(ctx, js_noop_false, "contains", 1));
+    JS_SetPropertyStr(ctx, cl, "contains", JS_NewCFunction(ctx, js_cl_contains, "contains", 1));
     JS_SetPropertyStr(ctx, el, "classList", cl);
     JS_SetPropertyStr(ctx, el, "appendChild", JS_NewCFunction(ctx, js_el_return_arg0, "appendChild", 1));
     JS_SetPropertyStr(ctx, el, "removeChild", JS_NewCFunction(ctx, js_noop, "removeChild", 1));
@@ -162,7 +205,7 @@ static JSValue js_make_element_d(JSContext *ctx, int node_idx, int depth) {
     JS_SetPropertyStr(ctx, el, "querySelectorAll", JS_NewCFunction(ctx, js_doc_query_all, "querySelectorAll", 1));
     JS_SetPropertyStr(ctx, el, "addEventListener", JS_NewCFunction(ctx, js_noop, "addEventListener", 2));
     JS_SetPropertyStr(ctx, el, "getAttribute", JS_NewCFunction(ctx, js_el_get_attr, "getAttribute", 1));
-    JS_SetPropertyStr(ctx, el, "setAttribute", JS_NewCFunction(ctx, js_noop, "setAttribute", 2));
+    JS_SetPropertyStr(ctx, el, "setAttribute", JS_NewCFunction(ctx, js_el_set_attr, "setAttribute", 2));
     return el;
 }
 
@@ -199,9 +242,12 @@ static JSValue js_doc_query_all(JSContext *ctx, JSValueConst this_val, int argc,
     if (!sc || !sc->tab || argc < 1) return arr;
     const char *sel = JS_ToCString(ctx, argv[0]);
     if (!sel) return arr;
-    int idx = aw_dom_find_selector(sc->tab, sel);
+    int idxs[64];
+    int cnt = aw_dom_find_all_selector(sc->tab, sel, idxs, 64);
     JS_FreeCString(ctx, sel);
-    if (idx >= 0) JS_SetPropertyUint32(ctx, arr, 0, js_make_element(ctx, idx));
+    for (int i = 0; i < cnt; i++) {
+        JS_SetPropertyUint32(ctx, arr, (uint32_t)i, js_make_element(ctx, idxs[i]));
+    }
     return arr;
 }
 
@@ -356,10 +402,9 @@ static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc
 
     static const char k_boot[] =
         "var window=globalThis,self=globalThis;"
-        "var navigator={userAgent:'AmigaWeb/1.1 (AmigaOS68k MC68060)',language:'en-US',languages:['en-US','en']};"
-        "var location={href:'',hostname:'',pathname:'/',protocol:'https:'};"
+        "var navigator={userAgent:'AmigaWeb/2.0 (AmigaOS68k MC68060)',language:'en-US',languages:['en-US','en']};"
         "window.addEventListener=function(){};"
-        "window.matchMedia=function(){return{matches:false,addListener:function(){},removeListener:function(){}};};"
+        "window.matchMedia=function(q){var m=/prefers-color-scheme:\\s*light/i.test(String(q||''));return{matches:m,media:String(q||''),addListener:function(){},removeListener:function(){},addEventListener:function(){},removeEventListener:function(){}};};"
         "function WebSocket(u){this.url=u;this.onmessage=null;this.onopen=null;}"
         "WebSocket.prototype.send=function(m){var r=amigaWsEcho(this.url,String(m));"
         "if(this.onmessage)this.onmessage({data:r});return r;};"
@@ -370,6 +415,29 @@ static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc
         "obj.then=function(cb){return cb(obj);};return obj;};";
     JSValue br = JS_Eval(ctx, k_boot, sizeof(k_boot) - 1, "<boot>", JS_EVAL_TYPE_GLOBAL);
     JS_FreeValue(ctx, br);
+    /* Populate real location object from tab->url */
+    {
+        JSValue loc = JS_NewObject(ctx);
+        const char *u = tab->url;
+        const char *proto = (strncasecmp(u, "https://", 8) == 0) ? "https:" :
+                            (strncasecmp(u, "http://", 7) == 0) ? "http:" : "about:";
+        const char *hp = strstr(u, "://");
+        char host[160] = "", path[256] = "/";
+        if (hp) {
+            hp += 3;
+            const char *sl = strchr(hp, '/');
+            size_t hl = sl ? (size_t)(sl - hp) : strlen(hp);
+            if (hl >= sizeof(host)) hl = sizeof(host) - 1;
+            memcpy(host, hp, hl); host[hl] = 0;
+            if (sl) snprintf(path, sizeof(path), "%s", sl);
+        }
+        JS_SetPropertyStr(ctx, loc, "href", JS_NewString(ctx, u));
+        JS_SetPropertyStr(ctx, loc, "protocol", JS_NewString(ctx, proto));
+        JS_SetPropertyStr(ctx, loc, "host", JS_NewString(ctx, host));
+        JS_SetPropertyStr(ctx, loc, "hostname", JS_NewString(ctx, host));
+        JS_SetPropertyStr(ctx, loc, "pathname", JS_NewString(ctx, path));
+        JS_SetPropertyStr(ctx, g, "location", loc);
+    }
     JS_FreeValue(ctx, g);
     *out_ctx = ctx;
     return rt;
@@ -387,7 +455,6 @@ static void aw_eval_js(JSRuntime *rt, JSContext *ctx, aw_app_t *app, const char 
         JS_FreeValue(ctx, exc);
     }
     JS_FreeValue(ctx, res);
-    JS_RunGC(rt);
 }
 
 /* ==================== Lua 5.4 Bindings ==================== */
@@ -485,12 +552,26 @@ static size_t aw_dom_text_len(aw_tab_t *tab, int node_idx) {
     return total;
 }
 
+static bool aw_is_public_remote_url(const char *u) {
+    if (!u) return false;
+    const char *p = NULL;
+    if (strncasecmp(u, "https://", 8) == 0) p = u + 8;
+    else if (strncasecmp(u, "http://", 7) == 0) p = u + 7;
+    else return false;
+    if (strncmp(p, "10.0.2.2", 8) == 0 && (p[8] == ':' || p[8] == '/' || p[8] == 0)) return false;
+    if (strncmp(p, "127.0.0.1", 9) == 0 && (p[9] == ':' || p[9] == '/' || p[9] == 0)) return false;
+    if (strncasecmp(p, "localhost", 9) == 0 && (p[9] == ':' || p[9] == '/' || p[9] == 0)) return false;
+    return true;
+}
+
 void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab) {
     if (!app || !tab) return;
     JSRuntime *js_rt = NULL;
     JSContext *js_ctx = NULL;
     aw_js_ctx_t sc = { app, tab };
     bool ran_any = false;
+    bool logged_skip_ext = false;
+    bool logged_skip_inline = false;
 
     for (int i = 0; i < tab->node_count; i++) {
         aw_dom_node_t *n = &tab->nodes[i];
@@ -498,14 +579,30 @@ void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab) {
         const char *st = n->script_type ? n->script_type : "";
         bool is_lua = (strcasecmp(st, "text/lua") == 0 || strcasecmp(st, "application/lua") == 0);
         if (!is_lua && app->js_engine == AW_JS_ENGINE_OFF) continue;
+        if (!is_lua && st[0] &&
+            strcasecmp(st, "text/javascript") != 0 &&
+            strcasecmp(st, "application/javascript") != 0 &&
+            strcasecmp(st, "application/x-javascript") != 0 &&
+            strcasecmp(st, "text/ecmascript") != 0 &&
+            strcasecmp(st, "application/ecmascript") != 0 &&
+            strcasecmp(st, "module") != 0) {
+            continue;
+        }
 
         char *code = NULL;
         size_t code_len = 0;
         if (n->src && n->src[0]) {
             char full[AW_MAX_URL];
             aw_resolve_url(tab->url, n->src, full, sizeof(full));
+            if (!is_lua && aw_is_public_remote_url(full)) {
+                if (!logged_skip_ext) {
+                    aw_log_console(app, 'I', "Skipped remote external script for speed");
+                    logged_skip_ext = true;
+                }
+                continue;
+            }
             aw_net_resp_t resp;
-            if (aw_net_fetch(app, full, "GET", NULL, 0, &resp) == 0 && resp.body && resp.body_len > 0) {
+            if (aw_net_fetch_sub(app, full, &resp) == 0 && resp.body && resp.body_len > 0) {
                 code_len = resp.body_len < AW_MAX_SCRIPT_BYTES - 1 ? resp.body_len : AW_MAX_SCRIPT_BYTES - 1;
                 code = (char *)malloc(code_len + 1U);
                 if (code) {
@@ -517,12 +614,11 @@ void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab) {
         } else {
             size_t est = aw_dom_text_len(tab, i);
             if (est == 0) continue;
-            bool is_remote = (strncasecmp(tab->url, "http://", 7) == 0 ||
-                              strncasecmp(tab->url, "https://", 8) == 0);
-            if (!is_lua && is_remote && est > 16384U) {
-                char msg[96];
-                snprintf(msg, sizeof(msg), "Skipped large remote inline script (%lu B) for speed", (unsigned long)est);
-                aw_log_console(app, 'W', msg);
+            if (!is_lua && aw_is_public_remote_url(tab->url)) {
+                if (!logged_skip_inline) {
+                    aw_log_console(app, 'I', "Skipped remote inline script for speed");
+                    logged_skip_inline = true;
+                }
                 continue;
             }
             size_t cap = est + 1U;

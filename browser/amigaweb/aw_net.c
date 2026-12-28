@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <curl/curl.h>
 #include <amigaos68k/amiga_lvo.h>
+#include "aw_fast_ascii.h"
 
 #define AW_CA_FAST "/etc/ssl/certs/ca-fast.crt"
 #define AW_CA_FULL "/etc/ssl/certs/ca-certificates.crt"
@@ -91,16 +92,30 @@ static size_t aw_hdr_cb(char *buf, size_t size, size_t nmemb, void *ud) {
     return n;
 }
 
-static CURL *g_aw_curl = NULL;
+static CURL   *g_aw_curl  = NULL;
+static CURLSH *g_aw_share = NULL;
+static CURLM  *g_aw_multi = NULL;
 
 int aw_net_init(void) {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return -1;
+    g_aw_share = curl_share_init();
+    if (g_aw_share) {
+        curl_share_setopt(g_aw_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+    }
     g_aw_curl = curl_easy_init();
+    g_aw_multi = curl_multi_init();
+    if (g_aw_multi) {
+        curl_multi_setopt(g_aw_multi, CURLMOPT_PIPELINING, CURLPIPE_MULTIPLEX);
+        curl_multi_setopt(g_aw_multi, CURLMOPT_MAX_TOTAL_CONNECTIONS, 4L);
+        curl_multi_setopt(g_aw_multi, CURLMOPT_MAX_HOST_CONNECTIONS, 2L);
+    }
     return 0;
 }
 
 void aw_net_shutdown(void) {
-    if (g_aw_curl) { curl_easy_cleanup(g_aw_curl); g_aw_curl = NULL; }
+    if (g_aw_multi) { curl_multi_cleanup(g_aw_multi); g_aw_multi = NULL; }
+    if (g_aw_curl)  { curl_easy_cleanup(g_aw_curl);   g_aw_curl  = NULL; }
+    if (g_aw_share) { curl_share_cleanup(g_aw_share); g_aw_share = NULL; }
     curl_global_cleanup();
     unlink("/tmp/amigaweb_cookies.txt");
 }
@@ -439,8 +454,9 @@ static int aw_fetch_local(aw_app_t *app, const char *url, aw_net_resp_t *out) {
     return 0;
 }
 
-int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
-                 const char *body_in, size_t body_in_len, aw_net_resp_t *out) {
+static int aw_net_fetch_impl(aw_app_t *app, const char *url, const char *method,
+                             const char *body_in, size_t body_in_len,
+                             aw_net_resp_t *out, bool is_sub) {
     memset(out, 0, sizeof(*out));
     if (!url || !url[0]) return -1;
     if (strncasecmp(url, "file://", 7) == 0 ||
@@ -478,17 +494,17 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_URL, url);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
+    curl_easy_setopt(c, CURLOPT_MAXREDIRS, is_sub ? 5L : 8L);
     curl_easy_setopt(c, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
     curl_easy_setopt(c, CURLOPT_TCP_NODELAY, 1L);
     curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 65536L);
     curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 12L);
     curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 600L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, is_ftp ? 25L : 45L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_ftp ? 10L : 15L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, is_sub ? 10L : (is_ftp ? 25L : 45L));
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_sub ? 5L : (is_ftp ? 10L : 15L));
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);
-    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 15L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.5 (Ai XBench 64 v0.7; MC68060) libcurl/8.11.1");
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, is_sub ? 6L : 25L);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/2.0 (Ai XBench 64 v0.7; MC68060)");
     if (is_ftp) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
@@ -520,7 +536,7 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
         curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)body_in_len);
     }
     CURLcode rc = CURLE_OK;
-    bool can_retry = (!is_ftp && (!method || strcasecmp(method, "GET") == 0));
+    bool can_retry = (!is_sub && !is_ftp && (!method || strcasecmp(method, "GET") == 0));
     bool upgraded_ca = false;
     int max_attempts = can_retry ? 3 : 1;
     for (int attempt = 0; attempt < max_attempts; attempt++) {
@@ -614,6 +630,203 @@ int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
     return 0;
 }
 
+int aw_net_fetch(aw_app_t *app, const char *url, const char *method,
+                 const char *body_in, size_t body_in_len, aw_net_resp_t *out) {
+    return aw_net_fetch_impl(app, url, method, body_in, body_in_len, out, false);
+}
+
+int aw_net_fetch_sub(aw_app_t *app, const char *url, aw_net_resp_t *out) {
+    return aw_net_fetch_impl(app, url, "GET", NULL, 0, out, true);
+}
+
+static bool aw_same_origin(const char *u1, const char *u2) {
+    if (!u1 || !u2 || !u1[0] || !u2[0]) return false;
+    const char *s1 = strstr(u1, "://");
+    const char *s2 = strstr(u2, "://");
+    if (!s1 || !s2) return false;
+    size_t sl1 = (size_t)(s1 - u1), sl2 = (size_t)(s2 - u2);
+    if (sl1 != sl2 || strncasecmp(u1, u2, sl1) != 0) return false;
+    const char *h1 = s1 + 3, *h2 = s2 + 3;
+    const char *e1 = strchr(h1, '/');
+    const char *e2 = strchr(h2, '/');
+    size_t hl1 = e1 ? (size_t)(e1 - h1) : strlen(h1);
+    size_t hl2 = e2 ? (size_t)(e2 - h2) : strlen(h2);
+    return (hl1 == hl2 && strncasecmp(h1, h2, hl1) == 0);
+}
+
+static bool aw_http_cache_has(aw_app_t *app, const char *url) {
+    if (!app || app->no_cache || !url || !url[0]) return false;
+    uint32_t now_s = aw_now_sec();
+    for (int i = 0; i < AW_HTTP_CACHE_SLOTS; i++) {
+        aw_http_cache_entry_t *e = &app->http_cache[i];
+        if (e->url && e->body && strcmp(e->url, url) == 0) {
+            if (now_s - e->created_sec <= AW_HTTP_CACHE_TTL_SEC) return true;
+        }
+    }
+    if (app->rad_cache_dir[0]) {
+        char sp[128];
+        snprintf(sp, sizeof(sp), "%s/%08x.awc", app->rad_cache_dir, (unsigned)aw_url_hash32(url));
+        if (access(sp, R_OK) == 0) return true;
+    }
+    return false;
+}
+
+typedef struct aw_pf_slot {
+    CURL       *easy;
+    const char *url;
+    aw_mem_t    mem;
+    uint32_t    t0;
+    bool        active;
+} aw_pf_slot_t;
+
+void aw_net_prefetch_batch(aw_app_t *app, const char **urls, int count) {
+    if (!app || !urls || count <= 0 || !g_aw_multi) return;
+    const char *page_url = (app->active_tab >= 0 && app->active_tab < app->tab_count)
+                           ? app->tabs[app->active_tab].url : "";
+    const char *todo[32];
+    int todo_cnt = 0;
+    for (int i = 0; i < count && todo_cnt < 32; i++) {
+        const char *u = urls[i];
+        if (!u || !u[0]) continue;
+        if (strncasecmp(u, "http://", 7) != 0 && strncasecmp(u, "https://", 8) != 0) continue;
+        /* Keep same-origin subresources on g_aw_curl's warm keep-alive TLS socket! */
+        if (page_url[0] && aw_same_origin(u, page_url)) continue;
+        if (aw_http_cache_has(app, u)) continue;
+        bool dup = false;
+        for (int j = 0; j < todo_cnt; j++) {
+            if (strcmp(todo[j], u) == 0) { dup = true; break; }
+        }
+        if (!dup) todo[todo_cnt++] = u;
+    }
+    /* A single cross-origin URL is cheaper on g_aw_curl's keep-alive pool */
+    if (todo_cnt < 2) return;
+
+    const int max_conc = 2;
+    aw_pf_slot_t slots[2];
+    memset(slots, 0, sizeof(slots));
+    size_t max_item = app->http_item_cap ? app->http_item_cap : AW_HTTP_CACHE_ITEM_DEF;
+    const char *ca = aw_select_ca_bundle(app);
+    uint32_t deadline = aw_now_ms() + 7000U;
+    int next_idx = 0;
+    int in_flight = 0;
+
+    while ((next_idx < todo_cnt || in_flight > 0) && (int32_t)(deadline - aw_now_ms()) > 0) {
+        for (int s = 0; s < max_conc && next_idx < todo_cnt; s++) {
+            if (slots[s].active) continue;
+            CURL *e = curl_easy_init();
+            if (!e) { next_idx++; continue; }
+            aw_pf_slot_t *ps = &slots[s];
+            memset(ps, 0, sizeof(*ps));
+            ps->easy = e;
+            ps->url = todo[next_idx++];
+            ps->mem.max_len = max_item;
+            ps->t0 = aw_now_ms();
+            ps->active = true;
+
+            curl_easy_setopt(e, CURLOPT_URL, ps->url);
+            curl_easy_setopt(e, CURLOPT_NOSIGNAL, 1L);
+            curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, 1L);
+            curl_easy_setopt(e, CURLOPT_MAXREDIRS, 5L);
+            curl_easy_setopt(e, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+            curl_easy_setopt(e, CURLOPT_TCP_NODELAY, 1L);
+            curl_easy_setopt(e, CURLOPT_BUFFERSIZE, 32768L);
+            curl_easy_setopt(e, CURLOPT_DNS_CACHE_TIMEOUT, 600L);
+            if (g_aw_share) curl_easy_setopt(e, CURLOPT_SHARE, g_aw_share);
+            curl_easy_setopt(e, CURLOPT_TIMEOUT, 7L);
+            curl_easy_setopt(e, CURLOPT_CONNECTTIMEOUT, 4L);
+            curl_easy_setopt(e, CURLOPT_ACCEPT_ENCODING, "br, gzip, deflate");
+            curl_easy_setopt(e, CURLOPT_USERAGENT, "AmigaWeb/2.0 (Ai XBench 64 v0.7; MC68060)");
+            curl_easy_setopt(e, CURLOPT_HTTP_VERSION,
+                             app->use_http2 ? CURL_HTTP_VERSION_2TLS : CURL_HTTP_VERSION_1_1);
+            if (app->insecure_tls) {
+                curl_easy_setopt(e, CURLOPT_CAINFO, "/dev/null");
+                curl_easy_setopt(e, CURLOPT_SSL_VERIFYPEER, 0L);
+                curl_easy_setopt(e, CURLOPT_SSL_VERIFYHOST, 0L);
+            } else {
+                curl_easy_setopt(e, CURLOPT_CAINFO, ca);
+                curl_easy_setopt(e, CURLOPT_SSL_VERIFYPEER, 1L);
+                curl_easy_setopt(e, CURLOPT_SSL_VERIFYHOST, 2L);
+            }
+            curl_easy_setopt(e, CURLOPT_WRITEFUNCTION, aw_write_cb);
+            curl_easy_setopt(e, CURLOPT_WRITEDATA, &ps->mem);
+            curl_easy_setopt(e, CURLOPT_HEADERFUNCTION, aw_hdr_cb);
+            curl_easy_setopt(e, CURLOPT_HEADERDATA, &ps->mem);
+            curl_easy_setopt(e, CURLOPT_PRIVATE, ps);
+            if (curl_multi_add_handle(g_aw_multi, e) == CURLM_OK) {
+                in_flight++;
+            } else {
+                curl_easy_cleanup(e);
+                ps->active = false;
+                ps->easy = NULL;
+            }
+        }
+        if (in_flight <= 0) break;
+        int still = 0;
+        curl_multi_perform(g_aw_multi, &still);
+        int msgs = 0;
+        CURLMsg *msg;
+        while ((msg = curl_multi_info_read(g_aw_multi, &msgs)) != NULL) {
+            if (msg->msg != CURLMSG_DONE) continue;
+            CURL *e = msg->easy_handle;
+            aw_pf_slot_t *ps = NULL;
+            curl_easy_getinfo(e, CURLINFO_PRIVATE, &ps);
+            CURLcode rc = msg->data.result;
+            if (ps && ps->active) {
+                long status = 0, hv = 0;
+                char *eff = NULL;
+                curl_easy_getinfo(e, CURLINFO_RESPONSE_CODE, &status);
+                curl_easy_getinfo(e, CURLINFO_HTTP_VERSION, &hv);
+                curl_easy_getinfo(e, CURLINFO_EFFECTIVE_URL, &eff);
+                uint32_t ms = aw_now_ms() - ps->t0;
+                const char *pv = (hv == CURL_HTTP_VERSION_2_0 || hv == CURL_HTTP_VERSION_2TLS) ? "H2-PF" : "PF";
+                if (rc == CURLE_OK && status == 200 && ps->mem.buf && ps->mem.len > 0) {
+                    aw_net_resp_t r;
+                    memset(&r, 0, sizeof(r));
+                    r.status = status;
+                    r.body = ps->mem.buf;
+                    r.body_len = ps->mem.len;
+                    r.is_tls = (strncasecmp(eff ? eff : ps->url, "https://", 8) == 0);
+                    snprintf(r.http_ver, sizeof(r.http_ver), "%s", pv);
+                    snprintf(r.content_type, sizeof(r.content_type), "%s", ps->mem.content_type);
+                    snprintf(r.content_enc, sizeof(r.content_enc), "%s",
+                             ps->mem.content_enc[0] ? ps->mem.content_enc : "identity");
+                    snprintf(r.final_url, sizeof(r.final_url), "%s", eff ? eff : ps->url);
+                    aw_http_cache_store(app, ps->url, &r, true);
+                    if (r.final_url[0] && strcmp(r.final_url, ps->url) != 0) {
+                        aw_http_cache_store(app, r.final_url, &r, false);
+                    }
+                    aw_log_net(app, "GET", ps->url, status, pv, r.content_enc, r.body_len, ms);
+                } else {
+                    aw_log_net(app, "GET", ps->url, status, pv, "skip", ps->mem.len, ms);
+                }
+                free(ps->mem.buf);
+                ps->mem.buf = NULL;
+                ps->active = false;
+                ps->easy = NULL;
+            }
+            curl_multi_remove_handle(g_aw_multi, e);
+            curl_easy_cleanup(e);
+            in_flight--;
+        }
+        if (still > 0 && (int32_t)(deadline - aw_now_ms()) > 0) {
+            int numfds = 0;
+            curl_multi_poll(g_aw_multi, NULL, 0, 50, &numfds);
+        }
+    }
+
+    /* Guarantee zero dangling handles on deadline/early exit */
+    for (int s = 0; s < max_conc; s++) {
+        if (slots[s].active && slots[s].easy) {
+            curl_multi_remove_handle(g_aw_multi, slots[s].easy);
+            curl_easy_cleanup(slots[s].easy);
+            free(slots[s].mem.buf);
+            slots[s].active = false;
+            slots[s].easy = NULL;
+            slots[s].mem.buf = NULL;
+        }
+    }
+}
+
 static size_t aw_dl_write_cb(void *ptr, size_t size, size_t nmemb, void *ud) {
     return fwrite(ptr, size, nmemb, (FILE *)ud);
 }
@@ -657,7 +870,7 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 12L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/1.5 (AmigaOS68k MC68060)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/2.0 (Ai XBench 64 v0.7; MC68060)");
     if (strncasecmp(url, "ftp://", 6) == 0) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);

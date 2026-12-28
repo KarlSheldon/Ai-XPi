@@ -1582,6 +1582,17 @@ int dos_dispatch_builtin_cmd(const char *cmd, const char *args) {
                 char *ke = eq - 1;
                 while (ke > line && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
                 while (*eq == ' ' || *eq == '\t') eq++;
+                if (!in_blk) {
+                    const char *auto_nm = (ndevs > 0) ? devs[0] : from_file;
+                    const char *bn = auto_nm;
+                    for (const char *q = auto_nm; *q; q++) if (*q == '/' || *q == ':') bn = q + 1;
+                    k68_memset(&sp, 0, sizeof(sp));
+                    k68_strncpy(sp.dev_name, bn[0] ? bn : auto_nm, sizeof(sp.dev_name) - 1);
+                    size_t dl = k68_strlen(sp.dev_name);
+                    if (dl > 0 && sp.dev_name[dl - 1] == ':') sp.dev_name[dl - 1] = '\0';
+                    sp.stack_size = 4096U; sp.globvec = -1; sp.activate = 1U;
+                    in_blk = 1;
+                }
                 if (in_blk) MNT_APPLY_KV(&sp, line, eq);
             }
             if (in_blk && sp.dev_name[0]) {

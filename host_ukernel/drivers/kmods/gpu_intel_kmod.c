@@ -10,6 +10,7 @@
 const char kmod_desc[] = "Intel Graphics (GMA/HD/Iris/Xe/Arc) Accelerator v1.0 (.kmod)";
 
 static uint32_t *g_fb = NULL;
+static uint32_t *g_shadow = NULL;
 static uint32_t  g_w = 0, g_h = 0, g_pitch = 0, g_fmt = 0;
 static volatile uint8_t *g_mmio = NULL;
 static uint32_t *g_bcs_ring = NULL;
@@ -48,7 +49,7 @@ static void intel_clear(uint32_t argb) {
         n += gpu_intel_emit_mi_flush_dw(g_bcs_ring + n, (uint32_t)(g_bcs_ring_phys + 4080U), 1U);
         hw = intel_try_bcs_submit(n);
     }
-    if (!hw) gpu_fast_fill_argb(g_fb, g_w, g_h, g_pitch, g_fmt, 0, 0, g_w, g_h, argb);
+    if (!hw) gpu_shadow_fill_argb(g_fb, g_shadow, g_w, g_h, g_pitch, g_fmt, 0, 0, g_w, g_h, argb);
     gpu_hw_record_op(0U, (uint64_t)g_w * (uint64_t)g_h, hw);
 }
 
@@ -61,19 +62,19 @@ static void intel_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint
         n += gpu_intel_emit_mi_flush_dw(g_bcs_ring + n, (uint32_t)(g_bcs_ring_phys + 4080U), 2U);
         hw = intel_try_bcs_submit(n);
     }
-    if (!hw) gpu_fast_fill_argb(g_fb, g_w, g_h, g_pitch, g_fmt, x, y, w, h, argb);
+    if (!hw) gpu_shadow_fill_argb(g_fb, g_shadow, g_w, g_h, g_pitch, g_fmt, x, y, w, h, argb);
     gpu_hw_record_op(0U, (uint64_t)w * (uint64_t)h, hw);
 }
 
 static void intel_blit_argb(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                             const uint32_t *src, uint32_t src_pitch) {
-    gpu_fast_blit_argb(g_fb, g_w, g_h, g_pitch, g_fmt, x, y, w, h, src, src_pitch);
+    gpu_shadow_blit_argb(g_fb, g_shadow, g_w, g_h, g_pitch, g_fmt, x, y, w, h, src, src_pitch);
     gpu_hw_record_op(1U, (uint64_t)w * (uint64_t)h, false);
 }
 
 static void intel_blit_argb_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                                const uint8_t *src_be, uint32_t src_stride) {
-    gpu_fast_blit_argb_be(g_fb, g_w, g_h, g_pitch, g_fmt, x, y, w, h, src_be, src_stride);
+    gpu_shadow_blit_argb_be(g_fb, g_shadow, g_w, g_h, g_pitch, g_fmt, x, y, w, h, src_be, src_stride);
     gpu_hw_record_op(1U, (uint64_t)w * (uint64_t)h, false);
 }
 
@@ -88,7 +89,7 @@ static void intel_copy_rect(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, 
         n += gpu_intel_emit_mi_flush_dw(g_bcs_ring + n, (uint32_t)(g_bcs_ring_phys + 4080U), 3U);
         hw = intel_try_bcs_submit(n);
     }
-    if (!hw) gpu_fast_copy_rect(g_fb, g_w, g_h, g_pitch, sx, sy, dx, dy, w, h);
+    if (!hw) gpu_shadow_copy_rect(g_fb, g_shadow, g_w, g_h, g_pitch, sx, sy, dx, dy, w, h);
     gpu_hw_record_op(2U, (uint64_t)w * (uint64_t)h, hw);
 }
 
@@ -109,6 +110,7 @@ static void intel_wait_vblank(void) {
 
 static void intel_reconfigure(uint32_t w, uint32_t h, uint32_t pitch) {
     g_w = w; g_h = h; g_pitch = pitch;
+    g_shadow = fb_shadow_ptr();
 }
 
 static const gpu_drv_ops_t g_intel_ops = {
@@ -147,6 +149,7 @@ int kmod_init(void) {
         return 0;
     }
     g_fb = fb_ptr(); g_w = fb_width(); g_h = fb_height(); g_pitch = fb_pitch(); g_fmt = fb_format();
+    g_shadow = fb_shadow_ptr();
     if (!g_fb || !g_w || !g_h) {
         kprintf("[GPU-INTEL] No linear framebuffer available (standby).\n");
         return 0;
@@ -195,7 +198,8 @@ int kmod_init(void) {
     info.device_id = dev->device_id;
     info.arch_code = gen;
     info.vram_mb = vram_mb;
-    info.caps = GPU_CAP_FAST_BE_BLIT | GPU_CAP_HW_VSYNC |
+    info.caps = GPU_CAP_FAST_BE_BLIT | GPU_CAP_HW_VSYNC | GPU_CAP_NT_STREAM |
+                (g_shadow ? GPU_CAP_SHADOW_FB : 0U) |
                 (wc_ok ? GPU_CAP_WC_VRAM : 0U) |
                 (g_bcs_hw ? (GPU_CAP_HW_BLIT_2D | GPU_CAP_HW_FILL_2D) : 0U);
     kstrncpy(info.active_driver, "gpu_intel", sizeof(info.active_driver));
@@ -206,7 +210,7 @@ int kmod_init(void) {
     kprintf("[GPU-INTEL] Online: %s (ven=%04x dev=%04x gen=%u, %u MiB, %s, vsync=%s, bcs=%s)\n",
             chip, dev->vendor_id, dev->device_id, gen, vram_mb,
             wc_ok ? "PAT-WC" : "WB/WT", g_pipe_vsync ? "PIPE_A" : "VGA",
-            g_bcs_hw ? "HW" : "PAT-WC-FAST");
+            g_bcs_hw ? "HW" : (g_shadow ? "ShadowFB+movntiq" : "PAT-WC-movntiq"));
     return 0;
 }
 

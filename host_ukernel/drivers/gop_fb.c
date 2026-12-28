@@ -1,4 +1,5 @@
 #include "ukernel.h"
+#include "gpu_hw.h"
 
 /* Crisp clean-room 8x16 VGA/ASCII bitmap font covering 0x20..0x7E */
 static const uint8_t g_font8x16[95][16] = {
@@ -100,6 +101,8 @@ static const uint8_t g_font8x16[95][16] = {
 };
 
 static uint32_t *g_fb = NULL;
+static uint32_t *g_shadow_fb = NULL;
+static uint64_t  g_shadow_cap_bytes = 0;
 static uint32_t  g_w = 0, g_h = 0, g_pitch = 0, g_fmt = 0;
 static uint32_t  g_boot_w = 0, g_boot_h = 0, g_boot_pitch = 0;
 static uint64_t  g_fb_phys = 0, g_fb_size = 0;
@@ -238,7 +241,30 @@ void fb_init(const BootFramebuffer *bf) {
     g_view_x = 0; g_view_y = 0; g_view_w = g_w; g_view_h = g_h;
     g_cx = 0; g_cy = 0;
     g_con_valid = 0U;
+    g_shadow_fb = NULL;
+    g_shadow_cap_bytes = 0;
     fb_clear(g_bg);
+}
+
+void fb_shadow_init(void) {
+    if (g_shadow_fb || !g_fb || !g_w || !g_h || !g_pitch) return;
+#if defined(__x86_64__)
+    uint64_t need = (uint64_t)g_h * (uint64_t)g_pitch * 4ULL;
+    uint64_t cap  = 64ULL * 1024ULL * 1024ULL;
+    if (need > 0 && need <= cap && pmm_free_bytes() > need * 2ULL + (64ULL << 20)) {
+        size_t pages = (size_t)((need + 4095ULL) / 4096ULL);
+        uint64_t sp = pmm_alloc_pages(pages);
+        if (sp) {
+            g_shadow_fb = (uint32_t *)(uintptr_t)sp;
+            g_shadow_cap_bytes = (uint64_t)pages * 4096ULL;
+            /* One-time seed from GOP boot banner so subsequent copies never read VRAM */
+            kmemcpy(g_shadow_fb, g_fb, (size_t)need);
+            kprintf("[FB] ShadowFB allocated: %u KiB @ 0x%llx (%ux%u pitch=%u)\n",
+                    (uint32_t)(g_shadow_cap_bytes >> 10), (unsigned long long)sp,
+                    g_w, g_h, g_pitch);
+        }
+    }
+#endif
 }
 
 void fb_register_gpu_ops(const gpu_drv_ops_t *ops) { g_gpu_ops = ops; }
@@ -247,6 +273,11 @@ uint32_t fb_width(void) { return g_w; }
 uint32_t fb_height(void) { return g_h; }
 uint32_t fb_pitch(void) { return g_pitch; }
 uint32_t *fb_ptr(void) { return g_fb; }
+uint32_t *fb_shadow_ptr(void) {
+    if (!g_shadow_fb) return NULL;
+    uint64_t need = (uint64_t)g_h * (uint64_t)g_pitch * 4ULL;
+    return (need > 0 && need <= g_shadow_cap_bytes) ? g_shadow_fb : NULL;
+}
 uint32_t fb_format(void) { return g_fmt; }
 uint64_t fb_phys(void) { return g_fb_phys; }
 uint64_t fb_size(void) { return g_fb_size; }
@@ -255,41 +286,19 @@ void fb_clear(uint32_t argb) {
     g_con_valid = 0U;
     if (g_gpu_ops && g_gpu_ops->clear) { g_gpu_ops->clear(argb); return; }
     if (!g_fb) return;
-    uint32_t p = pack_px(argb);
-    for (uint32_t y = 0; y < g_h; y++) {
-        uint32_t *row = g_fb + (size_t)y * g_pitch;
-        for (uint32_t x = 0; x < g_w; x++) row[x] = p;
-    }
+    gpu_shadow_fill_argb(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, g_fmt, 0, 0, g_w, g_h, argb);
 }
 
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb) {
     if (g_gpu_ops && g_gpu_ops->fill_rect) { g_gpu_ops->fill_rect(x, y, w, h, argb); return; }
     if (!g_fb || x >= g_w || y >= g_h) return;
-    if (x + w > g_w) w = g_w - x;
-    if (y + h > g_h) h = g_h - y;
-    uint32_t p = pack_px(argb);
-    for (uint32_t r = 0; r < h; r++) {
-        uint32_t *row = g_fb + (size_t)(y + r) * g_pitch + x;
-        for (uint32_t c = 0; c < w; c++) row[c] = p;
-    }
+    gpu_shadow_fill_argb(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, g_fmt, x, y, w, h, argb);
 }
 
 void fb_copy_rect(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h) {
     if (g_gpu_ops && g_gpu_ops->copy_rect) { g_gpu_ops->copy_rect(sx, sy, dx, dy, w, h); return; }
     if (!g_fb || w == 0 || h == 0 || sx >= g_w || sy >= g_h || dx >= g_w || dy >= g_h) return;
-    if (sx + w > g_w) w = g_w - sx;
-    if (dx + w > g_w) w = g_w - dx;
-    if (sy + h > g_h) h = g_h - sy;
-    if (dy + h > g_h) h = g_h - dy;
-    int rev_y = (dy > sy);
-    int rev_x = (dy == sy && dx > sx);
-    for (uint32_t i = 0; i < h; i++) {
-        uint32_t r = rev_y ? (h - 1U - i) : i;
-        const uint32_t *sr = g_fb + (size_t)(sy + r) * g_pitch + sx;
-        uint32_t *dr = g_fb + (size_t)(dy + r) * g_pitch + dx;
-        if (rev_x) { for (uint32_t j = w; j > 0; j--) dr[j - 1U] = sr[j - 1U]; }
-        else       { for (uint32_t c = 0; c < w; c++) dr[c] = sr[c]; }
-    }
+    gpu_shadow_copy_rect(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, sx, sy, dx, dy, w, h);
 }
 
 void fb_wait_vblank(void) {
@@ -302,13 +311,7 @@ void fb_wait_vblank(void) {
 void fb_blit_rgb32(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch) {
     if (g_gpu_ops && g_gpu_ops->blit_argb) { g_gpu_ops->blit_argb(x, y, w, h, src, src_pitch); return; }
     if (!g_fb || !src || x >= g_w || y >= g_h) return;
-    if (x + w > g_w) w = g_w - x;
-    if (y + h > g_h) h = g_h - y;
-    for (uint32_t r = 0; r < h; r++) {
-        uint32_t *dst = g_fb + (size_t)(y + r) * g_pitch + x;
-        const uint32_t *srow = src + (size_t)r * src_pitch;
-        for (uint32_t c = 0; c < w; c++) dst[c] = pack_px(srow[c]);
-    }
+    gpu_shadow_blit_argb(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, g_fmt, x, y, w, h, src, src_pitch);
 }
 
 void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride) {
@@ -335,16 +338,7 @@ void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint
         return;
     }
     if (!g_fb) return;
-    for (uint32_t r = 0; r < h; r++) {
-        uint32_t *dst = g_fb + (size_t)(y + r) * g_pitch + x;
-        const uint8_t *p = src_be + (size_t)r * src_stride * 4U;
-        for (uint32_t c = 0; c < w; c++) {
-            uint32_t argb = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-                            ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
-            dst[c] = pack_px(argb);
-            p += 4;
-        }
-    }
+    gpu_shadow_blit_argb_be(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, g_fmt, x, y, w, h, src_be, src_stride);
 }
 
 void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg) {
@@ -353,11 +347,16 @@ void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg) {
     if (idx < 0 || idx >= 95) idx = 0;
     uint32_t fgp = pack_px(fg);
     uint32_t bgp = pack_px(bg);
+    uint32_t *sh = fb_shadow_ptr();
     for (int row = 0; row < 16; row++) {
         uint8_t bits = g_font8x16[idx][row];
-        uint32_t *dst = g_fb + (size_t)(y + (uint32_t)row) * g_pitch + x;
+        size_t off = (size_t)(y + (uint32_t)row) * g_pitch + x;
+        uint32_t *dst = g_fb + off;
+        uint32_t *sd  = sh ? (sh + off) : NULL;
         for (int col = 0; col < 8; col++) {
-            dst[col] = (bits & (0x80 >> col)) ? fgp : bgp;
+            uint32_t px = (bits & (0x80 >> col)) ? fgp : bgp;
+            dst[col] = px;
+            if (sd) sd[col] = px;
         }
     }
 }
@@ -428,9 +427,7 @@ static void fb_scroll_up(void) {
         return;
     }
     uint32_t pxrows = g_h - 16U;
-    for (uint32_t y = 0; y < pxrows; y++) {
-        kmemcpy(g_fb + (size_t)y * g_pitch, g_fb + (size_t)(y + 16U) * g_pitch, (size_t)g_w * 4U);
-    }
+    fb_copy_rect(0, 16U, 0, 0, g_w, pxrows);
     fb_fill_rect(0, pxrows, g_w, 16U, g_bg);
 }
 

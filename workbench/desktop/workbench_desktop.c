@@ -2525,6 +2525,13 @@ int wb_desktop_run(void) {
         update_bar_info();
         intuition_process_tick();
 #ifdef PFS3_FREESTANDING
+        {
+            extern int exec_has_other_tasks(void);
+            extern int exec_yield(void);
+            if (exec_has_other_tasks()) {
+                (void)exec_yield();
+            }
+        }
         if (!posix_in_user_syscall() && posix_has_runnable()) {
             (void)posix_enter_scheduler();
             intuition_redraw_all();

@@ -598,7 +598,7 @@ int vfs_assign_add(const char *name, const char *target, const char *cwd) {
             for (int e = 0; e < g_assigns[i].extra_cnt; e++) {
                 if (k68_stricmp(g_assigns[i].extra[e], resolved) == 0) return 0;
             }
-            if (g_assigns[i].extra_cnt >= 3) return -1;
+            if (g_assigns[i].extra_cnt >= K68_ASSIGN_MAX_EXTRA) return -1;
             k68_strncpy(g_assigns[i].extra[g_assigns[i].extra_cnt], resolved, sizeof(g_assigns[i].extra[0]));
             g_assigns[i].extra_cnt++;
             return 0;
@@ -618,6 +618,14 @@ int vfs_assign_remove(const char *name) {
         }
     }
     return -1;
+}
+
+int vfs_assign_count(void) { return g_assign_count; }
+
+int vfs_assign_get(int idx, k68_assign_t *out) {
+    if (!out || idx < 0 || idx >= g_assign_count) return -1;
+    *out = g_assigns[idx];
+    return 0;
 }
 
 int vfs_assign_list(k68_assign_t *out, int max) {
@@ -736,6 +744,25 @@ int vfs_translate_path(const char *in_path, const char *cwd, char *out, size_t o
             k68_memcpy(vol, in_path, vl); vol[vl] = '\0';
             const char *rest = colon + 1;
             if (*rest == '/') rest++;
+            if (k68_stricmp(vol, "PROGDIR") == 0) {
+                extern int dos_progdir_path(char *out, size_t sz);
+                char pd[256];
+                if (dos_progdir_path(pd, sizeof(pd)) == 0 && pd[0]) {
+                    size_t pl = k68_strlen(pd);
+                    if (rest[0]) {
+                        k68_snprintf(raw, sizeof(raw), "%s%s%s",
+                                     pd, (pl > 0 && pd[pl - 1] == '/') ? "" : "/", rest);
+                    } else {
+                        k68_strncpy(raw, pd, sizeof(raw) - 1);
+                        raw[sizeof(raw) - 1] = '\0';
+                    }
+                    vfs_normalize_path(raw, out, out_sz);
+                    return 0;
+                }
+                /* Fallback to cwd when no program home dir is set */
+                vfs_translate_path(rest, cwd ? cwd : g_cwd, out, out_sz);
+                return 0;
+            }
             if (k68_stricmp(vol, "RAM") == 0) {
                 k68_snprintf(raw, sizeof(raw), rest[0] ? "/ram/%s" : "/ram", rest);
                 vfs_normalize_path(raw, out, out_sz);

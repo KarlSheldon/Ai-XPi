@@ -31,11 +31,11 @@
 #define WFLG_WINDOWACTIVE   0x00002000U
 #define WFLG_HASZOOM        0x20000000U
 #define WFLG_ZOOMED         0x40000000U
-#define WFLG_ICONIFY        0x00010000U /* AmigaOS 3.2 */
-#define WFLG_ICONIFIED      0x00020000U /* AmigaOS 3.2 */
-#define WFLG_VSCROLL        0x00040000U
-#define WFLG_HSCROLL        0x00080000U
-#define WFLG_WINDOWMENU     0x00100000U /* Fixed window-attached menu bar */
+#define WFLG_ICONIFY        0x01000000U /* AmigaOS 3.2 (avoid NDK WFLG_RMBTRAP 0x00010000) */
+#define WFLG_ICONIFIED      0x02000000U /* AmigaOS 3.2 (avoid NDK WFLG_NOCAREREFRESH 0x00020000) */
+#define WFLG_VSCROLL        0x04000000U /* avoid NDK WFLG_NW_EXTENDED 0x00040000 */
+#define WFLG_HSCROLL        0x08000000U /* avoid NDK WFLG_SUPER_BITMAP 0x00080000 */
+#define WFLG_WINDOWMENU     0x10000000U /* Fixed window-attached menu bar */
 
 /* IDCMP Flags */
 #define IDCMP_SIZEVERIFY     0x00000001U

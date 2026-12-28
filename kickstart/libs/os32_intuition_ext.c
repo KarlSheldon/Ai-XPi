@@ -57,10 +57,26 @@ void InitRequester(APTR req) {
 }
 
 BOOL DisplayAlert(ULONG alertNumber, const char *string, UWORD height) {
-    (void)alertNumber; (void)height;
+    (void)height;
     DisplayBeep(NULL);
 #ifdef PFS3_FREESTANDING
-    kcon_printf("[ALERT 0x%08X] %s\n", (unsigned)alertNumber, string ? string : "");
+    if (string && string[0] == '\0') {
+        /* Standard Amiga DisplayAlert format: UWORD x, UBYTE y, text\0, UBYTE cont ... */
+        const unsigned char *p = (const unsigned char *)string;
+        kcon_printf("[ALERT 0x%08X]", (unsigned)alertNumber);
+        for (int rec = 0; rec < 12; rec++) {
+            const char *txt = (const char *)(p + 3);
+            if (txt[0]) kcon_printf(" %s", txt);
+            while (*txt) txt++;
+            unsigned char cont = (unsigned char)txt[1];
+            if (!cont) break;
+            p = (const unsigned char *)(txt + 2);
+            kcon_printf(" |");
+        }
+        kcon_printf("\n");
+    } else {
+        kcon_printf("[ALERT 0x%08X] %s\n", (unsigned)alertNumber, string ? string : "");
+    }
 #else
     (void)string;
 #endif

@@ -40,7 +40,7 @@ Intuition/ReAction/MUI tags: `WFLG_WINDOWMENU`, `WA_WindowMenu`, `WA_ToolbarTop.
 
 ## 2. Clean-Room Aminet Hunk `.library` Ports (`libs/aminet/` — 0 B ROM Cost)
 
-All **20** on-disk Hunk `.library` binaries built from 18 clean-room C modules in `libs/aminet/` (17 in `SYS:Libs/` + 3 XPK compressors in `SYS:Libs/Compressors/`):
+All **25** on-disk Hunk `.library` binaries built from 23 clean-room C modules in `libs/aminet/` (22 in `SYS:Libs/` + 3 XPK compressors in `SYS:Libs/Compressors/`):
 
 | Library | Version | Header | Purpose |
 |---|---|---|---|
@@ -62,6 +62,9 @@ All **20** on-disk Hunk `.library` binaries built from 18 clean-room C modules i
 | `poseidon.library` | `4.x` | `libraries/poseidon.h` | USB device enumeration & VID/PID lookup |
 | `toolbar.library` | `47.1` | `libraries/toolbar.h` | Window-attached menus & 4-edge toolbars |
 | `classact.library` | `41.2` | `libraries/classact.h` | ClassAct 2.0/3.3 compatibility helpers |
+| `wbstart.library` | `2.x` | `libraries/wbstart.h` | Launch Workbench apps with WBStartup message |
+| `mpega.library` | `2.x` | `libraries/mpega.h` | Clean-room MPEG audio stream decoding |
+| `agl.library` / `aglu.library` / `aglut.library` | `3.x` | `GL/gl.h`, `GL/glu.h`, `GL/glut.h` | Clean-room StormMesa OpenGL/GLU/GLUT subset |
 
 ### Additional Clean-Room NDK Linker Archives & 3rd-Party Headers
 
@@ -87,7 +90,7 @@ All **20** on-disk Hunk `.library` binaries built from 18 clean-room C modules i
 | **`Aux-Handler`** | `AUX:` | Standard | Interactive serial handler |
 | **`Port-Handler`** | `PRT:`/`SER:`/`PAR:` | Standard | Printer, serial & parallel streams |
 | **`Queue-Handler`** | `PIPE:`/`QUEUE:` | Standard | Named command pipes |
-| **`Speak-Handler`** | `SPEAK:` | Standard | Klatt 3-formant speech output |
+| **`Speak-Handler`** | `SPEAK:` | Standard | Klatt-80 5-formant speech output (5.0 s / 80,000-sample buffer) |
 | **`ProfFileSystem`** | `DH0:` / `SYS:` | Standard+ | Primary PFS3 filesystem |
 | **`FastFileSystem`** | `DF0:` / `RAD:` | Standard | Classic Amiga OFS/FFS |
 | **`CrossDOSFileSystem`** | `PC0:` / `DH1:` | Standard | FAT12/16/32 cross-platform disk access |

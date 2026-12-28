@@ -309,6 +309,33 @@ static ULONG be32_loc(const UBYTE *p) {
     return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | (ULONG)p[3];
 }
 
+static void loc_bind_ptrs(struct Locale *loc) {
+    loc->loc_LocaleName = loc->_loc_buf_locale;
+    loc->loc_LanguageName = loc->_loc_buf_lang;
+    loc->loc_PrefLanguages[0] = loc->_loc_buf_lang;
+    loc->loc_DateTimeFormat = loc->_loc_buf_dt;
+    loc->loc_DateFormat = loc->_loc_buf_date;
+    loc->loc_TimeFormat = loc->_loc_buf_time;
+    loc->loc_ShortDateTimeFormat = loc->_loc_buf_dt;
+    loc->loc_ShortDateFormat = loc->_loc_buf_date;
+    loc->loc_ShortTimeFormat = loc->_loc_buf_time;
+    loc->loc_DecimalPoint = loc->_loc_buf_dec;
+    loc->loc_GroupSeparator = loc->_loc_buf_grp;
+    loc->loc_FracGroupSeparator = loc->_loc_buf_grp;
+    loc->loc_Grouping = loc->_loc_grouping;
+    loc->loc_FracGrouping = loc->_loc_grouping;
+    loc->loc_MonDecimalPoint = loc->_loc_buf_dec;
+    loc->loc_MonGroupSeparator = loc->_loc_buf_grp;
+    loc->loc_MonFracGroupSeparator = loc->_loc_buf_grp;
+    loc->loc_MonGrouping = loc->_loc_grouping;
+    loc->loc_MonFracGrouping = loc->_loc_grouping;
+    loc->loc_MonCS = loc->_loc_buf_cs;
+    loc->loc_MonSmallCS = loc->_loc_buf_cs;
+    loc->loc_MonIntCS = loc->_loc_buf_cs;
+    loc->loc_MonPositiveSign = (STRPTR)"";
+    loc->loc_MonNegativeSign = (STRPTR)"-";
+}
+
 BOOL loc_parse_country_mem(const UBYTE *buf, ULONG len, struct Locale *loc) {
     if (!buf || len < 20U || !loc) return FALSE;
     if (wb_memcmp(buf, "FORM", 4) != 0 || wb_memcmp(buf + 8, "CTRY", 4) != 0) return FALSE;
@@ -320,16 +347,20 @@ BOOL loc_parse_country_mem(const UBYTE *buf, ULONG len, struct Locale *loc) {
         if (pos + csz > len) break;
         if (cid == 0x43545259U && csz >= 64U) { /* 'CTRY' */
             const char *pay = (const char *)(buf + pos);
-            wb_strncpy(loc->loc_LanguageName, pay + 0, 15);
-            loc->loc_LanguageName[15] = '\0';
-            wb_strncpy(loc->loc_DecimalPoint, pay + 16, 3);
-            loc->loc_DecimalPoint[3] = '\0';
-            wb_strncpy(loc->loc_GroupSeparator, pay + 20, 3);
-            loc->loc_GroupSeparator[3] = '\0';
-            wb_strncpy(loc->loc_DateFormat, pay + 24, 15);
-            loc->loc_DateFormat[15] = '\0';
-            wb_strncpy(loc->loc_TimeFormat, pay + 40, 15);
-            loc->loc_TimeFormat[15] = '\0';
+            wb_strncpy(loc->_loc_buf_lang, pay + 0, 15);
+            loc->_loc_buf_lang[15] = '\0';
+            wb_strncpy(loc->_loc_buf_dec, pay + 16, 3);
+            loc->_loc_buf_dec[3] = '\0';
+            wb_strncpy(loc->_loc_buf_grp, pay + 20, 3);
+            loc->_loc_buf_grp[3] = '\0';
+            wb_strncpy(loc->_loc_buf_date, pay + 24, 15);
+            loc->_loc_buf_date[15] = '\0';
+            wb_strncpy(loc->_loc_buf_time, pay + 40, 15);
+            loc->_loc_buf_time[15] = '\0';
+            loc->_loc_buf_cs[0] = '\0';
+            wb_strncpy(loc->_loc_buf_cs, pay + 56, 7);
+            loc->_loc_buf_cs[7] = '\0';
+            loc_bind_ptrs(loc);
             return TRUE;
         }
         pos += csz + (csz & 1U);
@@ -352,12 +383,19 @@ struct Locale *OpenLocale(const char *name) {
     struct Locale *loc = (struct Locale *)wb_zalloc(sizeof(struct Locale));
     if (!loc) return NULL;
     const char *nm = (name && name[0]) ? name : g_default_locale_name;
-    wb_strncpy(loc->loc_LocaleName, nm, sizeof(loc->loc_LocaleName) - 1);
-    wb_strcpy(loc->loc_LanguageName, "english");
-    wb_strcpy(loc->loc_DecimalPoint, ".");
-    wb_strcpy(loc->loc_GroupSeparator, ",");
-    wb_strcpy(loc->loc_DateFormat, "%Y-%m-%d");
-    wb_strcpy(loc->loc_TimeFormat, "%H:%M:%S");
+    wb_strncpy(loc->_loc_buf_locale, nm, sizeof(loc->_loc_buf_locale) - 1);
+    wb_strcpy(loc->_loc_buf_lang, "english");
+    wb_strcpy(loc->_loc_buf_dec, ".");
+    wb_strcpy(loc->_loc_buf_grp, ",");
+    wb_strcpy(loc->_loc_buf_date, "%Y-%m-%d");
+    wb_strcpy(loc->_loc_buf_time, "%H:%M:%S");
+    wb_strcpy(loc->_loc_buf_dt, "%Y-%m-%d %H:%M:%S");
+    wb_strcpy(loc->_loc_buf_cs, "$");
+    loc->_loc_grouping[0] = 3;
+    loc->_loc_grouping[1] = 0;
+    loc->loc_MonFracDigits = 2;
+    loc->loc_MonIntFracDigits = 2;
+    loc_bind_ptrs(loc);
 
     /* Extract country suffix after '_' if present (e.g. deutsch_germany -> germany) */
     const char *ctry = nm;
@@ -381,27 +419,27 @@ struct Locale *OpenLocale(const char *name) {
 
     if (!loaded) {
         if (wb_strstr(nm, "UK") || wb_strstr(nm, "GB") || wb_strstr(ctry_lo, "uk")) {
-            wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+            wb_strcpy(loc->_loc_buf_date, "%d/%m/%Y");
         } else if (wb_strstr(nm, "deutsch") || wb_strstr(nm, "german") || wb_strstr(ctry_lo, "germany")) {
-            wb_strcpy(loc->loc_LanguageName, "deutsch");
-            wb_strcpy(loc->loc_DecimalPoint, ",");
-            wb_strcpy(loc->loc_GroupSeparator, ".");
-            wb_strcpy(loc->loc_DateFormat, "%d.%m.%Y");
+            wb_strcpy(loc->_loc_buf_lang, "deutsch");
+            wb_strcpy(loc->_loc_buf_dec, ",");
+            wb_strcpy(loc->_loc_buf_grp, ".");
+            wb_strcpy(loc->_loc_buf_date, "%d.%m.%Y");
         } else if (wb_strstr(nm, "francais") || wb_strstr(nm, "french") || wb_strstr(ctry_lo, "france")) {
-            wb_strcpy(loc->loc_LanguageName, "francais");
-            wb_strcpy(loc->loc_DecimalPoint, ",");
-            wb_strcpy(loc->loc_GroupSeparator, " ");
-            wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+            wb_strcpy(loc->_loc_buf_lang, "francais");
+            wb_strcpy(loc->_loc_buf_dec, ",");
+            wb_strcpy(loc->_loc_buf_grp, " ");
+            wb_strcpy(loc->_loc_buf_date, "%d/%m/%Y");
         } else if (wb_strstr(nm, "espanol") || wb_strstr(nm, "spanish") || wb_strstr(ctry_lo, "spain")) {
-            wb_strcpy(loc->loc_LanguageName, "espanol");
-            wb_strcpy(loc->loc_DecimalPoint, ",");
-            wb_strcpy(loc->loc_GroupSeparator, ".");
-            wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+            wb_strcpy(loc->_loc_buf_lang, "espanol");
+            wb_strcpy(loc->_loc_buf_dec, ",");
+            wb_strcpy(loc->_loc_buf_grp, ".");
+            wb_strcpy(loc->_loc_buf_date, "%d/%m/%Y");
         } else if (wb_strstr(nm, "italiano") || wb_strstr(nm, "italian") || wb_strstr(ctry_lo, "italy")) {
-            wb_strcpy(loc->loc_LanguageName, "italiano");
-            wb_strcpy(loc->loc_DecimalPoint, ",");
-            wb_strcpy(loc->loc_GroupSeparator, ".");
-            wb_strcpy(loc->loc_DateFormat, "%d/%m/%Y");
+            wb_strcpy(loc->_loc_buf_lang, "italiano");
+            wb_strcpy(loc->_loc_buf_dec, ",");
+            wb_strcpy(loc->_loc_buf_grp, ".");
+            wb_strcpy(loc->_loc_buf_date, "%d/%m/%Y");
         }
     }
     return loc;
@@ -483,7 +521,7 @@ LONG Loc_StrnCmp(const struct Locale *loc, const char *s1, const char *s2, LONG 
 }
 
 static int loc_lang_index(const struct Locale *loc) {
-    const char *ln = (loc && loc->loc_LanguageName[0]) ? loc->loc_LanguageName : "english";
+    const char *ln = (loc && loc->loc_LanguageName && loc->loc_LanguageName[0]) ? loc->loc_LanguageName : "english";
     if (wb_stricmp(ln, "deutsch") == 0 || wb_stricmp(ln, "german") == 0) return 1;
     if (wb_stricmp(ln, "francais") == 0 || wb_stricmp(ln, "french") == 0) return 2;
     if (wb_stricmp(ln, "espanol") == 0 || wb_stricmp(ln, "spanish") == 0) return 3;
@@ -666,7 +704,7 @@ APTR loc_parse_catalog_mem(const UBYTE *buf, ULONG len) {
 APTR OpenCatalogA(const struct Locale *loc, const char *name, const struct TagItem *tags) {
     (void)tags;
     if (!name || !name[0]) return NULL;
-    const char *lang = (loc && loc->loc_LanguageName[0]) ? loc->loc_LanguageName : "english";
+    const char *lang = (loc && loc->loc_LanguageName && loc->loc_LanguageName[0]) ? loc->loc_LanguageName : "english";
     char probes[3][160];
     wb_snprintf(probes[0], sizeof(probes[0]), "LOCALE:Catalogs/%s/%s", lang, name);
     wb_snprintf(probes[1], sizeof(probes[1]), "PROGDIR:Catalogs/%s/%s", lang, name);

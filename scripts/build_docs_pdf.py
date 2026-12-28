@@ -49,7 +49,7 @@ MANUALS = [
      "06_Internet_Web_and_AmigaWork_Guide.pdf",
      "internet-apps", "Apps & Web",
      "Internet, Web, AmigaWork, AmigaPDF 2.0 & AiXHelp Guide",
-     "AmigaWeb 1.5, AminetSearch, AmiWork, FTP/Telnet/IRC, AmiJS, AmigaPDF 2.0, AiXHelp 1.0 & GDRIVE:"),
+     "AmigaWeb 2.0, AminetSearch, AmiWork, FTP/Telnet/IRC, AmiJS, AmigaPDF 2.0, AiXHelp 1.0 & GDRIVE:"),
     ("07_TOOLS_UTILITIES_AND_MEDIA_GUIDE.md",
      "07_System_Tools_Utilities_and_Media_Guide.pdf",
      "tools-media", "Apps & Media",

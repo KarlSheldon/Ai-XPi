@@ -98,6 +98,14 @@ static int parse_headers(ahp *parser)
         } else if (name_equal(parser->head + pos, colon - pos, "transfer-encoding")) {
             if (have_transfer++ || !value_equal(parser->head + start, value_end - start, "chunked")) return 0;
             parser->chunked = 1;
+        } else if (name_equal(parser->head + pos, colon - pos, "content-type")) {
+            size_t ct_size = value_end - start;
+            if (ct_size >= sizeof(parser->content_type)) ct_size = sizeof(parser->content_type) - 1U;
+            memcpy(parser->content_type, parser->head + start, ct_size);
+            parser->content_type[ct_size] = 0;
+        } else if (name_equal(parser->head + pos, colon - pos, "connection")) {
+            if (value_equal(parser->head + start, value_end - start, "keep-alive")) parser->keep_alive = 1;
+            else if (value_equal(parser->head + start, value_end - start, "close")) parser->keep_alive = 0;
         } else if (name_equal(parser->head + pos, colon - pos, "location")) {
             size_t location_size = value_end - start;
             if (location_size >= sizeof(parser->location)) return 0;
@@ -106,7 +114,8 @@ static int parse_headers(ahp *parser)
         }
         pos = raw_end + 2U;
     }
-    no_body = (parser->status >= 100U && parser->status < 200U) ||
+    no_body = parser->is_head ||
+              (parser->status >= 100U && parser->status < 200U) ||
               parser->status == 204U || parser->status == 304U;
     if (parser->chunked && have_length) return 0;
     if (no_body || (have_length && parser->content_length == 0)) {

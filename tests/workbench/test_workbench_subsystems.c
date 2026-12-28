@@ -2663,6 +2663,55 @@ int main(int argc, char **argv) {
               strstr(dmh->meta_title, "Snap") != NULL, "Web DT: MHTML");
         if (dmh) DisposeDTObject(dmh);
 
+        /* 22m-ext. Upgraded Web DataTypes assertions */
+        {
+            static const char h2[] = "<html><body><h1>T &mdash; X</h1><noscript>HIDDEN</noscript>"
+                                     "<table><tr><td>A</td><td>B</td></tr></table><hr><ul><li>One</li></ul></body></html>";
+            dt_object_t *dh2 = dt_open_memory("ext.html", (const UBYTE *)h2, (ULONG)(sizeof(h2) - 1));
+            CHECK(dh2 && dh2->text_buf && strstr(dh2->text_buf, "T - X") != NULL &&
+                  strstr(dh2->text_buf, "HIDDEN") == NULL && strstr(dh2->text_buf, "A | B") != NULL &&
+                  strstr(dh2->text_buf, "* One") != NULL, "Web DT: HTML ext entities/table/list/noscript");
+            if (dh2) DisposeDTObject(dh2);
+
+            static const char c2[] = ":root { --accent: #38bdf8; }\n@media (min-width: 600px) { body { color: var(--accent); } }\n";
+            dt_object_t *dc2 = dt_open_memory("ext.css", (const UBYTE *)c2, (ULONG)(sizeof(c2) - 1));
+            CHECK(dc2 && dc2->text_buf && strstr(dc2->text_buf, "1 @media") != NULL &&
+                  strstr(dc2->text_buf, "1 var(s)") != NULL, "Web DT: CSS @media & var count");
+            if (dc2) DisposeDTObject(dc2);
+
+            static const char jbad[] = "{\"a\":1,}";
+            dt_object_t *djb = dt_open_memory("bad.json", (const UBYTE *)jbad, (ULONG)(sizeof(jbad) - 1));
+            CHECK(djb && djb->text_buf && strstr(djb->text_buf, "JSON INVALID") != NULL,
+                  "Web DT: JSON trailing-comma rejected");
+            if (djb) DisposeDTObject(djb);
+
+            static const char x2[] = "<rss><channel><item><title><![CDATA[Hello RSS]]></title>"
+                                     "<link>https://example.com/1</link></item></channel></rss>";
+            dt_object_t *dx2 = dt_open_memory("ext.xml", (const UBYTE *)x2, (ULONG)(sizeof(x2) - 1));
+            CHECK(dx2 && dx2->text_buf && strstr(dx2->text_buf, "Hello RSS") != NULL &&
+                  strstr(dx2->text_buf, "https://example.com/1") != NULL, "Web DT: XML CDATA + link");
+            if (dx2) DisposeDTObject(dx2);
+
+            static const char sv2[] = "<svg width=\"80\" height=\"60\" viewBox=\"0 0 80 60\">"
+                                      "<g transform=\"translate(10,10)\" style=\"fill:#00ff00;stroke:#ff0000;stroke-width:2\">"
+                                      "<rect x=\"0\" y=\"0\" width=\"30\" height=\"20\" rx=\"4\"/>"
+                                      "<path d=\"M0 40 C 15 10, 45 10, 60 40\" fill=\"none\" stroke=\"#0000ff\" stroke-width=\"2\"/></g></svg>";
+            dt_object_t *ds2 = dt_open_memory("ext.svg", (const UBYTE *)sv2, (ULONG)(sizeof(sv2) - 1));
+            CHECK(ds2 && ds2->dt_GroupID == GID_PICTURE && ds2->pic_argb &&
+                  (ds2->pic_argb[20U * 80U + 25U] & 0x00FFFFFFU) == 0x0000FF00U &&
+                  (ds2->pic_argb[10U * 80U + 10U] & 0x00FFFFFFU) != 0x0000FF00U,
+                  "Web DT: SVG <g> translate + style + rounded rect + cubic Bezier");
+            if (ds2) DisposeDTObject(ds2);
+
+            static const char mh2[] = "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"Q1\"\r\n\r\n"
+                                      "--Q1\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+                                      "<html><body><p class=3D\"x\">Hel=\r\nlo QP=21</p></body></html>\r\n--Q1--\r\n";
+            dt_object_t *dm2 = dt_open_memory("qp.mht", (const UBYTE *)mh2, (ULONG)(sizeof(mh2) - 1));
+            CHECK(dm2 && dm2->text_buf && strstr(dm2->text_buf, "Hello QP!") != NULL,
+                  "Web DT: MHTML Quoted-Printable");
+            if (dm2) DisposeDTObject(dm2);
+        }
+
         /* 22m2. DataTypes v47.3: count >= 58, ObtainDataTypeA 40..57, MD/RTF/DOCX/SQLite/CSV/YAML & JSON validator */
         CHECK(datatypes_count() >= 58, "DataTypes v47.3 count >= 58");
         static const struct { const char *fn; const char *base; } k_obt[] = {
@@ -3089,11 +3138,13 @@ int main(int argc, char **argv) {
               "Window scroll extension fields past NDK 136-byte prefix");
     }
 
-    /* Klatt 3-formant narrator speech translator, DSP stability & DFT spectral checks */
+    /* Klatt-80 5-formant cascade/parallel narrator speech translator, DSP stability & DFT checks */
     {
-        char ph1[256], ph2[256];
+        char ph1[256], ph2[256], ph3[256], ph4[256];
         memset(ph1, 0, sizeof(ph1));
         memset(ph2, 0, sizeof(ph2));
+        memset(ph3, 0, sizeof(ph3));
+        memset(ph4, 0, sizeof(ph4));
         CHECK(narrator_translate_english("Amiga Workbench 3.2 ready", 0, ph1, (LONG)sizeof(ph1)) == 0 &&
               strstr(ph1, "AH M IY G AH") != NULL &&
               strstr(ph1, "W ER K B EH N CH") != NULL &&
@@ -3106,6 +3157,18 @@ int main(int argc, char **argv) {
               strstr(ph2, "HH AH L OW") != NULL &&
               strstr(ph2, "W ER L D") != NULL,
               "Narrator translates 'Hello world' to ARPAbet");
+        CHECK(narrator_translate_english("Ai XBench 64 v0.7 ready", 0, ph3, (LONG)sizeof(ph3)) == 0 &&
+              strstr(ph3, "EY AY") != NULL &&
+              strstr(ph3, "EH K S B EH N CH") != NULL &&
+              strstr(ph3, "S IH K S T IY") != NULL &&
+              strstr(ph3, "V ER ZH AH N") != NULL &&
+              strstr(ph3, "Z IH R OW") != NULL &&
+              strstr(ph3, "S EH V AH N") != NULL,
+              "Narrator translates 'Ai XBench 64 v0.7 ready' cleanly");
+        CHECK(narrator_translate_english("The quick brown fox jumps over the lazy dog", 0, ph4, (LONG)sizeof(ph4)) == 0 &&
+              strstr(ph4, "OW V ER") != NULL &&
+              strstr(ph4, "L EY Z IY") != NULL,
+              "Narrator translates pangram with expanded dictionary");
 
         int16_t *pcm = (int16_t *)malloc((size_t)NARRATOR_MAX_SAMPLES * sizeof(int16_t));
         CHECK(pcm != NULL, "Narrator test PCM buffer alloc");
@@ -3123,29 +3186,110 @@ int main(int argc, char **argv) {
                 if (a >= 32767) clips++;
             }
             long mean = (n > 0) ? (sum / (long)n) : 0;
-            CHECK(peak > 3000 && peak < 32767 && clips == 0 && (mean > -800 && mean < 800),
-                  "Narrator phrase non-zero, non-clipping, low DC offset");
+            CHECK(peak > 8000 && peak < 32767 && clips == 0 && (mean > -50 && mean < 50),
+                  "Narrator phrase loud, non-clipping, near-zero DC offset");
 
-            /* Simple spectral proxy via high-pass first-difference ratio sum|x[n]-x[n-1]| / sum|x[n]|
-             * (monotonically tracks dominant formant frequency: UW ~300-870Hz << IY ~2290-3010Hz << S ~5200Hz) */
+            /* Per-phoneme DC offset (< 50) */
             {
-                int16_t b_iy[4096], b_uw[4096], b_s[4096];
+                static const char *const dc_phs[] = { "IY", "AA", "UW", "M", "N", "B", "D", "G" };
+                int dc_ok = 1;
+                for (size_t i = 0; i < 8; i++) {
+                    int16_t b[8192];
+                    ULONG len = narrator_synth_phonemes(dc_phs[i], 100, 80, FALSE, b, 8192);
+                    long s = 0;
+                    for (ULONG k = 0; k < len; k++) s += (long)b[k];
+                    long m = len ? (s / (long)len) : 9999;
+                    if (m < -50 || m > 50) dc_ok = 0;
+                }
+                CHECK(dc_ok, "Narrator per-phoneme DC offset |mean| < 50 across vowels/nasals/stops");
+            }
+
+            /* Stop burst audibility & place-of-articulation centroid order (T > K > P) */
+            {
+                static const char *const stops[] = { "P", "T", "K", "B", "D", "G" };
+                double v_rms = 1.0, st_cent[3] = {0};
+                int16_t bv[8192];
+                ULONG lv = narrator_synth_phonemes("AA", 100, 80, FALSE, bv, 8192);
+                double vsum = 0.0;
+                for (ULONG k = 0; k < lv; k++) vsum += (double)bv[k] * (double)bv[k];
+                if (lv > 0) {
+                    /* Babylonian sqrt without -lm */
+                    double x = vsum / (double)lv, g = x * 0.5 + 1.0;
+                    for (int it = 0; it < 16; it++) g = 0.5 * (g + x / g);
+                    v_rms = g;
+                }
+                int bursts_ok = 1;
+                for (int i = 0; i < 6; i++) {
+                    int16_t bs[8192];
+                    ULONG ls = narrator_synth_phonemes(stops[i], 100, 80, FALSE, bs, 8192);
+                    ULONG st0 = (ls * 48U) / 100U;
+                    double bsum = 0.0, dsum = 0.0, asum = 1.0;
+                    for (ULONG k = st0; k < ls; k++) {
+                        bsum += (double)bs[k] * (double)bs[k];
+                        asum += (double)abs((int)bs[k]);
+                        if (k > st0) dsum += (double)abs((int)bs[k] - (int)bs[k - 1]);
+                    }
+                    double cnt = (ls > st0) ? (double)(ls - st0) : 1.0;
+                    double x = bsum / cnt, g = x * 0.5 + 1.0;
+                    for (int it = 0; it < 16; it++) g = 0.5 * (g + x / g);
+                    if (g < v_rms * 0.15) bursts_ok = 0;
+                    if (i < 3) st_cent[i] = dsum / asum;
+                }
+                CHECK(bursts_ok, "Narrator stop bursts audible (P/T/K/B/D/G >= 15% of vowel RMS)");
+                CHECK(st_cent[1] > st_cent[2] && st_cent[2] > st_cent[0],
+                      "Narrator stop place separation (T > K > P spectral proxy)");
+            }
+
+            /* Spectral formant separation (UW < IY < S) and fricative separation (S > SH) */
+            {
+                int16_t b_iy[4096], b_uw[4096], b_s[4096], b_sh[4096];
                 ULONG len_iy = narrator_synth_phonemes("IY", 100, 80, FALSE, b_iy, 4096);
                 ULONG len_uw = narrator_synth_phonemes("UW", 100, 80, FALSE, b_uw, 4096);
                 ULONG len_s  = narrator_synth_phonemes("S",  100, 80, FALSE, b_s,  4096);
-                CHECK(len_iy >= 1000 && len_uw >= 1000 && len_s >= 1000,
-                      "Narrator synthesizes steady IY, UW, and S phonemes");
-                double di = 0.0, mi = 1.0, du = 0.0, mu = 1.0, ds = 0.0, ms = 1.0;
-                for (ULONG k = 240; k + 240 < len_iy; k++) { di += (double)abs((int)b_iy[k] - (int)b_iy[k - 1]); mi += (double)abs((int)b_iy[k]); }
-                for (ULONG k = 240; k + 240 < len_uw; k++) { du += (double)abs((int)b_uw[k] - (int)b_uw[k - 1]); mu += (double)abs((int)b_uw[k]); }
-                for (ULONG k = 240; k + 240 < len_s;  k++) { ds += (double)abs((int)b_s[k]  - (int)b_s[k - 1]);  ms += (double)abs((int)b_s[k]); }
-                double r_iy = di / mi;
-                double r_uw = du / mu;
-                double r_s  = ds / ms;
-                printf("  [Narrator DSP] peak=%d dc=%ld len=%u | HF ratio UW=%.3f < IY=%.3f < S=%.3f\n",
-                       peak, mean, (unsigned)n, r_uw, r_iy, r_s);
+                ULONG len_sh = narrator_synth_phonemes("SH", 100, 80, FALSE, b_sh, 4096);
+                CHECK(len_iy >= 1000 && len_uw >= 1000 && len_s >= 1000 && len_sh >= 1000,
+                      "Narrator synthesizes steady IY, UW, S, and SH phonemes");
+                double di = 0.0, mi = 1.0, du = 0.0, mu = 1.0, ds = 0.0, ms = 1.0, dsh = 0.0, msh = 1.0;
+                for (ULONG k = 240; k + 240 < len_iy; k++) { di  += (double)abs((int)b_iy[k] - (int)b_iy[k - 1]); mi  += (double)abs((int)b_iy[k]); }
+                for (ULONG k = 240; k + 240 < len_uw; k++) { du  += (double)abs((int)b_uw[k] - (int)b_uw[k - 1]); mu  += (double)abs((int)b_uw[k]); }
+                for (ULONG k = 240; k + 240 < len_s;  k++) { ds  += (double)abs((int)b_s[k]  - (int)b_s[k - 1]);  ms  += (double)abs((int)b_s[k]); }
+                for (ULONG k = 240; k + 240 < len_sh; k++) { dsh += (double)abs((int)b_sh[k] - (int)b_sh[k - 1]); msh += (double)abs((int)b_sh[k]); }
+                double r_iy = di / mi, r_uw = du / mu, r_s = ds / ms, r_sh = dsh / msh;
+                printf("  [Narrator DSP] peak=%d dc=%ld len=%u | HF ratio UW=%.3f < IY=%.3f < S=%.3f (SH=%.3f)\n",
+                       peak, mean, (unsigned)n, r_uw, r_iy, r_s, r_sh);
                 CHECK(r_uw > 0.01 && r_iy > r_uw * 1.4 && r_s > r_iy * 1.2,
                       "Narrator formant separation (UW low < IY mid-high < S fricative)");
+                CHECK(r_s > r_sh * 1.25 && (ms / (double)len_s) > 500.0 && (msh / (double)len_sh) > 500.0,
+                      "Narrator fricative separation (S > SH and both clearly audible)");
+            }
+
+            /* Continuous voicing across 'L OW' (no zero-amplitude boundary chop) */
+            {
+                int16_t bj[8192];
+                ULONG nj = narrator_synth_phonemes("L OW", 100, 100, FALSE, bj, 8192);
+                double min_m = 1e9, max_m = 0.0;
+                for (ULONG s = 320; s + 320 < nj; s += 80) {
+                    double m = 0.0;
+                    for (ULONG k = 0; k < 160; k++) m += (double)abs((int)bj[s + k]);
+                    m /= 160.0;
+                    if (m < min_m) min_m = m;
+                    if (m > max_m) max_m = m;
+                }
+                CHECK(nj > 2000 && min_m > max_m * 0.15,
+                      "Narrator continuous voicing across 'L OW' (no boundary chop)");
+            }
+
+            /* Classic Amiga unspaced notation, ROBOTIC mode & volume scaling */
+            {
+                int16_t b1[16384], b2[16384], b3[16384];
+                ULONG n1 = narrator_synth_phonemes_ex("HEH4LOW WER4LD.", 100, 100, FALSE, NARRATOR_MODE_NATURAL, 64, b1, 16384);
+                ULONG n2 = narrator_synth_phonemes_ex("/HEH4LOW", 100, 100, FALSE, NARRATOR_MODE_ROBOTIC, 64, b2, 16384);
+                ULONG n3 = narrator_synth_phonemes_ex("/HEH4LOW", 100, 100, FALSE, NARRATOR_MODE_ROBOTIC, 32, b3, 16384);
+                double a2 = 0.0, a3 = 0.0;
+                for (ULONG k = 0; k < n2; k++) a2 += (double)abs((int)b2[k]);
+                for (ULONG k = 0; k < n3; k++) a3 += (double)abs((int)b3[k]);
+                CHECK(n1 > 4000 && n2 > 2000 && n3 == n2 && a3 > a2 * 0.40 && a3 < a2 * 0.60,
+                      "Narrator classic Amiga notation, /H escape, ROBOTIC mode & volume=32 scaling");
             }
             free(pcm);
         }
@@ -4545,10 +4689,10 @@ int main(int argc, char **argv) {
 
         /* Localized GetLocaleStr & FormatDate (DE/FR/ES/IT) */
         struct Locale lde, lfr, les, lit;
-        memset(&lde, 0, sizeof(lde)); strcpy(lde.loc_LanguageName, "deutsch");
-        memset(&lfr, 0, sizeof(lfr)); strcpy(lfr.loc_LanguageName, "francais");
-        memset(&les, 0, sizeof(les)); strcpy(les.loc_LanguageName, "espanol");
-        memset(&lit, 0, sizeof(lit)); strcpy(lit.loc_LanguageName, "italiano");
+        memset(&lde, 0, sizeof(lde)); lde.loc_LanguageName = (STRPTR)"deutsch";
+        memset(&lfr, 0, sizeof(lfr)); lfr.loc_LanguageName = (STRPTR)"francais";
+        memset(&les, 0, sizeof(les)); les.loc_LanguageName = (STRPTR)"espanol";
+        memset(&lit, 0, sizeof(lit)); lit.loc_LanguageName = (STRPTR)"italiano";
         CHECK(strcmp(GetLocaleStr(&lde, 2), "Montag") == 0 &&
               strcmp(GetLocaleStr(&lde, 15), "Januar") == 0 &&
               strcmp(GetLocaleStr(&lfr, 2), "Lundi") == 0 &&

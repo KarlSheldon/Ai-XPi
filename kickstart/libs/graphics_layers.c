@@ -421,8 +421,35 @@ LONG ObtainPen(struct ColorMap *cm, ULONG n, ULONG r, ULONG g, ULONG b, LONG f) 
 extern void rtg_attach_bitmap_from_alloc(struct BitMap *bm, ULONG flags, struct BitMap *friend_bm);
 
 struct BitMap *AllocBitMap(ULONG sx, ULONG sy, ULONG depth, ULONG flags, struct BitMap *friend_bm) {
+    if (sx == 0 || sy == 0 || sx > 4096U || sy > 4096U) return NULL;
     struct BitMap *bm = (struct BitMap *)wb_zalloc(sizeof(struct BitMap));
     if (!bm) return NULL;
+    BOOL want_rtg = ((flags & 0x80U /* BMF_SPECIALFMT */) || depth > 8U ||
+                     (friend_bm && (friend_bm->Flags & BMF_RTG_ARGB32))) ? TRUE : FALSE;
+    if (!want_rtg) {
+        ULONG d = depth ? depth : 1U;
+        if (d > 8U) d = 8U;
+        ULONG plane_bpr = ((sx + 15U) / 16U) * 2U;
+        ULONG total = plane_bpr * sy * d;
+        UBYTE *mem = (UBYTE *)wb_zalloc(total);
+        if (!mem) { wb_free(bm); return NULL; }
+        bm->Rows = (UWORD)sy;
+        bm->Depth = (UBYTE)d;
+        bm->Flags = (UBYTE)(flags & (BMF_CLEAR | BMF_DISPLAYABLE | BMF_INTERLEAVED | BMF_STANDARD));
+        if (flags & BMF_INTERLEAVED) {
+            bm->BytesPerRow = (UWORD)(plane_bpr * d);
+            for (ULONG p = 0; p < d; p++) bm->Planes[p] = mem + p * plane_bpr;
+        } else {
+            bm->BytesPerRow = (UWORD)plane_bpr;
+            for (ULONG p = 0; p < d; p++) bm->Planes[p] = mem + p * (plane_bpr * sy);
+        }
+        bm->bm_Width = sx;
+        bm->bm_Height = sy;
+        bm->bm_Stride = plane_bpr;
+        bm->bm_ARGB = NULL;
+        bm->bm_OwnsARGB = FALSE;
+        return bm;
+    }
     bm->bm_Width = sx;
     bm->bm_Height = sy;
     bm->bm_Stride = sx;
@@ -431,6 +458,7 @@ struct BitMap *AllocBitMap(ULONG sx, ULONG sy, ULONG depth, ULONG flags, struct 
     bm->Depth = (UBYTE)(depth ? depth : 32);
     bm->Flags = (UBYTE)((flags & 0xFFU) | BMF_RTG_ARGB32);
     bm->bm_ARGB = (ULONG *)wb_zalloc((size_t)sx * (size_t)sy * 4U);
+    if (!bm->bm_ARGB) { wb_free(bm); return NULL; }
     bm->bm_OwnsARGB = TRUE;
     rtg_attach_bitmap_from_alloc(bm, flags, friend_bm);
     return bm;
@@ -439,6 +467,7 @@ struct BitMap *AllocBitMap(ULONG sx, ULONG sy, ULONG depth, ULONG flags, struct 
 void FreeBitMap(struct BitMap *bm) {
     if (!bm) return;
     if (bm->bm_OwnsARGB && bm->bm_ARGB) wb_free(bm->bm_ARGB);
+    else if (!(bm->Flags & BMF_RTG_ARGB32) && bm->Planes[0]) wb_free(bm->Planes[0]);
     wb_free(bm);
 }
 
@@ -1701,7 +1730,7 @@ static void gfx_draw_text_mode(struct RastPort *rp, LONG x, LONG y, const char *
     if (count < 0) count = (int)wb_strlen(str);
     if (count == 0) return;
     struct TextFont *tf = get_rp_font(rp);
-    if (!tf || !tf->tf_RenderGlyph) return;
+    if (!tf || !wb_font_is_native(tf) || !tf->tf_RenderGlyph) return;
     BOOL draw_bg = (draw_mode & JAM2) != 0;
     BOOL inv = (draw_mode & INVERSVID) != 0;
     BOOL comp = (draw_mode & COMPLEMENT) != 0;
@@ -1852,7 +1881,7 @@ void GfxText(struct RastPort *rp, const char *str, ULONG count) {
 WORD TextLength(struct RastPort *rp, const char *str, ULONG count) {
     if (!str) return 0;
     struct TextFont *tf = get_rp_font(rp);
-    if (!tf || !tf->tf_RenderGlyph) return (WORD)(count * 8);
+    if (!tf || !wb_font_is_native(tf) || !tf->tf_RenderGlyph) return (WORD)(count * (tf && tf->tf_XSize ? tf->tf_XSize : 8));
     UBYTE style = (UBYTE)(tf->tf_Style | (rp ? rp->AlgoStyle : 0));
     LONG width = 0;
     ULONG prev = 0;
@@ -1900,7 +1929,7 @@ ULONG TextFit(struct RastPort *rp, const char *str, ULONG strLen, struct TextExt
     if (te) wb_memset(te, 0, sizeof(*te));
     if (!str || strLen == 0) return 0;
     struct TextFont *tf = get_rp_font(rp);
-    if (!tf || !tf->tf_RenderGlyph) return 0;
+    if (!tf || !wb_font_is_native(tf) || !tf->tf_RenderGlyph) return 0;
     UWORD h = tf->tf_YSize;
     UWORD bl = tf->tf_Baseline;
     ULONG max_w = constrainingBitWidth;
@@ -2279,7 +2308,6 @@ void gfx_register_rtg_mode(ULONG id, const char *name, UWORD w, UWORD h,
 
 void InitBitMap(struct BitMap *bm, LONG depth, LONG width, LONG height) {
     if (!bm) return;
-    wb_memset(bm, 0, 40);
     bm->BytesPerRow = (UWORD)(((width + 15) / 16) * 2);
     bm->Rows = (UWORD)height;
     bm->Flags = 0;

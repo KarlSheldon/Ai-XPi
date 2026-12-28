@@ -129,6 +129,15 @@ static char dw_decode_entity(const char **pp, const char *end) {
     else if (elen == 4 && wb_strnicmp(p + 1, "quot", 4) == 0) ch = '"';
     else if (elen == 4 && wb_strnicmp(p + 1, "apos", 4) == 0) ch = '\'';
     else if (elen == 4 && wb_strnicmp(p + 1, "nbsp", 4) == 0) ch = ' ';
+    else if (elen == 5 && wb_strnicmp(p + 1, "mdash", 5) == 0) ch = '-';
+    else if (elen == 5 && wb_strnicmp(p + 1, "ndash", 5) == 0) ch = '-';
+    else if (elen == 4 && wb_strnicmp(p + 1, "copy", 4) == 0) ch = 'c';
+    else if (elen == 3 && wb_strnicmp(p + 1, "reg", 3) == 0) ch = 'R';
+    else if (elen == 5 && wb_strnicmp(p + 1, "lsquo", 5) == 0) ch = '\'';
+    else if (elen == 5 && wb_strnicmp(p + 1, "rsquo", 5) == 0) ch = '\'';
+    else if (elen == 5 && wb_strnicmp(p + 1, "ldquo", 5) == 0) ch = '"';
+    else if (elen == 5 && wb_strnicmp(p + 1, "rdquo", 5) == 0) ch = '"';
+    else if (elen == 6 && wb_strnicmp(p + 1, "hellip", 6) == 0) ch = '.';
     else if (elen >= 2 && p[1] == '#') {
         ULONG v = 0;
         if (p[2] == 'x' || p[2] == 'X') {
@@ -167,20 +176,38 @@ int dt_decode_html(const UBYTE *data, ULONG len, dt_object_t *out) {
             dw_sb_puts(&tb, &tl, &tc, "\n---\n");
         }
     }
-    BOOL in_skip = FALSE, last_sp = TRUE;
+    BOOL in_skip = FALSE, last_sp = TRUE, row_has_cell = FALSE;
     for (const char *p = s; p < end; p++) {
         if (*p == '<') {
             if (dw_find_ci(p, p + 8 <= end ? p + 8 : end, "<script") == p ||
-                dw_find_ci(p, p + 7 <= end ? p + 7 : end, "<style") == p) {
+                dw_find_ci(p, p + 7 <= end ? p + 7 : end, "<style") == p ||
+                dw_find_ci(p, p + 10 <= end ? p + 10 : end, "<noscript") == p) {
                 in_skip = TRUE;
             } else if (dw_find_ci(p, p + 9 <= end ? p + 9 : end, "</script") == p ||
-                       dw_find_ci(p, p + 8 <= end ? p + 8 : end, "</style") == p) {
+                       dw_find_ci(p, p + 8 <= end ? p + 8 : end, "</style") == p ||
+                       dw_find_ci(p, p + 11 <= end ? p + 11 : end, "</noscript") == p) {
                 in_skip = FALSE;
-            } else if (p + 2 < end) {
+            } else if (!in_skip && p + 2 < end) {
                 char c1 = dw_lower(p[1]), c2 = dw_lower(p[2]);
-                if (c1 == 'p' || c1 == 'h' || (c1 == 'b' && c2 == 'r') ||
-                    (c1 == 'd' && c2 == 'i') || (c1 == 'l' && c2 == 'i') ||
-                    (c1 == '/' && (c2 == 'p' || c2 == 'h' || c2 == 'd' || c2 == 'l'))) {
+                char c3 = (p + 3 < end) ? dw_lower(p[3]) : '>';
+                BOOL end3 = (c3 == '>' || c3 == '/' || dw_is_ws(c3));
+                if (c1 == 'l' && c2 == 'i' && end3) {
+                    if (!last_sp) dw_sb_putc(&tb, &tl, &tc, '\n');
+                    dw_sb_puts(&tb, &tl, &tc, "* "); last_sp = TRUE;
+                } else if (c1 == 'h' && c2 == 'r' && end3) {
+                    dw_sb_puts(&tb, &tl, &tc, "\n---\n"); last_sp = TRUE;
+                } else if (c1 == 't' && c2 == 'r' && end3) {
+                    row_has_cell = FALSE;
+                    if (!last_sp) { dw_sb_putc(&tb, &tl, &tc, '\n'); last_sp = TRUE; }
+                } else if (c1 == 't' && (c2 == 'd' || c2 == 'h') && end3) {
+                    if (row_has_cell) { dw_sb_puts(&tb, &tl, &tc, " | "); last_sp = TRUE; }
+                    row_has_cell = TRUE;
+                } else if (c1 == '/' && c2 == 't' && (c3 == 'd' || c3 == 'h')) {
+                    /* keep cells on the same row */
+                } else if (c1 == 'p' || c1 == 'h' || (c1 == 'b' && c2 == 'r') ||
+                    (c1 == 'd' && c2 == 'i') ||
+                    (c1 == '/' && (c2 == 'p' || c2 == 'h' || c2 == 'd' || c2 == 'l' || c2 == 't'))) {
+                    if (c1 == '/' && c2 == 't' && c3 == 'r') row_has_cell = FALSE;
                     if (!last_sp) { dw_sb_putc(&tb, &tl, &tc, '\n'); last_sp = TRUE; }
                 }
             }
@@ -203,10 +230,18 @@ int dt_decode_html(const UBYTE *data, ULONG len, dt_object_t *out) {
 /* ==================== 2. CSS ==================== */
 int dt_decode_css(const UBYTE *data, ULONG len, dt_object_t *out) {
     if (!data || !out || len == 0) return -1;
-    ULONG rules = 0;
-    for (ULONG i = 0; i < len; i++) if (data[i] == '{') rules++;
-    char hdr[96];
-    wb_snprintf(hdr, sizeof(hdr), "[CSS Stylesheet: %lu rule(s), %lu bytes]\n", (unsigned long)rules, (unsigned long)len);
+    ULONG rules = 0, medias = 0, vars = 0;
+    const char *s = (const char *)data, *end = s + len;
+    for (ULONG i = 0; i < len; i++) {
+        if (data[i] == '{') rules++;
+        else if (data[i] == '@' && i + 6 <= len && wb_strnicmp(s + i, "@media", 6) == 0) medias++;
+        else if (data[i] == '-' && i + 2 < len && data[i + 1] == '-' &&
+                 (i == 0 || dw_is_ws(s[i - 1]) || s[i - 1] == ';' || s[i - 1] == '{')) vars++;
+    }
+    (void)end;
+    char hdr[128];
+    wb_snprintf(hdr, sizeof(hdr), "[CSS Stylesheet: %lu rule(s), %lu @media, %lu var(s), %lu bytes]\n",
+                (unsigned long)rules, (unsigned long)medias, (unsigned long)vars, (unsigned long)len);
     char *tb = NULL; ULONG tl = 0, tc = 0;
     dw_sb_init(&tb, &tl, &tc, len + 128U);
     dw_sb_puts(&tb, &tl, &tc, hdr);
@@ -243,12 +278,12 @@ int dt_decode_json(const UBYTE *data, ULONG len, dt_object_t *out) {
         first != '-' && !(first >= '0' && first <= '9') &&
         first != 't' && first != 'f' && first != 'n') return -1;
 
-    /* Structural validation pass (pure integer C11) */
+    /* Structural validation pass (pure integer C11, rejects trailing commas) */
     char stack[64];
     int sp = 0, max_depth = 0;
     ULONG keys = 0, arrays = 0;
     BOOL valid = TRUE;
-    BOOL vstr = FALSE, vesc = FALSE;
+    BOOL vstr = FALSE, vesc = FALSE, after_comma = FALSE;
     for (ULONG j = i; j < len && valid; j++) {
         char c = (char)data[j];
         if (vstr) {
@@ -259,20 +294,24 @@ int dt_decode_json(const UBYTE *data, ULONG len, dt_object_t *out) {
             continue;
         }
         if (dw_is_ws(c)) continue;
-        if (c == '"') {
-            vstr = TRUE;
-        } else if (c == '{' || c == '[') {
+        if (c == '"') { vstr = TRUE; after_comma = FALSE; }
+        else if (c == ',') { after_comma = TRUE; }
+        else if (c == '{' || c == '[') {
             if (sp >= 64) { valid = FALSE; break; }
             stack[sp++] = c;
             if (sp > max_depth) max_depth = sp;
             if (c == '[') arrays++;
+            after_comma = FALSE;
         } else if (c == '}' || c == ']') {
             char exp = (c == '}') ? '{' : '[';
-            if (sp <= 0 || stack[sp - 1] != exp) { valid = FALSE; break; }
-            sp--;
+            if (after_comma || sp <= 0 || stack[sp - 1] != exp) { valid = FALSE; break; }
+            sp--; after_comma = FALSE;
         } else if (c == ':') {
             if (sp <= 0 || stack[sp - 1] != '{') valid = FALSE;
             else keys++;
+            after_comma = FALSE;
+        } else {
+            after_comma = FALSE;
         }
     }
     if (vstr || sp != 0) valid = FALSE;
@@ -340,14 +379,29 @@ int dt_decode_xml(const UBYTE *data, ULONG len, dt_object_t *out) {
         it += 7;
         const char *ie = dw_find_ci(it, end, "</title>");
         if (!ie) break;
+        /* Strip <![CDATA[ ... ]]> wrapper */
+        const char *ts = it, *te = ie;
+        if ((size_t)(te - ts) >= 12 && wb_strnicmp(ts, "<![CDATA[", 9) == 0 && te[-3] == ']' && te[-2] == ']' && te[-1] == '>') {
+            ts += 9; te -= 3;
+        }
         if (!out->meta_title[0]) {
-            size_t tn = (size_t)(ie - it);
+            size_t tn = (size_t)(te - ts);
             if (tn > 63U) tn = 63U;
-            wb_memcpy(out->meta_title, it, tn);
+            wb_memcpy(out->meta_title, ts, tn);
             out->meta_title[tn] = 0;
         }
         dw_sb_puts(&tb, &tl, &tc, " - ");
-        for (const char *q = it; q < ie; q++) dw_sb_putc(&tb, &tl, &tc, *q == '&' ? dw_decode_entity(&q, ie) : *q);
+        for (const char *q = ts; q < te; q++) dw_sb_putc(&tb, &tl, &tc, *q == '&' ? dw_decode_entity(&q, te) : *q);
+        const char *lk = dw_find_ci(ie + 8, ie + 256 < end ? ie + 256 : end, "<link>");
+        if (lk) {
+            lk += 6;
+            const char *le = dw_find_ci(lk, end, "</link>");
+            if (le && le > lk && (size_t)(le - lk) < 160U) {
+                dw_sb_puts(&tb, &tl, &tc, " (");
+                for (const char *q = lk; q < le; q++) dw_sb_putc(&tb, &tl, &tc, *q);
+                dw_sb_putc(&tb, &tl, &tc, ')');
+            }
+        }
         dw_sb_putc(&tb, &tl, &tc, '\n');
         p = ie + 8;
         items++;
@@ -355,6 +409,15 @@ int dt_decode_xml(const UBYTE *data, ULONG len, dt_object_t *out) {
     if (!is_feed || items == 0) {
         BOOL last_sp = TRUE;
         for (const char *q = s; q < end && tl < 65536U; q++) {
+            if (q + 9 <= end && wb_strnicmp(q, "<![CDATA[", 9) == 0) {
+                q += 9;
+                while (q + 3 <= end && !(q[0] == ']' && q[1] == ']' && q[2] == '>')) {
+                    dw_sb_putc(&tb, &tl, &tc, *q++);
+                    last_sp = FALSE;
+                }
+                q += 2;
+                continue;
+            }
             if (*q == '<') {
                 while (q < end && *q != '>') q++;
                 if (!last_sp) { dw_sb_putc(&tb, &tl, &tc, '\n'); last_sp = TRUE; }
@@ -439,17 +502,32 @@ static BOOL svg_parse_color(const char *s, ULONG *out_argb) {
             }
         }
     }
-    if (wb_strnicmp(s, "rgb(", 4) == 0) {
-        const char *p = s + 4, *e = s + wb_strlen(s);
+    if (wb_strnicmp(s, "rgb(", 4) == 0 || wb_strnicmp(s, "rgba(", 5) == 0) {
+        const char *p = (s[3] == '(') ? s + 4 : s + 5;
+        const char *e = s + wb_strlen(s);
         LONG r = svg_parse_int(&p, e), g = svg_parse_int(&p, e), b = svg_parse_int(&p, e);
+        ULONG a = 255U;
+        if (s[3] != '(') {
+            while (p < e && (dw_is_ws(*p) || *p == ',')) p++;
+            if (p < e && *p == '0') {
+                p++;
+                if (p < e && *p == '.') {
+                    p++;
+                    LONG af = 0; int dg = 0;
+                    while (p < e && *p >= '0' && *p <= '9' && dg < 2) { af = af * 10 + (*p++ - '0'); dg++; }
+                    if (dg == 1) af *= 10;
+                    a = (ULONG)((af * 255) / 100);
+                } else a = 0U;
+            }
+        }
         if (r < 0) r = 0;
         if (r > 255) r = 255;
         if (g < 0) g = 0;
         if (g > 255) g = 255;
         if (b < 0) b = 0;
         if (b > 255) b = 255;
-        *out_argb = 0xFF000000U | ((ULONG)r << 16) | ((ULONG)g << 8) | (ULONG)b;
-        return TRUE;
+        *out_argb = (a << 24) | ((ULONG)r << 16) | ((ULONG)g << 8) | (ULONG)b;
+        return a > 0U;
     }
     static const struct { const char *n; ULONG c; } named[] = {
         { "black", 0xFF000000U }, { "white", 0xFFFFFFFFU }, { "red", 0xFFFF0000U },
@@ -467,7 +545,16 @@ static BOOL svg_parse_color(const char *s, ULONG *out_argb) {
 }
 
 static void svg_plot(ULONG *px, ULONG w, ULONG h, LONG x, LONG y, ULONG col) {
-    if (x >= 0 && y >= 0 && (ULONG)x < w && (ULONG)y < h) px[(ULONG)y * w + (ULONG)x] = col;
+    if (x < 0 || y < 0 || (ULONG)x >= w || (ULONG)y >= h) return;
+    ULONG a = col >> 24;
+    if (a == 255U) { px[(ULONG)y * w + (ULONG)x] = col; return; }
+    if (a == 0U) return;
+    ULONG dst = px[(ULONG)y * w + (ULONG)x];
+    ULONG ia = 255U - a;
+    ULONG r = (((col >> 16) & 255U) * a + ((dst >> 16) & 255U) * ia) / 255U;
+    ULONG g = (((col >> 8) & 255U) * a + ((dst >> 8) & 255U) * ia) / 255U;
+    ULONG b = ((col & 255U) * a + (dst & 255U) * ia) / 255U;
+    px[(ULONG)y * w + (ULONG)x] = 0xFF000000U | (r << 16) | (g << 8) | b;
 }
 
 static void svg_line(ULONG *px, ULONG w, ULONG h, LONG x0, LONG y0, LONG x1, LONG y1, ULONG col, LONG sw) {
@@ -511,10 +598,40 @@ static void svg_fill_poly(ULONG *px, ULONG w, ULONG h, const LONG *vx, const LON
         for (int a = 0; a + 1 < nx; a += 2) {
             LONG x0 = xs[a] < 0 ? 0 : xs[a];
             LONG x1 = xs[a + 1] >= (LONG)w ? (LONG)w - 1 : xs[a + 1];
-            for (LONG x = x0; x <= x1; x++) px[(ULONG)y * w + (ULONG)x] = col;
+            for (LONG x = x0; x <= x1; x++) svg_plot(px, w, h, x, y, col);
         }
     }
 }
+
+/* Read XML attribute OR inline style="name:val;" override */
+static BOOL svg_prop(const char *tag, const char *te, const char *name, char *out, size_t cap) {
+    char sb[256];
+    if (svg_attr(tag, te, "style", sb, sizeof(sb))) {
+        size_t nl = wb_strlen(name);
+        const char *p = sb, *se = sb + wb_strlen(sb);
+        while (p < se) {
+            while (p < se && (dw_is_ws(*p) || *p == ';')) p++;
+            if (p + nl < se && wb_strnicmp(p, name, nl) == 0 && (p[nl] == ':' || dw_is_ws(p[nl]))) {
+                p += nl;
+                while (p < se && (dw_is_ws(*p) || *p == ':')) p++;
+                size_t k = 0;
+                while (p < se && *p != ';' && k + 1 < cap) out[k++] = *p++;
+                while (k > 0 && dw_is_ws(out[k - 1])) k--;
+                out[k] = 0;
+                return k > 0;
+            }
+            while (p < se && *p != ';') p++;
+        }
+    }
+    return svg_attr(tag, te, name, out, cap);
+}
+
+typedef struct {
+    LONG  tx, ty;
+    ULONG fc, sc;
+    BOOL  has_f, has_s;
+    LONG  sw;
+} svg_gstate_t;
 
 int dt_decode_svg(const UBYTE *data, ULONG len, dt_object_t *out) {
     if (!data || !out || len < 8) return -1;
@@ -555,32 +672,73 @@ int dt_decode_svg(const UBYTE *data, ULONG len, dt_object_t *out) {
     if (!px) { if (unzip) wb_free(unzip); return -1; }
     for (ULONG i = 0; i < ow * oh; i++) px[i] = 0xFFFFFFFFU;
 
+    svg_gstate_t gst[6];
+    int gsp = 0;
+    gst[0].tx = 0; gst[0].ty = 0;
+    gst[0].fc = 0xFF000000U; gst[0].sc = 0xFF000000U;
+    gst[0].has_f = TRUE; gst[0].has_s = FALSE; gst[0].sw = 1;
+
     const char *p = st_end;
     while (p < end) {
         if (*p != '<') { p++; continue; }
         const char *te = p + 1;
         while (te < end && *te != '>') te++;
         if (te >= end) break;
-        char fstr[64], sstr[64], sws[24];
-        ULONG fc = 0xFF000000U, sc = 0xFF000000U;
-        BOOL has_f = TRUE, has_s = FALSE;
-        LONG sw = 1;
-        if (svg_attr(p, te, "fill", fstr, sizeof(fstr))) has_f = svg_parse_color(fstr, &fc);
-        if (svg_attr(p, te, "stroke", sstr, sizeof(sstr))) has_s = svg_parse_color(sstr, &sc);
-        if (svg_attr(p, te, "stroke-width", sws, sizeof(sws))) { const char *q = sws; sw = svg_parse_int(&q, sws + wb_strlen(sws)); if (sw < 1) sw = 1; }
+        if (dw_find_ci(p, p + 4 <= te ? p + 4 : te, "</g") == p) {
+            if (gsp > 0) gsp--;
+            p = te + 1; continue;
+        }
+        char fstr[64], sstr[64], sws[24], tf[96];
+        svg_gstate_t cur = gst[gsp];
+        if (svg_prop(p, te, "fill", fstr, sizeof(fstr))) cur.has_f = svg_parse_color(fstr, &cur.fc);
+        if (svg_prop(p, te, "stroke", sstr, sizeof(sstr))) cur.has_s = svg_parse_color(sstr, &cur.sc);
+        if (svg_prop(p, te, "stroke-width", sws, sizeof(sws))) {
+            const char *q = sws; cur.sw = svg_parse_int(&q, sws + wb_strlen(sws)); if (cur.sw < 1) cur.sw = 1;
+        }
+        if (svg_attr(p, te, "transform", tf, sizeof(tf))) {
+            const char *tr = dw_find_ci(tf, tf + wb_strlen(tf), "translate(");
+            if (tr) {
+                const char *q = tr + 10, *qe = tf + wb_strlen(tf);
+                cur.tx += svg_parse_int(&q, qe);
+                if (q < qe && (*q == ',' || dw_is_ws(*q))) cur.ty += svg_parse_int(&q, qe);
+            }
+        }
+        if (dw_find_ci(p, p + 3 <= te ? p + 3 : te, "<g ") == p ||
+            (p + 2 <= te && p[1] == 'g' && (p[2] == '>' || dw_is_ws(p[2])))) {
+            if (gsp < 5 && te[-1] != '/') gst[++gsp] = cur;
+            p = te + 1; continue;
+        }
+        LONG tx = cur.tx, ty = cur.ty;
+        ULONG fc = cur.fc, sc = cur.sc;
+        BOOL has_f = cur.has_f, has_s = cur.has_s;
+        LONG sw = cur.sw;
 
         if (dw_find_ci(p, p + 5 <= te ? p + 5 : te, "<rect") == p) {
-            LONG rx = 0, ry = 0, rw = 0, rh = 0;
+            LONG rx = 0, ry = 0, rw = 0, rh = 0, rrx = 0;
             if (svg_attr(p, te, "x", ab, sizeof(ab))) { const char *q = ab; rx = svg_parse_int(&q, ab + wb_strlen(ab)); }
             if (svg_attr(p, te, "y", ab, sizeof(ab))) { const char *q = ab; ry = svg_parse_int(&q, ab + wb_strlen(ab)); }
             if (svg_attr(p, te, "width", ab, sizeof(ab))) { const char *q = ab; rw = svg_parse_int(&q, ab + wb_strlen(ab)); }
             if (svg_attr(p, te, "height", ab, sizeof(ab))) { const char *q = ab; rh = svg_parse_int(&q, ab + wb_strlen(ab)); }
-            LONG x0 = ((rx - vbx) * (LONG)ow) / vbw, y0 = ((ry - vby) * (LONG)oh) / vbh;
-            LONG x1 = ((rx + rw - vbx) * (LONG)ow) / vbw, y1 = ((ry + rh - vby) * (LONG)oh) / vbh;
+            if (svg_attr(p, te, "rx", ab, sizeof(ab))) { const char *q = ab; rrx = svg_parse_int(&q, ab + wb_strlen(ab)); }
+            LONG x0 = ((rx + tx - vbx) * (LONG)ow) / vbw, y0 = ((ry + ty - vby) * (LONG)oh) / vbh;
+            LONG x1 = ((rx + tx + rw - vbx) * (LONG)ow) / vbw, y1 = ((ry + ty + rh - vby) * (LONG)oh) / vbh;
+            LONG cr = (rrx * (LONG)ow) / vbw;
+            if (cr > (x1 - x0) / 2) cr = (x1 - x0) / 2;
+            if (cr > (y1 - y0) / 2) cr = (y1 - y0) / 2;
             if (has_f) {
-                for (LONG y = y0; y < y1; y++)
-                    for (LONG x = x0; x < x1; x++)
+                for (LONG y = y0; y < y1; y++) {
+                    for (LONG x = x0; x < x1; x++) {
+                        if (cr > 0) {
+                            LONG dx = 0, dy = 0;
+                            if (x < x0 + cr && y < y0 + cr) { dx = x0 + cr - x; dy = y0 + cr - y; }
+                            else if (x >= x1 - cr && y < y0 + cr) { dx = x - (x1 - cr - 1); dy = y0 + cr - y; }
+                            else if (x < x0 + cr && y >= y1 - cr) { dx = x0 + cr - x; dy = y - (y1 - cr - 1); }
+                            else if (x >= x1 - cr && y >= y1 - cr) { dx = x - (x1 - cr - 1); dy = y - (y1 - cr - 1); }
+                            if (dx * dx + dy * dy > cr * cr) continue;
+                        }
                         svg_plot(px, ow, oh, x, y, fc);
+                    }
+                }
             }
             if (has_s) {
                 svg_line(px, ow, oh, x0, y0, x1, y0, sc, sw);
@@ -596,7 +754,7 @@ int dt_decode_svg(const UBYTE *data, ULONG len, dt_object_t *out) {
             if (svg_attr(p, te, "r", ab, sizeof(ab))) { const char *q = ab; rx = ry = svg_parse_int(&q, ab + wb_strlen(ab)); }
             if (svg_attr(p, te, "rx", ab, sizeof(ab))) { const char *q = ab; rx = svg_parse_int(&q, ab + wb_strlen(ab)); }
             if (svg_attr(p, te, "ry", ab, sizeof(ab))) { const char *q = ab; ry = svg_parse_int(&q, ab + wb_strlen(ab)); }
-            LONG scx = ((cx - vbx) * (LONG)ow) / vbw, scy = ((cy - vby) * (LONG)oh) / vbh;
+            LONG scx = ((cx + tx - vbx) * (LONG)ow) / vbw, scy = ((cy + ty - vby) * (LONG)oh) / vbh;
             LONG srx = (rx * (LONG)ow) / vbw, sry = (ry * (LONG)oh) / vbh;
             if (srx > 0 && sry > 0) {
                 for (LONG y = scy - sry; y <= scy + sry; y++) {
@@ -617,8 +775,8 @@ int dt_decode_svg(const UBYTE *data, ULONG len, dt_object_t *out) {
             if (svg_attr(p, te, "y2", ab, sizeof(ab))) { const char *q = ab; y2 = svg_parse_int(&q, ab + wb_strlen(ab)); }
             if (has_s || has_f) {
                 svg_line(px, ow, oh,
-                         ((x1 - vbx) * (LONG)ow) / vbw, ((y1 - vby) * (LONG)oh) / vbh,
-                         ((x2 - vbx) * (LONG)ow) / vbw, ((y2 - vby) * (LONG)oh) / vbh,
+                         ((x1 + tx - vbx) * (LONG)ow) / vbw, ((y1 + ty - vby) * (LONG)oh) / vbh,
+                         ((x2 + tx - vbx) * (LONG)ow) / vbw, ((y2 + ty - vby) * (LONG)oh) / vbh,
                          has_s ? sc : fc, sw);
             }
         } else if (dw_find_ci(p, p + 8 <= te ? p + 8 : te, "<polygon") == p ||
@@ -630,8 +788,8 @@ int dt_decode_svg(const UBYTE *data, ULONG len, dt_object_t *out) {
                 while (q < qe && np < 64) {
                     while (q < qe && (dw_is_ws(*q) || *q == ',')) q++;
                     if (q >= qe) break;
-                    vx[np] = ((svg_parse_int(&q, qe) - vbx) * (LONG)ow) / vbw;
-                    vy[np] = ((svg_parse_int(&q, qe) - vby) * (LONG)oh) / vbh;
+                    vx[np] = ((svg_parse_int(&q, qe) + tx - vbx) * (LONG)ow) / vbw;
+                    vy[np] = ((svg_parse_int(&q, qe) + ty - vby) * (LONG)oh) / vbh;
                     np++;
                 }
                 BOOL is_poly = (dw_find_ci(p, p + 8 <= te ? p + 8 : te, "<polygon") == p);
@@ -653,38 +811,56 @@ int dt_decode_svg(const UBYTE *data, ULONG len, dt_object_t *out) {
                     if (q >= qe) break;
                     if ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z')) { cmd = *q++; }
                     if (cmd == 'Z' || cmd == 'z') {
-                        if (has_s) svg_line(px, ow, oh, ((cx-vbx)*(LONG)ow)/vbw, ((cy-vby)*(LONG)oh)/vbh, ((sx-vbx)*(LONG)ow)/vbw, ((sy-vby)*(LONG)oh)/vbh, sc, sw);
+                        if (has_s) svg_line(px, ow, oh, ((cx+tx-vbx)*(LONG)ow)/vbw, ((cy+ty-vby)*(LONG)oh)/vbh, ((sx+tx-vbx)*(LONG)ow)/vbw, ((sy+ty-vby)*(LONG)oh)/vbh, sc, sw);
                         cx = sx; cy = sy; cmd = 'M';
                     } else if (cmd == 'M' || cmd == 'm' || cmd == 'L' || cmd == 'l') {
                         LONG nx = svg_parse_int(&q, qe), ny = svg_parse_int(&q, qe);
                         if (cmd == 'm' || cmd == 'l') { nx += cx; ny += cy; }
                         if (cmd == 'M' || cmd == 'm') { sx = nx; sy = ny; cmd = (cmd == 'm') ? 'l' : 'L'; }
                         else if (has_s) {
-                            svg_line(px, ow, oh, ((cx-vbx)*(LONG)ow)/vbw, ((cy-vby)*(LONG)oh)/vbh, ((nx-vbx)*(LONG)ow)/vbw, ((ny-vby)*(LONG)oh)/vbh, sc, sw);
+                            svg_line(px, ow, oh, ((cx+tx-vbx)*(LONG)ow)/vbw, ((cy+ty-vby)*(LONG)oh)/vbh, ((nx+tx-vbx)*(LONG)ow)/vbw, ((ny+ty-vby)*(LONG)oh)/vbh, sc, sw);
                         }
                         cx = nx; cy = ny;
-                        if (np < 64) { vx[np] = ((cx-vbx)*(LONG)ow)/vbw; vy[np] = ((cy-vby)*(LONG)oh)/vbh; np++; }
+                        if (np < 64) { vx[np] = ((cx+tx-vbx)*(LONG)ow)/vbw; vy[np] = ((cy+ty-vby)*(LONG)oh)/vbh; np++; }
                     } else if (cmd == 'H' || cmd == 'h') {
                         LONG nx = svg_parse_int(&q, qe); if (cmd == 'h') nx += cx;
-                        if (has_s) svg_line(px, ow, oh, ((cx-vbx)*(LONG)ow)/vbw, ((cy-vby)*(LONG)oh)/vbh, ((nx-vbx)*(LONG)ow)/vbw, ((cy-vby)*(LONG)oh)/vbh, sc, sw);
+                        if (has_s) svg_line(px, ow, oh, ((cx+tx-vbx)*(LONG)ow)/vbw, ((cy+ty-vby)*(LONG)oh)/vbh, ((nx+tx-vbx)*(LONG)ow)/vbw, ((cy+ty-vby)*(LONG)oh)/vbh, sc, sw);
                         cx = nx;
-                        if (np < 64) { vx[np] = ((cx-vbx)*(LONG)ow)/vbw; vy[np] = ((cy-vby)*(LONG)oh)/vbh; np++; }
+                        if (np < 64) { vx[np] = ((cx+tx-vbx)*(LONG)ow)/vbw; vy[np] = ((cy+ty-vby)*(LONG)oh)/vbh; np++; }
                     } else if (cmd == 'V' || cmd == 'v') {
                         LONG ny = svg_parse_int(&q, qe); if (cmd == 'v') ny += cy;
-                        if (has_s) svg_line(px, ow, oh, ((cx-vbx)*(LONG)ow)/vbw, ((cy-vby)*(LONG)oh)/vbh, ((cx-vbx)*(LONG)ow)/vbw, ((ny-vby)*(LONG)oh)/vbh, sc, sw);
+                        if (has_s) svg_line(px, ow, oh, ((cx+tx-vbx)*(LONG)ow)/vbw, ((cy+ty-vby)*(LONG)oh)/vbh, ((cx+tx-vbx)*(LONG)ow)/vbw, ((ny+ty-vby)*(LONG)oh)/vbh, sc, sw);
                         cy = ny;
-                        if (np < 64) { vx[np] = ((cx-vbx)*(LONG)ow)/vbw; vy[np] = ((cy-vby)*(LONG)oh)/vbh; np++; }
+                        if (np < 64) { vx[np] = ((cx+tx-vbx)*(LONG)ow)/vbw; vy[np] = ((cy+ty-vby)*(LONG)oh)/vbh; np++; }
                     } else if (cmd == 'Q' || cmd == 'q' || cmd == 'C' || cmd == 'c') {
+                        /* 8-step fixed-point Bezier curve tessellation */
                         LONG x1 = svg_parse_int(&q, qe), y1 = svg_parse_int(&q, qe);
                         LONG x2 = svg_parse_int(&q, qe), y2 = svg_parse_int(&q, qe);
-                        if (cmd == 'C' || cmd == 'c') {
+                        LONG ex = x2, ey = y2, cx2 = x1, cy2 = y1;
+                        BOOL is_cubic = (cmd == 'C' || cmd == 'c');
+                        if (is_cubic) {
                             LONG x3 = svg_parse_int(&q, qe), y3 = svg_parse_int(&q, qe);
-                            (void)x1; (void)y1; (void)x2; (void)y2;
-                            x2 = (cmd == 'c') ? cx + x3 : x3; y2 = (cmd == 'c') ? cy + y3 : y3;
-                        } else if (cmd == 'q') { x2 += cx; y2 += cy; }
-                        if (has_s) svg_line(px, ow, oh, ((cx-vbx)*(LONG)ow)/vbw, ((cy-vby)*(LONG)oh)/vbh, ((x2-vbx)*(LONG)ow)/vbw, ((y2-vby)*(LONG)oh)/vbh, sc, sw);
-                        cx = x2; cy = y2;
-                        if (np < 64) { vx[np] = ((cx-vbx)*(LONG)ow)/vbw; vy[np] = ((cy-vby)*(LONG)oh)/vbh; np++; }
+                            if (cmd == 'c') { x1 += cx; y1 += cy; x2 += cx; y2 += cy; x3 += cx; y3 += cy; }
+                            cx2 = x2; cy2 = y2; ex = x3; ey = y3;
+                        } else if (cmd == 'q') { x1 += cx; y1 += cy; ex += cx; ey += cy; }
+                        LONG px0 = ((cx+tx-vbx)*(LONG)ow)/vbw, py0 = ((cy+ty-vby)*(LONG)oh)/vbh;
+                        for (int step = 1; step <= 8; step++) {
+                            LONG t = step * 8; /* 0..64: safe 32-bit arithmetic up to +/-8000 px */
+                            LONG u = 64 - t;
+                            LONG bx, by;
+                            if (is_cubic) {
+                                bx = (u*u*u*cx + 3*u*u*t*x1 + 3*u*t*t*cx2 + t*t*t*ex) >> 18;
+                                by = (u*u*u*cy + 3*u*u*t*y1 + 3*u*t*t*cy2 + t*t*t*ey) >> 18;
+                            } else {
+                                bx = (u*u*cx + 2*u*t*x1 + t*t*ex) >> 12;
+                                by = (u*u*cy + 2*u*t*y1 + t*t*ey) >> 12;
+                            }
+                            LONG pxs = ((bx+tx-vbx)*(LONG)ow)/vbw, pys = ((by+ty-vby)*(LONG)oh)/vbh;
+                            if (has_s) svg_line(px, ow, oh, px0, py0, pxs, pys, sc, sw);
+                            if (np < 64) { vx[np] = pxs; vy[np] = pys; np++; }
+                            px0 = pxs; py0 = pys;
+                        }
+                        cx = ex; cy = ey;
                     } else {
                         q++;
                     }
@@ -977,13 +1153,42 @@ int dt_decode_mhtml(const UBYTE *d, ULONG len, dt_object_t *out) {
     wb_snprintf(hdr, sizeof(hdr), "[MHTML Web Archive: %d part(s), boundary='%s']\n", parts, boundary);
     dw_sb_puts(&tb, &tl, &tc, hdr);
     if (hp) {
+        size_t hlen = (size_t)(end - hp);
+        /* Decode Quoted-Printable (=XX and soft =\r\n) if present in archive */
+        UBYTE *dec = NULL;
+        const UBYTE *src_html = (const UBYTE *)hp;
+        ULONG src_len = (ULONG)hlen;
+        if (dw_find_ci(s, hp, "quoted-printable")) {
+            dec = (UBYTE *)wb_malloc(hlen + 1U);
+            if (dec) {
+                ULONG dl = 0;
+                for (size_t i = 0; i < hlen; i++) {
+                    if (hp[i] == '=' && i + 1 < hlen) {
+                        if (hp[i + 1] == '\n') { i++; continue; }
+                        if (hp[i + 1] == '\r' && i + 2 < hlen && hp[i + 2] == '\n') { i += 2; continue; }
+                        if (i + 2 < hlen) {
+                            int h1 = dw_hex_val(hp[i + 1]), h2 = dw_hex_val(hp[i + 2]);
+                            if (h1 >= 0 && h2 >= 0) {
+                                dec[dl++] = (UBYTE)((h1 << 4) | h2);
+                                i += 2; continue;
+                            }
+                        }
+                    }
+                    dec[dl++] = (UBYTE)hp[i];
+                }
+                dec[dl] = 0;
+                src_html = dec;
+                src_len = dl;
+            }
+        }
         dt_object_t tmp;
         wb_memset(&tmp, 0, sizeof(tmp));
-        if (dt_decode_html((const UBYTE *)hp, (ULONG)(end - hp), &tmp) == 0 && tmp.text_buf) {
+        if (dt_decode_html(src_html, src_len, &tmp) == 0 && tmp.text_buf) {
             dw_sb_puts(&tb, &tl, &tc, tmp.text_buf);
             if (tmp.meta_title[0]) wb_strncpy(out->meta_title, tmp.meta_title, sizeof(out->meta_title) - 1);
             wb_free(tmp.text_buf);
         }
+        if (dec) wb_free(dec);
     }
     dw_set_text(out, GID_DOCUMENT, tb, tl);
     return 0;

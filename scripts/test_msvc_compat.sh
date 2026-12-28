@@ -83,6 +83,7 @@ WB_SRCS=(
   kickstart/libs/mui_mcc.c
   kickstart/libs/ext_compat_libs.c
   kickstart/libs/reaction_classes.c
+  kickstart/libs/narrator_synth.c
   workbench/prefs/wb_prefs_iff.c
   tests/workbench/test_workbench_subsystems.c
 )

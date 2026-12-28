@@ -49,7 +49,7 @@ All standard Kickstart/Workbench 3.1/3.2 libraries report `40.x`–`47.x` compat
 
 ### Clean-Room MUI 3.8 / MUI 5 (`muimaster.library` v20.68060)
 
-29 LVOs (`-30..-234`), full BOOPSI ABI, `MUIPrefs`, `PSI`, disk `.mcc` plugin loader (`MCC_Query`), plus **16 built-in MCCs**: `BetterString`, `Textinput`, `NList`, `NListview`, `NFloattext`, `NBalance`, `TextEditor`, `Textinputscroll`, `Busy`, `Lamp`, `Urltext`, `Hyperlink`, `TheButton`, `TheBar`, `TheBarVirt`, and `Aboutbox`.
+29 LVOs (`-30..-234`), full BOOPSI ABI, `MUIPrefs`, `PSI`, disk `.mcc` plugin loader (`MCC_Query`), plus **17 built-in MCCs**: `BetterString`, `Textinput`, `NList`, `NListview`, `NFloattext`, `NBalance`, `TextEditor`, `Textinputscroll`, `Busy`, `Lamp`, `Urltext`, `Hyperlink`, `TheButton`, `TheBar`, `TheBarVirt`, `Aboutbox`, and `Listtree`.
 
 ## 4. All 30/30 Exec Devices (`SYS:Devs/*.device`)
 
@@ -63,7 +63,7 @@ All devices implement `OpenDevice`/`CloseDevice`, `NSCMD_DEVICEQUERY` (`0x4000`)
 | **Serial, Net & Comm (5)** | `serial.device`, `parallel.device`, `amiganet.device`, `nullmodem.device`, `telser.device` | `IOExtSer@80`, `IOExtPar@52`, **SANA-II v2**, Hayes AT over TCP |
 | **Audio, Speech & MIDI (3)** | `audio.device`, `ahi.device` v6.6, `midi.device` v40.1 | `IOAudio@34/38`, `NSDEVTYPE_AUDIOARD=8`, USB-MIDI 1.0 |
 | **Imaging & Print (3)** | `printer.device` v40.2, `lpr.device`, `scanner.device` v40.1 | PDF/Epson/HP/Canon USB+WiFi, eSCL/BJNP |
-| **Core Utility (3)** | `timer.device`, `clipboard.device`, `narrator.device` v37.7 | Multi-unit clipboard + `CBD_CHANGEHOOK`, Klatt 3-formant speech |
+| **Core Utility (3)** | `timer.device`, `clipboard.device`, `narrator.device` v37.7 | Multi-unit clipboard + `CBD_CHANGEHOOK`, Klatt-80 5-formant cascade/parallel speech (16 kHz) |
 
 ## 5. Key RTG Libraries
 

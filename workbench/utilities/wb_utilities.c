@@ -627,7 +627,7 @@ void wb_app_say(const char *text) {
     if (!st) return;
     st->pitch = 100; st->speed = 100; st->female = 0;
     narrator_translate_english("Ai XBench 64 v0.7 ready", 0, st->phonemes, (LONG)sizeof(st->phonemes));
-    wb_strcpy(st->status, "Klatt 3-formant narrator.device ready (16 kHz).");
+    wb_strcpy(st->status, "Klatt 5-formant narrator.device ready (16 kHz).");
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
     struct NewGadget n1 = { 76, 26, 332, 22, (STRPTR)"Text:", NULL, 1, 0, NULL, NULL };
     struct TagItem t1[] = { { GTST_String, (IPTR)"Ai XBench 64 v0.7 ready" }, { GTST_MaxChars, 96 }, { TAG_DONE, 0 } };

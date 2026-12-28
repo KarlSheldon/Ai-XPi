@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include "aw_fast_ascii.h"
 
 static int aw_valid_host_char(unsigned char c) {
     return isalnum(c) || c == '-' || c == '.' || c == ':';

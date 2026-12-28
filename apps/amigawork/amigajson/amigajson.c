@@ -310,8 +310,29 @@ int main(int argc, char **argv) {
     snprintf(hdr, sizeof(hdr), "%s  [%s | keys=%d depth=%d]", file, ok ? "VALID" : "INVALID", jp.keys, jp.max_depth);
 
     int scroll = 0, dirty = 1, running = 1, total_lines = 0, printed_ready = 0;
-    for (size_t i = 0; i < len; i++) if (js[i] == '\n') total_lines++;
-    total_lines++;
+    size_t line_cap = 128;
+    size_t *line_offs = (size_t *)malloc(line_cap * sizeof(size_t));
+    size_t *line_lens = (size_t *)malloc(line_cap * sizeof(size_t));
+    if (line_offs && line_lens) {
+        size_t p0 = 0;
+        for (;;) {
+            const char *nl = (const char *)memchr(js + p0, '\n', len - p0);
+            size_t ll = nl ? (size_t)(nl - (js + p0)) : (len - p0);
+            if (ll > 0 && js[p0 + ll - 1] == '\r') ll--;
+            if ((size_t)total_lines >= line_cap) {
+                size_t nc = line_cap * 2U;
+                size_t *no = (size_t *)realloc(line_offs, nc * sizeof(size_t));
+                size_t *nl2 = (size_t *)realloc(line_lens, nc * sizeof(size_t));
+                if (!no || !nl2) break;
+                line_offs = no; line_lens = nl2; line_cap = nc;
+            }
+            line_offs[total_lines] = p0;
+            line_lens[total_lines] = ll;
+            total_lines++;
+            if (!nl) break;
+            p0 = (size_t)(nl + 1 - js);
+        }
+    }
     uint32_t t0 = j_now_ms();
 #ifdef __AMIGAOS68K_POSIX__
     char rx_port_name[32]; rx_port_name[0] = '\0';
@@ -353,15 +374,14 @@ int main(int argc, char **argv) {
             for (int y = 0; y < 24; y++) for (int x = 0; x < W; x++) fb[y * W + x] = 0xFF1D3557U;
             draw_str(fb, W, H, 8, 5, hdr, strlen(hdr), ok ? 0xFF9AE6B4U : 0xFFFC8181U);
 
-            size_t pos = 0; int ln = 0;
-            while (pos < len) {
-                const char *nl = (const char *)memchr(js + pos, '\n', len - pos);
-                size_t ll = nl ? (size_t)(nl - (js + pos)) : (len - pos);
-                if (ll > 0 && js[pos + ll - 1] == '\r') ll--;
-                int dy = 32 + (ln - scroll) * 16;
-                ln++;
-                if (dy >= 26 && dy + 16 < H - 22) draw_json_line(fb, W, H, 10, dy, js + pos, ll);
-                pos = nl ? (size_t)(nl + 1 - js) : len;
+            if (line_offs && line_lens) {
+                int vis_rows = (H - 22 - 32) / 16 + 1;
+                for (int r = 0; r < vis_rows; r++) {
+                    int ln = scroll + r;
+                    if (ln >= total_lines) break;
+                    int dy = 32 + r * 16;
+                    if (dy >= 26 && dy + 16 < H - 22) draw_json_line(fb, W, H, 10, dy, js + line_offs[ln], line_lens[ln]);
+                }
             }
             for (int y = H - 22; y < H; y++) for (int x = 0; x < W; x++) fb[y * W + x] = 0xFF0C121CU;
             char ft[128];
@@ -394,6 +414,8 @@ int main(int argc, char **argv) {
     if (rx_port >= 0) amiga_rexx_port_close(rx_port);
 #endif
     amiga_wb_win_close(win);
+    free(line_offs);
+    free(line_lens);
     free(fb);
     free(js);
     return 0;

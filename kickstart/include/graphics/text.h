@@ -97,6 +97,9 @@ struct TextFont {
 };
 
 struct RastPort;
+void wb_font_reg_native(struct TextFont *tf);
+void wb_font_unreg_native(struct TextFont *tf);
+BOOL wb_font_is_native(const struct TextFont *tf);
 struct TextFont *OpenFont(const struct TextAttr *ta);
 void CloseFont(struct TextFont *tf);
 void AddFont(struct TextFont *tf);

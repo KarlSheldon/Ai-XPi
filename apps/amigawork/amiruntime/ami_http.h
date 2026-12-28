@@ -45,8 +45,11 @@ typedef struct ahp {
     size_t head_limit;
     size_t content_length;
     char location[AMI_URL_MAX];
+    char content_type[128];
     int chunked;
     int eof_body;
+    int keep_alive;
+    int is_head;
     ahp_state state;
     size_t chunk_remaining;
     char line[1024];
@@ -61,6 +64,7 @@ int ahp_init_stream(ahp *parser, size_t header_limit, size_t byte_limit,
 ahp_result ahp_feed(ahp *parser, const void *data, size_t size);
 ahp_result ahp_finish(ahp *parser);
 void ahp_free(ahp *parser);
+int ah_is_redirect(unsigned status);
 
 typedef enum ah_state {
     AH_IDLE,

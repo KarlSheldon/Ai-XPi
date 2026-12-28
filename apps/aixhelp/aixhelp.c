@@ -1,8 +1,8 @@
 /* Clean-room AiXHelp 1.0 — Searchable PDF Documentation Center (GUI + CLI)
  * Displays all 10 Ai XBench 64 v0.7 PDF manuals from SYS:Documentation/PDF/,
  * offers full cross-manual & in-manual search, clickable /Outlines sidebar,
- * toolbar.library window-attached menus + docked icon strip, ARexx port AIXHELP,
- * Print Preview integration, and one-click handoff to AmigaPDF 2.0.
+ * dynamic resize, scrollbars, toolbar.library window-attached menus + docked
+ * icon strip, ARexx port AIXHELP, Print Preview integration & AmigaPDF handoff.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -14,11 +14,13 @@
 #include "bp_font_cp437.h"
 #include "pdf_core.h"
 
-#define AH_W 960
-#define AH_H 640
+#define AH_INIT_W 960
+#define AH_INIT_H 640
+#define AH_CHROME_H 56 /* 22 px window menu bar + 34 px top toolbar */
 #define AH_BAR_H 34
 #define AH_STATUS_H 24
 #define AH_SIDE_W 268
+#define AH_SB_THICK 12
 
 #define TAB_MANUALS 0
 #define TAB_OUTLINE 1
@@ -26,12 +28,17 @@
 
 #define DEFAULT_DOC_DIR "/sys/Documentation/PDF"
 
-static uint32_t g_fb[AH_W * AH_H];
+static uint32_t *g_fb = NULL;
+static size_t g_fb_cap = 0;
+static int g_win_w = AH_INIT_W;
+static int g_win_h = AH_INIT_H - AH_CHROME_H;
+
 static pdf_catalog_t g_cat;
 static pdf_doc_t *g_doc = NULL;
 static int g_cur_doc_idx = -1;
 static int g_page = 0;
 static int g_zoom = 100;
+static int g_scroll_x = 0;
 static int g_scroll_y = 0;
 static int g_tab = TAB_MANUALS;
 static int g_side_scroll = 0;
@@ -63,18 +70,44 @@ static uint32_t now_ms(void) {
     return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
 }
 
+static int ensure_fb(int w, int h) {
+    if (w < 360) w = 360;
+    if (w > 1280) w = 1280;
+    if (h < 240) h = 240;
+    if (h > 960) h = 960;
+    size_t need = (size_t)w * (size_t)h;
+    if (!g_fb || need > g_fb_cap) {
+        uint32_t *nb = (uint32_t *)realloc(g_fb, need * sizeof(uint32_t));
+        if (!nb) return -1;
+        g_fb = nb;
+        g_fb_cap = need;
+    }
+    g_win_w = w;
+    g_win_h = h;
+    return 0;
+}
+
+static void zoom_step(int dir) {
+    if (dir > 0) g_zoom += (g_zoom < 100) ? 15 : 25;
+    else         g_zoom -= (g_zoom <= 100) ? 15 : 25;
+    if (g_zoom < 25) g_zoom = 25;
+    if (g_zoom > 400) g_zoom = 400;
+}
+
 static void rect_f(int x, int y, int w, int h, uint32_t col) {
+    if (!g_fb || w <= 0 || h <= 0) return;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
-    if (x + w > AH_W) w = AH_W - x;
-    if (y + h > AH_H) h = AH_H - y;
+    if (x + w > g_win_w) w = g_win_w - x;
+    if (y + h > g_win_h) h = g_win_h - y;
     for (int yy = 0; yy < h; yy++) {
-        uint32_t *row = g_fb + (y + yy) * AH_W + x;
+        uint32_t *row = g_fb + (y + yy) * g_win_w + x;
         for (int xx = 0; xx < w; xx++) row[xx] = col;
     }
 }
 
 static void rect_o(int x, int y, int w, int h, uint32_t col) {
+    if (w <= 0 || h <= 0) return;
     rect_f(x, y, w, 1, col);
     rect_f(x, y + h - 1, w, 1, col);
     rect_f(x, y, 1, h, col);
@@ -82,7 +115,7 @@ static void rect_o(int x, int y, int w, int h, uint32_t col) {
 }
 
 static void draw_str(int x, int y, const char *s, uint32_t col, int max_chars) {
-    if (!s) return;
+    if (!g_fb || !s) return;
     int n = 0;
     while (*s && (max_chars < 0 || n < max_chars)) {
         unsigned char c = (unsigned char)*s++;
@@ -90,12 +123,12 @@ static void draw_str(int x, int y, const char *s, uint32_t col, int max_chars) {
         const uint8_t *g = g_bp_ascii_8x16[c - 32];
         for (int r = 0; r < 16; r++) {
             int py = y + r;
-            if (py < 0 || py >= AH_H) continue;
+            if (py < 0 || py >= g_win_h) continue;
             uint8_t bits = g[r];
             for (int b = 0; b < 8; b++) {
                 if (bits & (0x80U >> b)) {
                     int px = x + b;
-                    if (px >= 0 && px < AH_W) g_fb[py * AH_W + px] = col;
+                    if (px >= 0 && px < g_win_w) g_fb[py * g_win_w + px] = col;
                 }
             }
         }
@@ -129,6 +162,7 @@ static int open_manual_idx(int idx, int page, int rec_hist) {
     if (page < 0) page = 0;
     if (page >= g_doc->num_pages) page = g_doc->num_pages - 1;
     g_page = page;
+    g_scroll_x = 0;
     g_scroll_y = 0;
     if (rec_hist) hist_push(idx, page);
     snprintf(g_status, sizeof(g_status), "%s  |  Page %d / %d  |  Zoom %d%%",
@@ -177,36 +211,54 @@ static int run_search(const char *q) {
     return g_num_hits;
 }
 
+static void clamp_scroll(int vw, int vh) {
+    int max_sx = (g_doc && g_last_m.doc_pixel_w > vw) ? (g_last_m.doc_pixel_w - vw) : 0;
+    int max_sy = (g_doc && g_last_m.doc_pixel_h > vh) ? (g_last_m.doc_pixel_h - vh) : 0;
+    if (g_scroll_x < 0) g_scroll_x = 0;
+    if (g_scroll_x > max_sx) g_scroll_x = max_sx;
+    if (g_scroll_y < 0) g_scroll_y = 0;
+    if (g_scroll_y > max_sy) g_scroll_y = max_sy;
+}
+
 static void render_ui(void) {
-    rect_f(0, 0, AH_W, AH_H, 0xFFCBD4DFU);
+    if (!g_fb) return;
+    rect_f(0, 0, g_win_w, g_win_h, 0xFFCBD4DFU);
 
     /* Top Search Bar */
-    rect_f(0, 0, AH_W, AH_BAR_H, 0xFF1A3050U);
-    rect_f(0, AH_BAR_H - 1, AH_W, 1, 0xFF3E6A9DU);
+    rect_f(0, 0, g_win_w, AH_BAR_H, 0xFF1A3050U);
+    rect_f(0, AH_BAR_H - 1, g_win_w, 1, 0xFF3E6A9DU);
     draw_str(10, 9, "Search Docs:", 0xFFBCE0FDU, 13);
-    rect_f(114, 6, 360, 22, g_find_focus ? 0xFFFFFFFFU : 0xFFEAF0F7U);
-    rect_o(114, 6, 360, 22, g_find_focus ? 0xFF3FA9F5U : 0xFF607898U);
-    if (g_query[0]) draw_str(122, 9, g_query, 0xFF102030U, 42);
-    else draw_str(122, 9, "(search manuals, press Enter)", 0xFF708090U, 42);
+    int fw = g_win_w - 600;
+    if (fw < 100) fw = 100;
+    if (fw > 380) fw = 380;
+    int scope_x = 114 + fw + 8;
+    int sbtn_x = scope_x + 126;
+    int pg_x = sbtn_x + 84;
+    rect_f(114, 6, fw, 22, g_find_focus ? 0xFFFFFFFFU : 0xFFEAF0F7U);
+    rect_o(114, 6, fw, 22, g_find_focus ? 0xFF3FA9F5U : 0xFF607898U);
+    int max_fc = (fw - 16) / 8;
+    if (g_query[0]) draw_str(122, 9, g_query, 0xFF102030U, max_fc);
+    else draw_str(122, 9, "(search manuals, press Enter)", 0xFF708090U, max_fc);
 
-    rect_f(482, 6, 118, 22, g_search_all ? 0xFF2B6CB0U : 0xFF4A5568U);
-    draw_str(492, 9, g_search_all ? "All Manuals" : "This Manual", 0xFFFFFFFFU, 12);
+    rect_f(scope_x, 6, 118, 22, g_search_all ? 0xFF2B6CB0U : 0xFF4A5568U);
+    draw_str(scope_x + 10, 9, g_search_all ? "All Manuals" : "This Manual", 0xFFFFFFFFU, 12);
 
-    rect_f(608, 6, 68, 22, 0xFF2C7A7BU);
-    draw_str(618, 9, "Search", 0xFFFFFFFFU, 7);
+    rect_f(sbtn_x, 6, 68, 22, 0xFF2C7A7BU);
+    draw_str(sbtn_x + 10, 9, "Search", 0xFFFFFFFFU, 7);
 
-    char pg[40];
-    snprintf(pg, sizeof(pg), "p.%d/%d  %d%%", g_doc ? g_page + 1 : 0, g_doc ? g_doc->num_pages : 0, g_zoom);
-    draw_str(700, 9, pg, 0xFFE2E8F0U, 16);
-
-    if (g_num_hits > 0) {
+    if (pg_x + 120 < g_win_w) {
+        char pg[40];
+        snprintf(pg, sizeof(pg), "p.%d/%d  %d%%", g_doc ? g_page + 1 : 0, g_doc ? g_doc->num_pages : 0, g_zoom);
+        draw_str(pg_x, 9, pg, 0xFFE2E8F0U, 16);
+    }
+    if (g_num_hits > 0 && pg_x + 210 < g_win_w) {
         char hc[24];
         snprintf(hc, sizeof(hc), "%d hit(s)", g_num_hits);
-        draw_str(850, 9, hc, 0xFF9AE6B4U, 12);
+        draw_str(pg_x + 136, 9, hc, 0xFF9AE6B4U, 12);
     }
 
     /* Left 3-tab Sidebar */
-    int vy = AH_BAR_H, vh = AH_H - AH_BAR_H - AH_STATUS_H;
+    int vy = AH_BAR_H, vh = g_win_h - AH_BAR_H - AH_STATUS_H;
     rect_f(0, vy, AH_SIDE_W, vh, 0xFFEBF0F6U);
     rect_f(AH_SIDE_W - 1, vy, 1, vh, 0xFF7A8B9EU);
 
@@ -264,25 +316,54 @@ static void render_ui(void) {
     }
 
     /* Main PDF Document Pane */
-    int vx = AH_SIDE_W, vw = AH_W - AH_SIDE_W;
+    int vx = AH_SIDE_W, vw = g_win_w - AH_SIDE_W;
     rect_f(vx, vy, vw, vh, 0xFF6B7785U);
     if (g_doc) {
         pdf_render_opts_t ro;
         ro.zoom_pct = g_zoom;
         ro.rotate_deg = 0;
         ro.theme = PDF_THEME_LIGHT;
-        ro.scroll_x = 0;
+        ro.scroll_x = g_scroll_x;
         ro.scroll_y = g_scroll_y;
         ro.highlight = g_query[0] ? g_query : NULL;
         ro.active_hit_page = (g_cur_hit >= 0 && g_hits[g_cur_hit].doc_idx == g_cur_doc_idx) ? g_hits[g_cur_hit].page_idx : -1;
         ro.active_hit_run = (g_cur_hit >= 0 && g_hits[g_cur_hit].doc_idx == g_cur_doc_idx) ? g_hits[g_cur_hit].run_idx : -1;
-        pdf_render_page(g_fb, AH_W, AH_H, vx, vy, vw, vh, g_doc, g_page, &ro, &g_last_m);
+        ro.fit_mode = PDF_FIT_WIDTH;
+        pdf_render_page(g_fb, g_win_w, g_win_h, vx, vy, vw, vh, g_doc, g_page, &ro, &g_last_m);
+        clamp_scroll(vw, vh);
+        if (ro.scroll_x != g_scroll_x || ro.scroll_y != g_scroll_y) {
+            ro.scroll_x = g_scroll_x;
+            ro.scroll_y = g_scroll_y;
+            rect_f(vx, vy, vw, vh, 0xFF6B7785U);
+            pdf_render_page(g_fb, g_win_w, g_win_h, vx, vy, vw, vh, g_doc, g_page, &ro, &g_last_m);
+        }
+        if (g_last_m.doc_pixel_h > vh) {
+            int sbx = vx + vw - AH_SB_THICK;
+            rect_f(sbx, vy, AH_SB_THICK, vh, 0xFF2B3544U);
+            int th = (vh * vh) / g_last_m.doc_pixel_h;
+            if (th < 24) th = 24;
+            if (th > vh) th = vh;
+            int max_sy = g_last_m.doc_pixel_h - vh;
+            int ty = vy + ((max_sy > 0) ? (g_scroll_y * (vh - th)) / max_sy : 0);
+            rect_f(sbx + 2, ty + 1, AH_SB_THICK - 4, th - 2, 0xFF94A3B8U);
+        }
+        if (g_last_m.doc_pixel_w > vw) {
+            int sby = vy + vh - AH_SB_THICK;
+            int sbw = vw - ((g_last_m.doc_pixel_h > vh) ? AH_SB_THICK : 0);
+            rect_f(vx, sby, sbw, AH_SB_THICK, 0xFF2B3544U);
+            int twb = (sbw * vw) / g_last_m.doc_pixel_w;
+            if (twb < 24) twb = 24;
+            if (twb > sbw) twb = sbw;
+            int max_sx = g_last_m.doc_pixel_w - vw;
+            int tx = vx + ((max_sx > 0) ? (g_scroll_x * (sbw - twb)) / max_sx : 0);
+            rect_f(tx + 1, sby + 2, twb - 2, AH_SB_THICK - 4, 0xFF94A3B8U);
+        }
     } else {
-        draw_str(vx + 40, vy + 40, "No PDF manuals found in SYS:Documentation/PDF/.", 0xFFFFFFFFU, 60);
+        draw_str(vx + 40, vy + 40, "No PDF manuals found in SYS:Documentation/PDF/.", 0xFFFFFFFFU, (vw - 60) / 8);
     }
 
-    rect_f(0, AH_H - AH_STATUS_H, AH_W, AH_STATUS_H, 0xFF142235U);
-    draw_str(10, AH_H - AH_STATUS_H + 4, g_status, 0xFF9AE6B4U, 114);
+    rect_f(0, g_win_h - AH_STATUS_H, g_win_w, AH_STATUS_H, 0xFF142235U);
+    draw_str(10, g_win_h - AH_STATUS_H + 4, g_status, 0xFF9AE6B4U, (g_win_w - 20) / 8);
 }
 
 static void launch_in_amigapdf(void) {
@@ -332,6 +413,8 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (ensure_fb(AH_INIT_W, AH_INIT_H - AH_CHROME_H) != 0) return 1;
+
     if (g_cat.count > 0) {
         int idx = init_manual ? find_manual_by_name(init_manual) : 0;
         if (idx < 0) idx = 0;
@@ -339,8 +422,8 @@ int main(int argc, char **argv) {
     }
     if (init_search && init_search[0]) run_search(init_search);
 
-    int win = amiga_wb_win_open("AiXHelp 1.0 - PDF Documentation Center", AH_W, AH_H, AMIGA_WB_WIN_MENU);
-    if (win < 0) return 1;
+    int win = amiga_wb_win_open("AiXHelp 1.0 - PDF Documentation Center", AH_INIT_W, AH_INIT_H, AMIGA_WB_WIN_MENU);
+    if (win < 0) { free(g_fb); return 1; }
 
     amiga_wb_menu_spec_t ms;
     memset(&ms, 0, sizeof(ms));
@@ -421,7 +504,7 @@ int main(int argc, char **argv) {
                 } else if (strcmp(verb, "FIND") == 0) {
                     g_search_all = 0; snprintf(rres, sizeof(rres), "%d", run_search(rp)); dirty = 1;
                 } else if (strcmp(verb, "PRINT") == 0) {
-                    (void)amiga_wb_print_window(win, g_doc ? g_doc->title : "AiXHelp", AH_BAR_H, AH_H - AH_BAR_H - AH_STATUS_H);
+                    (void)amiga_wb_print_window(win, g_doc ? g_doc->title : "AiXHelp", AH_BAR_H, (unsigned long)(g_win_h - AH_BAR_H - AH_STATUS_H));
                     strcpy(rres, "OK");
                 } else if (strcmp(verb, "QUIT") == 0) { running = 0; strcpy(rres, "OK"); }
                 else { snprintf(rres, sizeof(rres), "ERR unknown: %s", verb); rrc = 10; }
@@ -430,7 +513,7 @@ int main(int argc, char **argv) {
         }
         if (dirty) {
             render_ui();
-            amiga_wb_win_blit(win, g_fb, AH_W, AH_H);
+            amiga_wb_win_blit(win, g_fb, (unsigned long)g_win_w, (unsigned long)g_win_h);
             dirty = 0;
             if (!printed_ready) {
                 printed_ready = 1;
@@ -442,17 +525,22 @@ int main(int argc, char **argv) {
         amiga_wb_event_t ev;
         if (amiga_wb_win_poll_event(win, &ev, 50) > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) running = 0;
-            else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
+            else if (ev.type == AMIGA_WB_EV_RESIZE) {
+                if (ev.w >= 360 && ev.h >= 240 && ((int)ev.w != g_win_w || (int)ev.h != g_win_h)) {
+                    ensure_fb((int)ev.w, (int)ev.h);
+                    dirty = 1;
+                }
+            } else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
                 switch (ev.code) {
                     case 1: g_tab = TAB_MANUALS; g_side_scroll = 0; break;
                     case 2: g_find_focus = 1; break;
                     case 3: open_manual_idx(g_cur_doc_idx, g_page - 1, 1); break;
                     case 4: open_manual_idx(g_cur_doc_idx, g_page + 1, 1); break;
                     case 5: g_tab = TAB_OUTLINE; g_side_scroll = 0; break;
-                    case 6: g_zoom = g_zoom > 50 ? g_zoom - 25 : 50; break;
-                    case 7: g_zoom = g_zoom < 200 ? g_zoom + 25 : 200; break;
+                    case 6: zoom_step(-1); break;
+                    case 7: zoom_step(1); break;
                     case 8: launch_in_amigapdf(); break;
-                    case 9: (void)amiga_wb_print_window(win, g_doc ? g_doc->title : "AiXHelp", AH_BAR_H, AH_H - AH_BAR_H - AH_STATUS_H); break;
+                    case 9: (void)amiga_wb_print_window(win, g_doc ? g_doc->title : "AiXHelp", AH_BAR_H, (unsigned long)(g_win_h - AH_BAR_H - AH_STATUS_H)); break;
                     default: break;
                 }
                 dirty = 1;
@@ -462,7 +550,7 @@ int main(int argc, char **argv) {
                 if (mn == 0) {
                     if (it == 0) { pdf_catalog_load(doc_dir, &g_cat); g_tab = TAB_MANUALS; }
                     else if (it == 1) launch_in_amigapdf();
-                    else if (it == 2) (void)amiga_wb_print_window(win, g_doc ? g_doc->title : "AiXHelp", AH_BAR_H, AH_H - AH_BAR_H - AH_STATUS_H);
+                    else if (it == 2) (void)amiga_wb_print_window(win, g_doc ? g_doc->title : "AiXHelp", AH_BAR_H, (unsigned long)(g_win_h - AH_BAR_H - AH_STATUS_H));
                     else if (it == 3) running = 0;
                 } else if (mn == 1) {
                     open_manual_idx(it, 0, 1);
@@ -482,10 +570,15 @@ int main(int argc, char **argv) {
                 }
                 dirty = 1;
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
+                int fw = g_win_w - 600; if (fw < 100) fw = 100; if (fw > 380) fw = 380;
+                int scope_x = 114 + fw + 8;
+                int sbtn_x = scope_x + 126;
+                int vy = AH_BAR_H, vh = g_win_h - AH_BAR_H - AH_STATUS_H;
+                int vx = AH_SIDE_W, vw = g_win_w - AH_SIDE_W;
                 if (ev.y < AH_BAR_H) {
-                    if (ev.x >= 114 && ev.x < 474) g_find_focus = 1;
-                    else if (ev.x >= 482 && ev.x < 600) g_search_all = !g_search_all;
-                    else if (ev.x >= 608 && ev.x < 676) { run_search(g_query); g_find_focus = 0; }
+                    if (ev.x >= 114 && ev.x < 114 + fw) g_find_focus = 1;
+                    else if (ev.x >= scope_x && ev.x < scope_x + 118) g_search_all = !g_search_all;
+                    else if (ev.x >= sbtn_x && ev.x < sbtn_x + 68) { run_search(g_query); g_find_focus = 0; }
                     else g_find_focus = 0;
                 } else if (ev.x < AH_SIDE_W) {
                     if (ev.y < AH_BAR_H + 26) {
@@ -504,10 +597,18 @@ int main(int argc, char **argv) {
                             open_manual_idx(g_hits[idx].doc_idx, g_hits[idx].page_idx, 1);
                         }
                     }
-                } else {
+                } else if (ev.y < vy + vh) {
                     g_find_focus = 0;
-                    int tgt = pdf_hit_link(g_doc, g_page, &g_last_m, ev.x, ev.y);
-                    if (tgt >= 0) open_manual_idx(g_cur_doc_idx, tgt, 1);
+                    if (g_doc && g_last_m.doc_pixel_h > vh && ev.x >= vx + vw - AH_SB_THICK) {
+                        int max_sy = g_last_m.doc_pixel_h - vh;
+                        g_scroll_y = ((ev.y - vy) * max_sy) / (vh > 1 ? vh : 1);
+                    } else if (g_doc && g_last_m.doc_pixel_w > vw && ev.y >= vy + vh - AH_SB_THICK) {
+                        int max_sx = g_last_m.doc_pixel_w - vw;
+                        g_scroll_x = ((ev.x - vx) * max_sx) / (vw > 1 ? vw : 1);
+                    } else if (g_doc) {
+                        int tgt = pdf_hit_link(g_doc, g_page, &g_last_m, ev.x, ev.y);
+                        if (tgt >= 0) open_manual_idx(g_cur_doc_idx, tgt, 1);
+                    }
                 }
                 dirty = 1;
             } else if (ev.type == AMIGA_WB_EV_KEY) {
@@ -524,11 +625,13 @@ int main(int argc, char **argv) {
                     if (c == 'q' || c == 'Q' || c == 27) running = 0;
                     else if (c == '/') g_find_focus = 1;
                     else if (c == 'j' || c == 'J') g_scroll_y += 40;
-                    else if (c == 'k' || c == 'K') g_scroll_y = g_scroll_y > 40 ? g_scroll_y - 40 : 0;
+                    else if (c == 'k' || c == 'K') g_scroll_y -= 40;
+                    else if (c == 'h' || c == 'H') g_scroll_x -= 40;
+                    else if (c == 'l' || c == 'L') g_scroll_x += 40;
                     else if (c == ']') open_manual_idx(g_cur_doc_idx, g_page + 1, 1);
                     else if (c == '[') open_manual_idx(g_cur_doc_idx, g_page - 1, 1);
-                    else if (c == '+' || c == '=') g_zoom = g_zoom < 200 ? g_zoom + 25 : 200;
-                    else if (c == '-') g_zoom = g_zoom > 50 ? g_zoom - 25 : 50;
+                    else if (c == '+' || c == '=') zoom_step(1);
+                    else if (c == '-') zoom_step(-1);
                     dirty = 1;
                 }
             }
@@ -539,5 +642,6 @@ int main(int argc, char **argv) {
     if (rx_port >= 0) amiga_rexx_port_close(rx_port);
     amiga_wb_win_close(win);
     pdf_doc_close(g_doc);
+    free(g_fb);
     return 0;
 }

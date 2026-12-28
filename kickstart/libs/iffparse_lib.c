@@ -339,10 +339,17 @@ static void store_coll(struct IFFHandle *iff, LONG type, LONG id, const UBYTE *d
 LONG ParseIFF(struct IFFHandle *iff, LONG control) {
     if (!iff || !iff->iff_Buf) return IFFERR_READ;
     for (;;) {
-        if (iff->iff_AtChunkEnd) {
-            iff->iff_AtChunkEnd = FALSE;
+        if (iff->iff_AtChunkEnd == 2) {
+            iff->iff_AtChunkEnd = 0;
             PopChunk(iff);
-            if (control != IFFPARSE_SCAN) return IFFERR_EOC;
+        } else if (iff->iff_AtChunkEnd == 1) {
+            if (control == IFFPARSE_SCAN) {
+                iff->iff_AtChunkEnd = 0;
+                PopChunk(iff);
+            } else {
+                iff->iff_AtChunkEnd = 2;
+                return IFFERR_EOC;
+            }
         }
         /* Check if current container ended */
         if (iff->iff_StackTop >= 0) {
@@ -350,7 +357,7 @@ LONG ParseIFF(struct IFFHandle *iff, LONG control) {
             ULONG end_off = (ULONG)top->cn_DataOff + (ULONG)top->cn_Size;
             if (iff->iff_Pos >= end_off) {
                 if (control != IFFPARSE_SCAN) {
-                    iff->iff_AtChunkEnd = TRUE;
+                    iff->iff_AtChunkEnd = 2;
                     return IFFERR_EOC;
                 }
                 PopChunk(iff);

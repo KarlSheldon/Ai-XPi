@@ -39,7 +39,7 @@
 | **`Colors`** | `SYS:Tools/` | Quick Workbench palette inspector |
 | **`Clock`** | `SYS:Utilities/` | Analog/digital desktop clock (ARexx `CLOCK.1`) |
 | **`Calculator`** | `SYS:Tools/` | Workbench calculator (ARexx `CALCULATOR.1`) |
-| **`Say`** | `SYS:Utilities/` | Klatt 3-formant speech synthesizer (`narrator.device` v37.7, Male/Female, ARPAbet view) |
+| **`Say`** | `SYS:Utilities/` | Klatt-80 5-formant cascade/parallel speech synthesizer (`narrator.device` v37.7, 16 kHz, Male/Female, Natural/Robotic, ARPAbet view) |
 | **`MultiView`** | `SYS:Utilities/` | Universal DataTypes viewer for all 120 formats (ARexx `MULTIVIEW.1`) |
 | **`AmigaGuide`** | `SYS:Utilities/` | Hypertext `.guide` browser with retrace history (ARexx `AMIGAGUIDE.1`) |
 | **`CMD`** | `SYS:Tools/` | Redirect/capture parallel & serial printer output to file (GUI) |

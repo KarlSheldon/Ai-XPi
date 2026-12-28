@@ -283,7 +283,7 @@ def main():
             ("intuimines", "IntuiMines", "IntuiMines/IntuiMines", "aminet_intuimines", 3.5),
             ("kingcalc",   "KingCalc",   "KingCalc/KingCalc",     "aminet_kingcalc",   3.0),
             ("intuicalc",  "IntuiCalc",  "IntuiCalc/IntuiCalc_E", "aminet_intuicalc",  3.0),
-            ("muicalc",    "MUI_Calc",   "MUI_Calc/muicalc",      "aminet_muicalc",    3.0),
+            ("muicalc",    "MUI_Calc",   "MUI_Calc/muicalc",      "aminet_muicalc",    6.0),
         ]
         selected_gui = [g for g in gui_apps if g[0] in wanted]
         for idx, (key, subdir, exe_rel, png_name, wait_s) in enumerate(selected_gui):

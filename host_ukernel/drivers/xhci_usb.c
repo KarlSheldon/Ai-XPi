@@ -53,6 +53,7 @@ typedef struct {
     uint16_t ep_armed_len[32];
     uint8_t *intr_page; uint64_t intr_page_phys;
     uint8_t *dma_buf; uint64_t dma_phys;
+    uint32_t dma_max_len;
 } xhci_dev_t;
 
 static xhci_ctrl_t g_xhcis[XHCI_MAX_CTRLS];
@@ -195,7 +196,8 @@ int xhci_bulk_xfer(uk_usb_iface_t *u, bool dir_in, void *buf, uint32_t len, uint
     xhci_ctrl_t *x = d->ctrl;
     uint8_t ep = dir_in ? u->ep_in : u->ep_out;
     uint32_t dci = ep_to_dci(ep);
-    if (!d->ep_rings[dci] || len > 16384) return -1;
+    uint32_t max_len = d->dma_max_len ? d->dma_max_len : 16384U;
+    if (!d->ep_rings[dci] || len > max_len) return -1;
     if (!dir_in && len > 0) kmemcpy(d->dma_buf, buf, len);
     trb_enqueue(d->ep_rings[dci], d->ep_ring_phys[dci], &d->ep_idx[dci], &d->ep_cycle[dci],
                 (uint32_t)d->dma_phys, (uint32_t)(d->dma_phys >> 32), len,
@@ -708,10 +710,12 @@ static int msc_bot_cmd(usb_msc_dev_t *m, const uint8_t *cdb, uint8_t cdb_len,
 
 static int msc_read(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf) {
     usb_msc_dev_t *m = (usb_msc_dev_t *)dev->priv;
+    xhci_dev_t *d = (xhci_dev_t *)m->u.ctrl_priv;
+    uint32_t max_len = (d && d->dma_max_len) ? d->dma_max_len : 16384U;
     uint32_t ssz = dev->sector_size ? dev->sector_size : 512U;
-    uint32_t max_secs = 16384U / ssz;
+    uint32_t max_secs = max_len / ssz;
     if (max_secs == 0) max_secs = 1;
-    if (max_secs > 32) max_secs = 32;
+    if (max_secs > 128U) max_secs = 128U;
     uint32_t done = 0;
     uint8_t *p = (uint8_t *)buf;
     while (done < count) {
@@ -728,10 +732,12 @@ static int msc_read(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf) 
 
 static int msc_write(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, const void *buf) {
     usb_msc_dev_t *m = (usb_msc_dev_t *)dev->priv;
+    xhci_dev_t *d = (xhci_dev_t *)m->u.ctrl_priv;
+    uint32_t max_len = (d && d->dma_max_len) ? d->dma_max_len : 16384U;
     uint32_t ssz = dev->sector_size ? dev->sector_size : 512U;
-    uint32_t max_secs = 16384U / ssz;
+    uint32_t max_secs = max_len / ssz;
     if (max_secs == 0) max_secs = 1;
-    if (max_secs > 32) max_secs = 32;
+    if (max_secs > 128U) max_secs = 128U;
     uint32_t done = 0;
     const uint8_t *p = (const uint8_t *)buf;
     while (done < count) {
@@ -896,10 +902,20 @@ static void xhci_enum_port(xhci_ctrl_t *x, uint8_t port_num) {
     d->out_ctx = dma_alloc_coherent(4096, &d->out_ctx_phys);
     d->in_ctx  = dma_alloc_coherent(4096, &d->in_ctx_phys);
     uint64_t raw_phys = 0;
-    uint8_t *raw = (uint8_t *)dma_alloc_coherent(32768, &raw_phys);
-    if ((raw_phys & 0xFFFFULL) > 0xC000ULL) { raw_phys += 16384ULL; raw += 16384; }
-    d->dma_buf = raw;
-    d->dma_phys = raw_phys;
+    uint8_t *raw = (uint8_t *)dma_alloc_coherent(131072U, &raw_phys);
+    if (raw) {
+        uint64_t aligned = (raw_phys + 0xFFFFULL) & ~0xFFFFULL;
+        uint64_t delta = aligned - raw_phys;
+        d->dma_buf = raw + delta;
+        d->dma_phys = aligned;
+        d->dma_max_len = 65536U;
+    } else {
+        raw = (uint8_t *)dma_alloc_coherent(32768U, &raw_phys);
+        if ((raw_phys & 0xFFFFULL) > 0xC000ULL) { raw_phys += 16384ULL; raw += 16384; }
+        d->dma_buf = raw;
+        d->dma_phys = raw_phys;
+        d->dma_max_len = 16384U;
+    }
     d->intr_page = (uint8_t *)dma_alloc_coherent(4096, &d->intr_page_phys);
     xhci_alloc_ep_ring(d, 1); /* EP0 control ring */
 

@@ -61,8 +61,11 @@ struct Gadget *CreateContext(struct Gadget **glistptr) {
 void FreeGadgets(struct Gadget *gad) {
     while (gad) {
         struct Gadget *nx = gad->NextGadget;
+        gt_gadget_ext_t *ex = gt_find_ext(gad);
         if (gad->GadgetText) wb_free(gad->GadgetText);
-        if (gad->SpecialInfo) {
+        if (gad->SpecialInfo &&
+            ((gad->GadgetType & 7U) == GTYP_STRGADGET ||
+             (ex && (ex->gt_Kind == STRING_KIND || ex->gt_Kind == INTEGER_KIND)))) {
             struct StringInfo *si = (struct StringInfo *)gad->SpecialInfo;
             if (si->Buffer) wb_free(si->Buffer);
             wb_free(si);
@@ -130,7 +133,7 @@ struct Gadget *CreateGadgetA(ULONG kind, struct Gadget *prev, const struct NewGa
             if (ex) {
                 ex->gt_Value = (LONG)GetTagData(GTLV_Selected, 0, tags);
                 ex->gt_ListTop = (int)GetTagData(GTLV_Top, 0, tags);
-                if (ld) {
+                if (ld && (ULONG)(uintptr_t)ld != ~0UL) {
                     const struct List *lst = (const struct List *)ld;
                     if (lst->lh_Tail == NULL && lst->lh_Head && lst->lh_TailPred &&
                         ((uintptr_t)lst->lh_Head & 1U) == 0) {
@@ -198,7 +201,7 @@ void GT_SetGadgetAttrsA(struct Gadget *g, struct Window *win, APTR req, const st
         else if (ti->ti_Tag == GTLV_Labels && ex) {
             APTR ld = (APTR)ti->ti_Data;
             int c = 0;
-            if (ld) {
+            if (ld && (ULONG)(uintptr_t)ld != ~0UL) {
                 const struct List *lst = (const struct List *)ld;
                 if (lst->lh_Tail == NULL && lst->lh_Head && lst->lh_TailPred &&
                     ((uintptr_t)lst->lh_Head & 1U) == 0) {
@@ -270,7 +273,12 @@ struct Menu *CreateMenusA(const struct NewMenu *nm, const struct TagItem *tags) 
             cur_m = m; cur_it = NULL; last_sub = NULL;
         } else if (nm[i].nm_Type == NM_ITEM && cur_m) {
             struct MenuItem *it = (struct MenuItem *)wb_zalloc(sizeof(struct MenuItem));
+            if (!it) break;
             it->mi_Label = nm[i].nm_Label;
+            if (nm[i].nm_Label && nm[i].nm_Label != (STRPTR)~0UL) {
+                struct IntuiText *tx = (struct IntuiText *)wb_zalloc(sizeof(struct IntuiText));
+                if (tx) { tx->FrontPen = 1; tx->IText = nm[i].nm_Label; it->ItemFill = tx; }
+            }
             it->Flags = (UWORD)(ITEMTEXT | HIGHCOMP | ((nm[i].nm_Flags & NM_ITEMDISABLED) ? 0 : ITEMENABLED) |
                                 (nm[i].nm_Flags & (CHECKIT | CHECKED | MENUTOGGLE)));
             it->MutualExclude = (ULONG)nm[i].nm_MutualExclude;
@@ -282,7 +290,12 @@ struct Menu *CreateMenusA(const struct NewMenu *nm, const struct TagItem *tags) 
             cur_it = it; last_sub = NULL;
         } else if (nm[i].nm_Type == NM_SUB && cur_it) {
             struct MenuItem *sub = (struct MenuItem *)wb_zalloc(sizeof(struct MenuItem));
+            if (!sub) break;
             sub->mi_Label = nm[i].nm_Label;
+            if (nm[i].nm_Label && nm[i].nm_Label != (STRPTR)~0UL) {
+                struct IntuiText *tx = (struct IntuiText *)wb_zalloc(sizeof(struct IntuiText));
+                if (tx) { tx->FrontPen = 1; tx->IText = nm[i].nm_Label; sub->ItemFill = tx; }
+            }
             sub->Flags = (UWORD)(ITEMTEXT | HIGHCOMP | ((nm[i].nm_Flags & NM_ITEMDISABLED) ? 0 : ITEMENABLED) |
                                  (nm[i].nm_Flags & (CHECKIT | CHECKED | MENUTOGGLE)));
             if (!cur_it->SubItem) cur_it->SubItem = sub; else last_sub->NextItem = sub;
@@ -299,7 +312,13 @@ void FreeMenus(struct Menu *m) {
         while (it) {
             struct MenuItem *ni = it->NextItem;
             struct MenuItem *sb = it->SubItem;
-            while (sb) { struct MenuItem *ns = sb->NextItem; wb_free(sb); sb = ns; }
+            while (sb) {
+                struct MenuItem *ns = sb->NextItem;
+                if ((sb->Flags & ITEMTEXT) && sb->ItemFill) wb_free(sb->ItemFill);
+                wb_free(sb);
+                sb = ns;
+            }
+            if ((it->Flags & ITEMTEXT) && it->ItemFill) wb_free(it->ItemFill);
             wb_free(it); it = ni;
         }
         wb_free(m); m = nm;

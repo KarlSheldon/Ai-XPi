@@ -121,9 +121,19 @@ static int x64_send_msg(int idx, uint32_t op, char *buf, uint32_t req_len, uint3
                   a->port, crc, (unsigned)slen);
     } else if (idx == 1) { /* webhelper.x64 */
         if (!(a->caps & X64_CAP_NETWORK)) { a->denied_count++; return -2; }
+        uint32_t tags = 0, links = 0, scripts = 0, ents = 0;
+        for (size_t i = 0; i < slen; i++) {
+            if (buf[i] == '<') {
+                tags++;
+                if (i + 2 < slen && (buf[i + 1] == 'a' || buf[i + 1] == 'A') && buf[i + 2] == ' ') links++;
+                else if (i + 7 < slen && x64_starts_ci(buf + i, "<script")) scripts++;
+            } else if (buf[i] == '&') {
+                ents++;
+            }
+        }
         ksnprintf(reply, sizeof(reply),
-                  "X64-OK [%s] tokenized=%uB host=x86_64 fastpath=ON",
-                  a->port, (unsigned)slen);
+                  "X64-OK [%s] bytes=%u tags=%u links=%u scripts=%u ents=%u host=x86_64",
+                  a->port, (unsigned)slen, tags, links, scripts, ents);
     } else if (idx == 2) { /* arexx_bridge.x64 */
         ksnprintf(reply, sizeof(reply),
                   "X64-OK [%s] IPC echo='%s' msgs=%u",
