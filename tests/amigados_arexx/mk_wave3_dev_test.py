@@ -177,22 +177,38 @@ int test_main(void) {
         close_dev(&ts);
         if (ts.io_Actual < 10) { fail("telser ATI"); return 20; }
     }
-    /* 10. amiganet.device SANA-II v2 */
+    /* 10. amiganet.device SANA-II Rev 2/5 (88-byte IOSana2Req) */
     {
-        struct IOStdReq an;
-        if (open_dev("amiganet.device", 0, &an) != 0) { fail("open amiganet"); return 20; }
-        UBYTE dq[32]; memset(dq, 0, sizeof(dq));
-        am_wr32be(dq, 30);
-        an.io_Req.io_Command = 9; /* S2_DEVICEQUERY */
-        an.io_Data = dq; an.io_Length = 30;
-        do_io(&an);
+        UBYTE an[88]; memset(an, 0, sizeof(an));
+        struct IOStdReq *an_io = (struct IOStdReq *)an;
+        if (open_dev("amiganet.device", 0, an_io) != 0) { fail("open amiganet"); return 20; }
+        an_io->io_Req.io_Message.mn_Length = 88U;
+        UBYTE dq[34]; memset(dq, 0, sizeof(dq));
+        am_wr32be(dq, 34);
+        an_io->io_Req.io_Command = 9; /* S2_DEVICEQUERY */
+        am_wr32be(an + 80, (ULONG)dq); /* ios2_StatData */
+        LONG qrc = do_io(an_io);
+        ULONG sup = am_rd32be(dq + 4);
         ULONG level = am_rd32be(dq + 12);
-        UBYTE gst[64]; memset(gst, 0, sizeof(gst));
-        an.io_Req.io_Command = 0xC005U; /* S2_GETEXTENDEDGLOBALSTATS */
-        an.io_Data = gst; an.io_Length = sizeof(gst);
-        LONG src = do_io(&an);
-        close_dev(&an);
-        if (level != 2U || src != 0) { fail("amiganet SANA-II v2"); return 20; }
+        ULONG raw_mtu = am_rd32be(dq + 30);
+        memset(an + 40, 0, 16);
+        an_io->io_Req.io_Command = 10; /* S2_GETSTATIONADDRESS */
+        LONG arc = do_io(an_io);
+        ULONG mac_nz = am_rd32be(an + 40) | am_rd16be(an + 44);
+        UBYTE gs[36]; memset(gs, 0, sizeof(gs));
+        an_io->io_Req.io_Command = 22U; /* S2_GETGLOBALSTATS */
+        am_wr32be(an + 80, (ULONG)gs);
+        LONG grc = do_io(an_io);
+        UBYTE gst[88]; memset(gst, 0, sizeof(gst));
+        am_wr32be(gst, 88);
+        an_io->io_Req.io_Command = 0xC004U; /* S2_GETEXTENDEDGLOBALSTATS */
+        am_wr32be(an + 80, (ULONG)gst);
+        LONG src = do_io(an_io);
+        close_dev(an_io);
+        if (qrc != 0 || sup != 34U || level != 2U || raw_mtu != 1514U ||
+            arc != 0 || mac_nz == 0U || grc != 0 || src != 0) {
+            fail("amiganet SANA-II Rev 2/5"); return 20;
+        }
     }
 
     puts_dos("[WAVE3-DEV] PASS\n");

@@ -21,6 +21,8 @@ typedef struct {
 struct Library *rnd_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 40;
+    lib->lib_Revision = 8;
     return lib;
 }
 
@@ -140,11 +142,72 @@ LONG c_ConvertChunkyA(const UBYTE *src, rnd_pal_t *spal, UWORD w, UWORD h, UBYTE
     for (ULONG i = 0; i < n; i++) dst[i] = lut[src[i]];
     return 0;
 }
+typedef struct {
+    UWORD BytesPerRow;
+    UWORD Rows;
+    UBYTE Flags;
+    UBYTE Depth;
+    UWORD pad;
+    UBYTE *Planes[8];
+} rnd_bitmap_t;
+
+#define RND_SourceWidth (TAG_USER + 20U)
+#define RND_DestWidth   (TAG_USER + 21U)
+
 void c_Chunky2BitMapA(const UBYTE *c, UWORD sx, UWORD sy, UWORD w, UWORD h, APTR bm, UWORD dx, UWORD dy, const struct TagItem *tags) {
-    (void)c; (void)sx; (void)sy; (void)w; (void)h; (void)bm; (void)dx; (void)dy; (void)tags;
+    if (!c || !bm || !w || !h) return;
+    rnd_bitmap_t *b = (rnd_bitmap_t *)bm;
+    ULONG src_stride = am_tag_get(tags, RND_SourceWidth, (ULONG)sx + (ULONG)w);
+    if (src_stride < (ULONG)w) src_stride = (ULONG)w;
+    UBYTE depth = (b->Depth > 8U) ? 8U : b->Depth;
+    for (UWORD row = 0; row < h; row++) {
+        ULONG drow = (ULONG)dy + (ULONG)row;
+        if (drow >= b->Rows) break;
+        const UBYTE *sptr = c + ((ULONG)sy + (ULONG)row) * src_stride + (ULONG)sx;
+        ULONG row_off = drow * (ULONG)b->BytesPerRow;
+        for (UWORD col = 0; col < w; col++) {
+            ULONG dcol = (ULONG)dx + (ULONG)col;
+            ULONG byte_idx = dcol >> 3;
+            if (byte_idx >= b->BytesPerRow) break;
+            UBYTE mask = (UBYTE)(0x80U >> (dcol & 7U));
+            UBYTE nmask = (UBYTE)~mask;
+            UBYTE pix = sptr[col];
+            for (UBYTE p = 0; p < depth; p++) {
+                UBYTE *plane = b->Planes[p];
+                if (!plane) continue;
+                if ((pix >> p) & 1U) plane[row_off + byte_idx] |= mask;
+                else plane[row_off + byte_idx] &= nmask;
+            }
+        }
+    }
 }
 void c_BitMap2ChunkyA(APTR bm, UWORD sx, UWORD sy, UWORD w, UWORD h, UBYTE *c, const struct TagItem *tags) {
-    (void)bm; (void)sx; (void)sy; (void)w; (void)h; (void)c; (void)tags;
+    if (!bm || !c || !w || !h) return;
+    const rnd_bitmap_t *b = (const rnd_bitmap_t *)bm;
+    ULONG dst_stride = am_tag_get(tags, RND_DestWidth, (ULONG)w);
+    if (dst_stride < (ULONG)w) dst_stride = (ULONG)w;
+    UBYTE depth = (b->Depth > 8U) ? 8U : b->Depth;
+    for (UWORD row = 0; row < h; row++) {
+        ULONG srow = (ULONG)sy + (ULONG)row;
+        UBYTE *dptr = c + (ULONG)row * dst_stride;
+        if (srow >= b->Rows) {
+            for (UWORD col = 0; col < w; col++) dptr[col] = 0;
+            continue;
+        }
+        ULONG row_off = srow * (ULONG)b->BytesPerRow;
+        for (UWORD col = 0; col < w; col++) {
+            ULONG scol = (ULONG)sx + (ULONG)col;
+            ULONG byte_idx = scol >> 3;
+            if (byte_idx >= b->BytesPerRow) { dptr[col] = 0; continue; }
+            UBYTE mask = (UBYTE)(0x80U >> (scol & 7U));
+            UBYTE pix = 0;
+            for (UBYTE p = 0; p < depth; p++) {
+                const UBYTE *plane = b->Planes[p];
+                if (plane && (plane[row_off + byte_idx] & mask)) pix |= (UBYTE)(1U << p);
+            }
+            dptr[col] = pix;
+        }
+    }
 }
 
 AMINET_LIB_BASE_STUBS(rnd, rnd_init)
@@ -165,9 +228,9 @@ LVO_FN2(_rnd_cntrgb,   c_CountRGB,         "%a0", "%d0")
 LVO_FN2(_rnd_bestpen,  c_BestPen,          "%a0", "%d0")
 LVO_FN6(_rnd_render,   c_RenderA,          "%a0", "%d0", "%d1", "%a1", "%a2", "%a3")
 LVO_FN4(_rnd_scale,    c_ScaleA,           "%a0", "%a1", "%a2", "%a3")
-LVO_FN6(_rnd_convchk,  c_ConvertChunkyA,   "%a0", "%a1", "%d0", "%d1", "%a2", "%a3")
-LVO_FN6(_rnd_c2bm,     c_Chunky2BitMapA,   "%a0", "%d0", "%d1", "%d2", "%d3", "%a1")
-LVO_FN6(_rnd_bm2c,     c_BitMap2ChunkyA,   "%a0", "%d0", "%d1", "%d2", "%d3", "%a1")
+LVO_FN7(_rnd_convchk,  c_ConvertChunkyA,   "%a0", "%a1", "%d0", "%d1", "%a2", "%a3", "%a4")
+LVO_FN9(_rnd_c2bm,     c_Chunky2BitMapA,   "%a0", "%d0", "%d1", "%d2", "%d3", "%a1", "%d4", "%d5", "%a2")
+LVO_FN7(_rnd_bm2c,     c_BitMap2ChunkyA,   "%a0", "%d0", "%d1", "%d2", "%d3", "%a1", "%a2")
 
 static const ULONG g_rnd_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_rnd_open_entry, (ULONG)_rnd_close_entry, (ULONG)_rnd_expunge_entry, (ULONG)_rnd_extfunc_entry,

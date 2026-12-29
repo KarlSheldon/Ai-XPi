@@ -65,6 +65,7 @@ typedef struct sm_ctx {
     void (*fn_resize)(ULONG w, ULONG h);
     void (*fn_mult_matrix)(const float m[16]);
     void (*fn_frustum)(double l, double r, double b, double t, double n, double f);
+    void (*fn_ortho)(double l, double r, double b, double t, double n, double f);
     void (*fn_clear)(ULONG mask);
 } sm_ctx_t;
 

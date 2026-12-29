@@ -10,6 +10,7 @@ const char kmod_desc[] = "Printer Spooler Expansion Driver v1.2 (PDF+Epson+HP+Ca
 
 static uint8_t *g_ring = NULL;
 static uint32_t g_wpos = 0;
+static uint32_t g_rpos = 0;
 static uint32_t g_total_bytes = 0;
 static uint32_t g_job_count = 0;
 static uint32_t g_job_bytes = 0;
@@ -65,6 +66,7 @@ static int prnk_write(const void *data, uint32_t len) {
         for (uint32_t i = 0; i < len; i++) {
             g_ring[g_wpos] = p[i];
             g_wpos = (g_wpos + 1U) & (SPOOL_CAP - 1U);
+            if (g_wpos == g_rpos) g_rpos = (g_rpos + 1U) & (SPOOL_CAP - 1U);
         }
     }
     g_total_bytes += len;
@@ -82,6 +84,7 @@ static int prnk_status(void) {
 
 static int prnk_reset(void) {
     g_wpos = 0;
+    g_rpos = 0;
     g_job_bytes = 0;
     g_last_fmt = "ESC/P2";
     if (g_chain_usb && g_prev_prn && g_prev_prn->reset) {
@@ -113,7 +116,14 @@ static int prnk_read_bytes(void *buf, uint32_t max_len) {
     if (g_chain_usb && g_prev_prn && g_prev_prn->read_bytes) {
         return g_prev_prn->read_bytes(buf, max_len);
     }
-    return 0;
+    if (!g_ring || !buf || max_len == 0U) return 0;
+    uint8_t *out = (uint8_t *)buf;
+    uint32_t n = 0U;
+    while (n < max_len && g_rpos != g_wpos) {
+        out[n++] = g_ring[g_rpos];
+        g_rpos = (g_rpos + 1U) & (SPOOL_CAP - 1U);
+    }
+    return (int)n;
 }
 
 static int prnk_get_device_info(char *out_buf, uint32_t max_len) {

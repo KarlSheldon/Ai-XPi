@@ -169,12 +169,30 @@ BOOL ag_click(ag_doc_t *doc, LONG mx, LONG my) {
 static LONG g_ag_lock = 0;
 LONG LockAmigaGuideBase(APTR handle) { (void)handle; return ++g_ag_lock; }
 void UnlockAmigaGuideBase(LONG key)  { (void)key; if (g_ag_lock > 0) g_ag_lock--; }
-APTR OpenAmigaGuideA(APTR nag, const struct TagItem *tags) { (void)nag; (void)tags; return NULL; }
+struct ag_nag {
+    BPTR   nag_Lock;
+    STRPTR nag_Name;
+};
+
+APTR OpenAmigaGuideA(APTR nag_p, const struct TagItem *tags) {
+    (void)tags;
+    struct ag_nag *nag = (struct ag_nag *)nag_p;
+    if (!nag || !nag->nag_Name || !nag->nag_Name[0]) return NULL;
+    return ag_load_file(nag->nag_Name);
+}
 void CloseAmigaGuide(APTR cl) { if (cl) ag_free((ag_doc_t *)cl); }
 LONG GetAmigaGuideAttr(Tag tag, APTR handle, ULONG *storage) {
-    (void)tag; (void)handle;
-    if (storage) *storage = 0;
-    return 0;
+    ag_doc_t *doc = (ag_doc_t *)handle;
+    if (!doc) {
+        if (storage) *storage = 0;
+        return 0;
+    }
+    if (storage) {
+        if (tag == 0x80020001UL) *storage = (ULONG)doc->cur_node;
+        else if (tag == 0x80020002UL) *storage = (ULONG)doc->node_count;
+        else *storage = (ULONG)(uintptr_t)doc->database;
+    }
+    return 1;
 }
 STRPTR GetAmigaGuideString(LONG id) { (void)id; return (STRPTR)""; }
 
@@ -185,7 +203,18 @@ ULONG AmigaGuideSignal(APTR cl) { (void)cl; return 0U; }
 APTR  GetAmigaGuideMsg(APTR cl) { (void)cl; return NULL; }
 void  ReplyAmigaGuideMsg(APTR amsg) { (void)amsg; }
 LONG  SendAmigaGuideCmdA(APTR cl, const char *cmd, const struct TagItem *attrs) {
-    (void)cl; (void)cmd; (void)attrs;
+    (void)attrs;
+    ag_doc_t *doc = (ag_doc_t *)cl;
+    if (!doc || !cmd || !cmd[0]) return 0;
+    while (*cmd == ' ' || *cmd == '\t') cmd++;
+    if (wb_strnicmp(cmd, "LINK ", 5) == 0) {
+        const char *t = cmd + 5;
+        while (*t == ' ') t++;
+        return ag_goto_node(doc, t) ? 1 : 0;
+    }
+    if (wb_stricmp(cmd, "NEXT") == 0) { ag_next(doc); return 1; }
+    if (wb_stricmp(cmd, "PREV") == 0) { ag_prev(doc); return 1; }
+    if (wb_stricmp(cmd, "RETRACE") == 0) { return ag_retrace(doc) ? 1 : 0; }
     return 0;
 }
 

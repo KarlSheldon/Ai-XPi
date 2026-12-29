@@ -68,17 +68,23 @@ def main():
     check(f"POSIX ELF app ARexx ports ({len(elf_apps)}/15)", not bad_apps,
           f"missing={bad_apps}" if bad_apps else "all 15 wired")
 
-    # 3. All 4 ARexx function libraries
+    # 3. All 4 ARexx function libraries (registered in rexxsyslib.c + genuine on-disk Hunk .library)
     bifs = read("arexx/engine/arexx_bifs.c")
+    cmake = read("CMakeLists.txt")
     libs = [
-        "rexxsupport.library",
-        "rexxmathlib.library",
-        "rexxdossupport.library",
-        "rexxreqtools.library",
+        ("rexxsupport.library", "rexxsupport_lib.c"),
+        ("rexxmathlib.library", "rexxmathlib_lib.c"),
+        ("rexxdossupport.library", "rexxdossupport_lib.c"),
+        ("rexxreqtools.library", "rexxreqtools_lib.c"),
     ]
-    missing_libs = [l for l in libs if f'rx_lib_add("{l}")' not in rxs or f'rx_lib_exists("{l}")' not in bifs]
-    check(f"ARexx function libraries ({len(libs) - len(missing_libs)}/{len(libs)})",
-          not missing_libs, f"missing={missing_libs}" if missing_libs else "all 4 registered & dispatched")
+    missing_libs = [
+        l for l, src in libs
+        if f'rx_lib_add("{l}")' not in rxs
+        or f'"{l}:{src}:"' not in cmake
+        or not os.path.isfile(os.path.join(ROOT, "libs", "aminet", src))
+    ]
+    check(f"ARexx on-disk Hunk libraries ({len(libs) - len(missing_libs)}/{len(libs)})",
+          not missing_libs, f"missing={missing_libs}" if missing_libs else "all 4 registered & built as Hunk .library")
 
     # 4. rexxsyslib.library v36 + v45 LVOs & arexx.class
     os32 = read("kickstart/libs/os32_libs_ext.c")
@@ -130,6 +136,29 @@ def main():
     check(f"SYS:REXX scripts ({len(scripts) - len(missing_scripts)}/{len(scripts)}) & ARexx.guide",
           not missing_scripts and guide_ok,
           f"missing_scripts={missing_scripts} guide_ok={guide_ok}")
+
+    # 8. ARexx 1.15 language & BIF spec coverage
+    eng = read("arexx/engine/arexx.c")
+    spec_items = [
+        (eng, 'kw_match(stmt, "ARG")', "ARG"),
+        (eng, 'kw_match(stmt, "UPPER")', "UPPER"),
+        (eng, 'kw_match(stmt, "ECHO")', "ECHO"),
+        (eng, 'kw_match(stmt, "SHELL")', "SHELL"),
+        (eng, 'kw_match(p, "FUZZ")', "NUMERIC FUZZ"),
+        (eng, 'kw_match(p, "FORM")', "NUMERIC FORM"),
+        (eng, 'kw_match(p, "ON") || kw_match(p, "OFF")', "CALL/SIGNAL ON/OFF"),
+        (eng, 'kw_match(p, "VALUE")', "SIGNAL VALUE"),
+        (eng, 'kw_match(p, "EXTERNAL") || kw_match(p, "LINEIN")', "PARSE LINEIN"),
+        (eng, 'kw_match(p, "NUMERIC")', "PARSE NUMERIC"),
+        (eng, 'parse_read_paren_val', "PARSE (var)"),
+        (bifs, '"CONDITION"', "CONDITION()"),
+        (bifs, '"CHANGESTR"', "CHANGESTR()"),
+        (bifs, '"COUNTSTR"', "COUNTSTR()"),
+        (bifs, '"EXTERNALS"', "EXTERNALS()"),
+    ]
+    missing_spec = [label for txt, tok, label in spec_items if tok not in txt]
+    check(f"ARexx 1.15 language & BIF spec ({len(spec_items) - len(missing_spec)}/{len(spec_items)})",
+          not missing_spec, f"missing={missing_spec}" if missing_spec else "all 15 spec items present")
 
     print(f"\nARexx Audit Result: {checks - len(fails)}/{checks} PASS")
     return 1 if fails else 0

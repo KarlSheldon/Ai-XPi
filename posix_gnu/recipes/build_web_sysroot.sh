@@ -1483,6 +1483,35 @@ PYEOF
         -DCMAKE_C_STANDARD_LIBRARIES="-lm -lpthread -ldl -latomic"
     cmake --build "${BLD_DIR}/curl" -j"${JOBS}"
     DESTDIR="${SYSROOT}" cmake --install "${BLD_DIR}/curl"
+    python3 - "${SYSROOT}" <<'PYEOF'
+import os, sys
+sysroot = sys.argv[1]
+extra_sys = "-lm -lpthread -ldl -latomic"
+pc_path = os.path.join(sysroot, "usr", "lib", "pkgconfig", "libcurl.pc")
+if os.path.isfile(pc_path):
+    with open(pc_path, "r") as f:
+        s = f.read()
+    s = s.replace(f"-L{sysroot}/usr/lib", "-L${libdir}").replace(f"-L{sysroot}/lib", "").replace(sysroot, "")
+    out = []
+    for ln in s.splitlines():
+        if ln.startswith("Requires:"):
+            continue
+        if (ln.startswith("Libs:") or ln.startswith("Libs.private:")) and "-latomic" not in ln:
+            ln = ln.rstrip() + " " + extra_sys
+        out.append(ln)
+    with open(pc_path, "w") as f:
+        f.write("\n".join(out) + "\n")
+cc_path = os.path.join(sysroot, "usr", "bin", "curl-config")
+if os.path.isfile(cc_path):
+    with open(cc_path, "r") as f:
+        s = f.read()
+    s = s.replace(f"-L{sysroot}/usr/lib", "-L${exec_prefix}/lib").replace(f"-L{sysroot}/lib", "").replace(sysroot, "")
+    if '-lnghttp2"' in s and "-latomic" not in s:
+        s = s.replace('-lnghttp2"', f'-lnghttp2 {extra_sys}"')
+    with open(cc_path, "w") as f:
+        f.write(s)
+    os.chmod(cc_path, 0o755)
+PYEOF
     "${CROSS_STRIP}" --strip-unneeded "${SYSROOT}/usr/bin/curl"
     rm -rf "${BLD_DIR}/curl" "${SRC_DIR}/curl-8.11.1"
     touch "${SYSROOT}/.stamp_web_curl"

@@ -647,7 +647,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
         aw_mem_stats_t ms;
         aw_collect_mem_stats(app, &ms);
         sb_doc_head(&sb, "about:memory");
-        sb_puts(&sb, "<h1>AmigaWeb 2.0 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
+        sb_puts(&sb, "<h1>AmigaWeb 2.1 Memory &amp; Speed Inspector</h1><div class=\"card\"><table>");
         sb_puts(&sb, "<tr><th>Metric</th><th>Current</th><th>Notes</th></tr>");
         char row[320];
         snprintf(row, sizeof(row), "<tr><td>aw_app_t struct</td><td>%lu B</td><td>Baseline: 8,353,032 B | Frame: %ums | Blit: %ums</td></tr>",
@@ -675,7 +675,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
                  (unsigned long)ms.http_cache_bytes, (unsigned long)(app ? app->http_cache_budget : AW_HTTP_CACHE_DEF),
                  ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.rad_hits, ms.http_misses, ms.http_evictions);
         sb_puts(&sb, row);
-        snprintf(row, sizeof(row), "<tr><td>FreeType glyph cache</td><td>%lu / 98304 B</td><td>2-way 512 slots UTF-8 | hits=%u, misses=%u (no hinting)</td></tr>",
+        snprintf(row, sizeof(row), "<tr><td>FreeType glyph cache</td><td>%lu / 262144 B</td><td>ASCII direct + 2-way 512 slots UTF-8 | hits=%u, misses=%u (no hinting)</td></tr>",
                  (unsigned long)ms.glyph_cache_bytes, ms.glyph_hits, ms.glyph_misses);
         sb_puts(&sb, row);
         snprintf(row, sizeof(row), "<tr><td>TLS CA bundle</td><td>%s</td><td>22-root ca-fast.crt (~31 KiB) w/ full 121-root fallback</td></tr>",
@@ -695,7 +695,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
 
     if (page && strcasecmp(page, "plugins") == 0) {
         sb_doc_head(&sb, "about:plugins");
-        sb_puts(&sb, "<h1>AmigaWeb 2.0 Plugins, DataTypes &amp; Volumes</h1>");
+        sb_puts(&sb, "<h1>AmigaWeb 2.1 Plugins, DataTypes &amp; Volumes</h1>");
         sb_puts(&sb, "<h2>AMPL OS Plugins (SYS:Plugins/)</h2><table><tr><th>Plugin</th><th>Kind</th><th>Command</th><th>Version</th></tr>");
         DIR *dp = opendir("/sys/Plugins");
         int pcnt = 0;
@@ -746,7 +746,7 @@ char *aw_about_page_html(aw_app_t *app, const char *page) {
     sb_doc_head(&sb, "about:apps");
     sb_puts(&sb, "<h1>AmigaWork Suite &amp; Web Apps</h1>");
     sb_puts(&sb, "<table><tr><th>Application</th><th>Binary / Scheme</th><th>Role</th></tr>");
-    sb_puts(&sb, "<tr><td>AmigaWeb 2.0</td><td>/usr/bin/amigaweb</td><td>Modern icon toolbar, menus, favourites, downloads, search, save, print, TLS 1.3</td></tr>");
+    sb_puts(&sb, "<tr><td>AmigaWeb 2.1</td><td>/usr/bin/amigaweb</td><td>toolbar.library v47.1 menus &amp; docked icon toolbar, find bar, scrollbar drag, TLS 1.3</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaWebIRC</td><td>irc:// / ircs://</td><td>IRC client with mbedTLS 3.6.2 &amp; Workbench GUI</td></tr>");
     sb_puts(&sb, "<tr><td>AmiTelnet</td><td>telnet://</td><td>Telnet client with IAC, NAWS, ANSI &amp; Workbench GUI</td></tr>");
     sb_puts(&sb, "<tr><td>AmigaFTP60</td><td>ftp://</td><td>C++17 FTP client/server with dual-pane Workbench GUI</td></tr>");

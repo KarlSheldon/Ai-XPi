@@ -23,6 +23,7 @@ extern void RectFill(struct RastPort *rp, LONG x0, LONG y0, LONG x1, LONG y1);
 extern void BltBitMapRastPort(const struct BitMap *srcBM, LONG xSrc, LONG ySrc,
                               struct RastPort *destRP, LONG xDest, LONG yDest,
                               LONG xSize, LONG ySize, ULONG minterm);
+extern ULONG gfx_pen_to_argb(const struct RastPort *rp, ULONG pen);
 
 #ifdef PFS3_FREESTANDING
 extern void  pv_w32(ULONG addr, ULONG val);
@@ -427,7 +428,10 @@ void InitMasks(APTR vSprite) {
         for (ULONG r = 0; r < hh; r++) {
             for (ULONG c = 0; c < wp; c++) {
                 ULONG p = px[r * wp + c];
-                if ((p & 0xFF000000U) != 0U || (p & 0x00FFFFFFU) != 0U) {
+                BOOL solid = (vs->Flags & VSF_ALPHA_BLEND)
+                             ? ((p & 0xFF000000U) != 0U)
+                             : ((p & 0xFF000000U) != 0U || (p & 0x00FFFFFFU) != 0U);
+                if (solid) {
                     vs->CollMask[r * ww + (c >> 4)] |= (WORD)(0x8000U >> (c & 15U));
                 }
             }
@@ -759,7 +763,7 @@ void SortGList(struct RastPort *rp) {
     gi->gelTail->ClearPath   = arr[n - 1];
 }
 
-static void draw_vsprite_pixels(struct VSprite *vs, struct RastPort *rp,
+static void draw_vsprite_pixels(struct VSprite *vs, struct RastPort *rp, struct ViewPort *vp,
                                 BOOL *has_d, LONG *dx0, LONG *dy0, LONG *dx1, LONG *dy1) {
     struct BitMap *bm = rp->BitMap;
     LONG wp = (LONG)vs_pixel_w(vs);
@@ -784,6 +788,26 @@ static void draw_vsprite_pixels(struct VSprite *vs, struct RastPort *rp,
         const ULONG *src = (const ULONG *)vs->ImageData;
         if (is_rtg) {
             LONG bw = (LONG)bm->bm_Width, bh = (LONG)bm->bm_Height;
+            BOOL strict_alpha = (vs->Flags & VSF_ALPHA_BLEND) != 0;
+            /* Fast paravirt blit when unmasked, fully inside bounds, and not strict alpha */
+            if (!mask && !strict_alpha && ox >= 0 && oy >= 0 && ox + wp <= bw && oy + hp <= bh &&
+                wp * hp >= 256) {
+                BOOL all_opaque = TRUE;
+                ULONG np = (ULONG)wp * (ULONG)hp;
+                for (ULONG i = 0; i < np; i++) {
+                    if (((src[i] >> 24) & 0xFFU) != 0xFFU) { all_opaque = FALSE; break; }
+                }
+                if (all_opaque) {
+                    if (gfx_pv_blit_argb(src, (ULONG)wp, 0, 0, bm->bm_ARGB, bm->bm_Stride, ox, oy, wp, hp, 0U, 0U)) {
+                        return;
+                    }
+                    for (LONG r = 0; r < hp; r++) {
+                        wb_memcpy(bm->bm_ARGB + (ULONG)(oy + r) * bm->bm_Stride + (ULONG)ox,
+                                  src + (ULONG)r * (ULONG)wp, (ULONG)wp * 4U);
+                    }
+                    return;
+                }
+            }
             for (LONG r = 0; r < hp; r++) {
                 LONG dy = oy + r;
                 if (dy < 0 || dy >= bh) continue;
@@ -796,8 +820,18 @@ static void draw_vsprite_pixels(struct VSprite *vs, struct RastPort *rp,
                         continue;
                     }
                     ULONG sp = srow[c];
-                    if ((sp & 0xFF000000U) != 0U || (sp & 0x00FFFFFFU) != 0U) {
+                    ULONG a = (sp >> 24) & 0xFFU;
+                    if (a == 255U) {
                         drow[dx] = sp;
+                    } else if (a > 0U) {
+                        ULONG dp = drow[dx];
+                        ULONG inv = 255U - a;
+                        ULONG rr = (((sp >> 16) & 255U) * a + ((dp >> 16) & 255U) * inv + 127U) >> 8;
+                        ULONG gg = (((sp >> 8)  & 255U) * a + ((dp >> 8)  & 255U) * inv + 127U) >> 8;
+                        ULONG bb = ((sp & 255U)         * a + (dp & 255U)         * inv + 127U) >> 8;
+                        drow[dx] = 0xFF000000U | (rr << 16) | (gg << 8) | bb;
+                    } else if (!strict_alpha && (sp & 0x00FFFFFFU) != 0U) {
+                        drow[dx] = sp | 0xFF000000U;
                     }
                 }
             }
@@ -811,12 +845,56 @@ static void draw_vsprite_pixels(struct VSprite *vs, struct RastPort *rp,
     if (depth > 8U) depth = 8U;
     UBYTE pick  = vs->PlanePick ? (UBYTE)vs->PlanePick : 0xFFU;
     UBYTE onoff = (UBYTE)vs->PlaneOnOff;
-    UBYTE old_fg = rp->FgPen;
-    UBYTE old_dm = rp->DrawMode;
-    rp->DrawMode = JAM1;
     const UWORD *src = (const UWORD *)vs->ImageData;
+
+    if (is_rtg) {
+        /* Fast direct ARGB32 scanline blitter using ViewPort->ColorMap / RastPort->ColorMap LUT */
+        const struct ColorMap *cm = (vp && vp->ColorMap) ? vp->ColorMap : rp->ColorMap;
+        ULONG lut[256];
+        ULONG nlut = onoff ? 256U : ((depth >= 8U) ? 256U : (1UL << depth));
+        if (nlut > 256U) nlut = 256U;
+        for (ULONG i = 0; i < nlut; i++) {
+            if (cm && cm->ColorTable && i < (ULONG)cm->Count) lut[i] = cm->ColorTable[i] | 0xFF000000U;
+            else lut[i] = gfx_pen_to_argb(rp, i) | 0xFF000000U;
+        }
+        LONG bw = (LONG)bm->bm_Width, bh = (LONG)bm->bm_Height;
+        for (LONG r = 0; r < hp; r++) {
+            LONG dy = oy + r;
+            if (dy < 0 || dy >= bh) continue;
+            ULONG *drow = bm->bm_ARGB + (ULONG)dy * bm->bm_Stride;
+            for (LONG c = 0; c < wp; c++) {
+                LONG dx = ox + c;
+                if (dx < 0 || dx >= bw) continue;
+                ULONG wi = (ULONG)r * ww + ((ULONG)c >> 4);
+                UWORD bit = (UWORD)(0x8000U >> ((ULONG)c & 15U));
+                if (mask && !(mask[wi] & (WORD)bit)) continue;
+                ULONG pen = 0;
+                ULONG src_pl = 0;
+                for (ULONG pl = 0; pl < 8U; pl++) {
+                    if (pick & (1U << pl)) {
+                        if (src_pl < depth && (src[src_pl * plane_words + wi] & bit)) pen |= (1UL << pl);
+                        src_pl++;
+                    } else if (onoff & (1U << pl)) {
+                        pen |= (1UL << pl);
+                    }
+                }
+                if (mask || pen != 0U) {
+                    drow[dx] = lut[pen & 0xFFU];
+                }
+            }
+        }
+        return;
+    }
+
+    /* Direct planar destination cookie-cut (avoids per-pixel SetAPen/WritePixel) */
+    ULONG ddepth = (bm->Depth > 8U) ? 8U : (ULONG)bm->Depth;
+    LONG bpw = (LONG)bm->BytesPerRow * 8;
     for (LONG r = 0; r < hp; r++) {
+        LONG dy = oy + r;
+        if (dy < 0 || dy >= (LONG)bm->Rows) continue;
         for (LONG c = 0; c < wp; c++) {
+            LONG dx = ox + c;
+            if (dx < 0 || dx >= bpw) continue;
             ULONG wi = (ULONG)r * ww + ((ULONG)c >> 4);
             UWORD bit = (UWORD)(0x8000U >> ((ULONG)c & 15U));
             if (mask && !(mask[wi] & (WORD)bit)) continue;
@@ -830,18 +908,20 @@ static void draw_vsprite_pixels(struct VSprite *vs, struct RastPort *rp,
                     pen |= (1UL << pl);
                 }
             }
-            if (mask || pen != 0U) {
-                SetAPen(rp, pen);
-                WritePixel(rp, vs->X + c, vs->Y + r);
+            if (!mask && pen == 0U) continue;
+            ULONG doff = (ULONG)dy * (ULONG)bm->BytesPerRow + ((ULONG)dx >> 3);
+            UBYTE dmsk = (UBYTE)(0x80U >> ((ULONG)dx & 7U));
+            for (ULONG dp = 0; dp < ddepth; dp++) {
+                UBYTE *dpl = bm->Planes[dp];
+                if (!dpl || dpl == (UBYTE *)(uintptr_t)0xFFFFFFFFUL) continue;
+                if (pen & (1UL << dp)) dpl[doff] |= dmsk;
+                else dpl[doff] &= (UBYTE)~dmsk;
             }
         }
     }
-    rp->FgPen = old_fg;
-    rp->DrawMode = old_dm;
 }
 
 void DrawGList(struct RastPort *rp, struct ViewPort *vp) {
-    (void)vp;
     if (!rp || !rp->BitMap) return;
 
     if (g_legacy_mode) {
@@ -910,16 +990,22 @@ void DrawGList(struct RastPort *rp, struct ViewPort *vp) {
         struct Bob *b = v->VSBob;
         if (b) {
             if (v->Flags & SAVEBACK) bob_save_bg(b, rp);
-            draw_vsprite_pixels(v, rp, &has_d, &dx0, &dy0, &dx1, &dy1);
+            draw_vsprite_pixels(v, rp, vp, &has_d, &dx0, &dy0, &dx1, &dy1);
             b->Flags |= (WORD)BDRAWN;
         } else {
-            draw_vsprite_pixels(v, rp, &has_d, &dx0, &dy0, &dx1, &dy1);
+            draw_vsprite_pixels(v, rp, vp, &has_d, &dx0, &dy0, &dx1, &dy1);
         }
     }
 
     if (has_d && (rp->BitMap->Flags & BMF_RTG_ARGB32)) {
         gfx_invalidate_rect(dx0, dy0, dx1 - dx0, dy1 - dy0);
     }
+}
+
+static ULONG g_gels_last_coll_mask = 0;
+
+ULONG gels_get_last_collision_mask(void) {
+    return g_gels_last_coll_mask;
 }
 
 void SetCollision(ULONG num, APTR routine, APTR gelsInfo) {
@@ -971,6 +1057,7 @@ static BOOL vs_pixel_collides(const struct VSprite *a, const struct VSprite *b) 
 }
 
 void DoCollision(struct RastPort *rp) {
+    g_gels_last_coll_mask = 0;
     if (g_legacy_mode) {
         for (int i = 0; i < MAX_GELS_OBJS; i++) {
             if (!g_gels[i].used) continue;
@@ -980,8 +1067,9 @@ void DoCollision(struct RastPort *rp) {
                 if (!(a->hit_mask & b->me_mask) && !(b->hit_mask & a->me_mask)) continue;
                 int overlap = (a->x < b->x + (WORD)b->w_px) && (a->x + (WORD)a->w_px > b->x) &&
                               (a->y < b->y + (WORD)b->h_px) && (a->y + (WORD)a->h_px > b->y);
-                if (overlap && g_coll_table[1]) {
-                    g_coll_table[1]((struct VSprite *)a->obj, (struct VSprite *)b->obj);
+                if (overlap) {
+                    g_gels_last_coll_mask |= (ULONG)(a->hit_mask & b->me_mask) | (ULONG)(b->hit_mask & a->me_mask);
+                    if (g_coll_table[1]) g_coll_table[1]((struct VSprite *)a->obj, (struct VSprite *)b->obj);
                 }
             }
         }
@@ -991,7 +1079,7 @@ void DoCollision(struct RastPort *rp) {
     struct GelsInfo *gi = gels_for_rp(rp);
     if (!gi || !gi->gelHead || !gi->gelTail) return;
 
-    /* Boundary collision checks -> collHandler[0] */
+    /* Boundary collision checks -> collHandler[0] (bits 16..19 in g_gels_last_coll_mask) */
     for (struct VSprite *a = gi->gelHead->NextVSprite; a && a != gi->gelTail; a = a->NextVSprite) {
         ULONG hits = 0;
         LONG aw = (LONG)vs_pixel_w(a), ah = (LONG)vs_pixel_h(a);
@@ -999,7 +1087,10 @@ void DoCollision(struct RastPort *rp) {
         if ((LONG)a->Y + ah > (LONG)gi->bottommost)   hits |= BOTTOMHIT;
         if ((LONG)a->X < (LONG)gi->leftmost)          hits |= LEFTHIT;
         if ((LONG)a->X + aw > (LONG)gi->rightmost)    hits |= RIGHTHIT;
-        if (hits) fire_coll(gi, 0U, a, (struct VSprite *)(uintptr_t)hits);
+        if (hits) {
+            g_gels_last_coll_mask |= (hits << 16);
+            fire_coll(gi, 0U, a, (struct VSprite *)(uintptr_t)hits);
+        }
     }
 
     /* Pairwise MeMask/HitMask + pixel-accurate CollMask collision */
@@ -1009,6 +1100,7 @@ void DoCollision(struct RastPort *rp) {
                               ((UWORD)b->HitMask & (UWORD)a->MeMask));
             if (!m) continue;
             if (!vs_pixel_collides(a, b)) continue;
+            g_gels_last_coll_mask |= (ULONG)m;
             BOOL fired = FALSE;
             for (ULONG bit = 1U; bit < 16U; bit++) {
                 if (m & (UWORD)(1U << bit)) {

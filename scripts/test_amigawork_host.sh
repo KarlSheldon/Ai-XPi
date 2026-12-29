@@ -309,7 +309,7 @@ int main(void) {
     free(h6);
 
     char *h7 = aw_about_page_html(&app, "memory");
-    assert(h7 && strstr(h7, "Bounded HTTP / RAD cache") && strstr(h7, "FreeType glyph cache") && strstr(h7, "98304 B") && strstr(h7, "ca-fast.crt") && strstr(h7, "68060 / HighMem / RAD:"));
+    assert(h7 && strstr(h7, "Bounded HTTP / RAD cache") && strstr(h7, "FreeType glyph cache") && strstr(h7, "262144 B") && strstr(h7, "ca-fast.crt") && strstr(h7, "68060 / HighMem / RAD:"));
     free(h7);
 
     puts("[AW-HOST] aw_doc_formats (MD/JSON/CSV/FTP/DT/about:plugins/about:memory) PASS");

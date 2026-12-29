@@ -26,6 +26,8 @@ static sm_ctx_t *get_sm(void) {
 struct Library *aglu_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 3;
+    lib->lib_Revision = 1;
     g_agl_base = NULL;
     g_sm = NULL;
     return lib;
@@ -151,9 +153,54 @@ void c_gluDisk(APTR q, double innerR, double outerR, LONG slices, LONG loops) {
     }
 }
 
+void c_gluLookAt(double ex, double ey, double ez,
+                 double cx, double cy, double cz,
+                 double ux, double uy, double uz) {
+    sm_ctx_t *sm = get_sm();
+    if (!sm || !sm->fn_mult_matrix) return;
+    float fx = (float)(cx - ex), fy = (float)(cy - ey), fz = (float)(cz - ez);
+    float fl = sm_sqrt(fx*fx + fy*fy + fz*fz);
+    if (fl < 1e-6f) return;
+    fx /= fl; fy /= fl; fz /= fl;
+    float sx = fy * (float)uz - fz * (float)uy;
+    float sy = fz * (float)ux - fx * (float)uz;
+    float sz = fx * (float)uy - fy * (float)ux;
+    float sl = sm_sqrt(sx*sx + sy*sy + sz*sz);
+    if (sl < 1e-6f) return;
+    sx /= sl; sy /= sl; sz /= sl;
+    float upx = sy * fz - sz * fy;
+    float upy = sz * fx - sx * fz;
+    float upz = sx * fy - sy * fx;
+    float m[16];
+    m[0] = sx;  m[4] = sy;  m[8]  = sz;  m[12] = -(sx*(float)ex + sy*(float)ey + sz*(float)ez);
+    m[1] = upx; m[5] = upy; m[9]  = upz; m[13] = -(upx*(float)ex + upy*(float)ey + upz*(float)ez);
+    m[2] = -fx; m[6] = -fy; m[10] = -fz; m[14] =  (fx*(float)ex + fy*(float)ey + fz*(float)ez);
+    m[3] = 0.0f; m[7] = 0.0f; m[11] = 0.0f; m[15] = 1.0f;
+    sm->fn_mult_matrix(m);
+}
+
+void c_gluOrtho2D(double left, double right, double bottom, double top) {
+    sm_ctx_t *sm = get_sm();
+    if (!sm || !sm->fn_ortho) return;
+    sm->fn_ortho(left, right, bottom, top, -1.0, 1.0);
+}
+
+#define LVO_FP9(sname, cfn) \
+    extern void sname(void); \
+    __asm__(".section .text, \"ax\", @progbits\n.global " #sname "\n" #sname ":\n" \
+            "movem.l %d2-%d7/%a2-%a6,-(%sp)\nfmovem.x %fp2-%fp7,-(%sp)\n" \
+            "move.l 124(%sp),-(%sp)\nmove.l 124(%sp),-(%sp)\n" \
+            "fmove.d %fp7,-(%sp)\nfmove.d %fp6,-(%sp)\nfmove.d %fp5,-(%sp)\n" \
+            "fmove.d %fp4,-(%sp)\nfmove.d %fp3,-(%sp)\nfmove.d %fp2,-(%sp)\n" \
+            "fmove.d %fp1,-(%sp)\nfmove.d %fp0,-(%sp)\n" \
+            "jsr " #cfn "\nlea 72(%sp),%sp\n" \
+            "fmovem.x (%sp)+,%fp2-%fp7\nmovem.l (%sp)+,%d2-%d7/%a2-%a6\nrts\n");
+
 AMINET_LIB_BASE_STUBS(aglu, aglu_init)
 LVO_FN0(_aglu_noop, c_gluNoop)
 LVO_FN1(_aglu_reg,  c_registerGLU, "%a0")
+LVO_FP9(_aglu_look, c_gluLookAt)
+LVO_FP4(_aglu_ort2, c_gluOrtho2D)
 LVO_FP4(_aglu_pers, c_gluPerspective)
 LVO_FN0(_aglu_newq, c_gluNewQuadric)
 LVO_FN1(_aglu_delq, c_gluDeleteQuadric, "%a0")
@@ -169,8 +216,8 @@ LVO_A0_FP2_D0_D1(_aglu_dsk, c_gluDisk)
 static const ULONG g_aglu_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_aglu_open_entry, (ULONG)_aglu_close_entry, (ULONG)_aglu_expunge_entry, (ULONG)_aglu_extfunc_entry,
     (ULONG)_aglu_reg,  /* idx 0:  -30 registerGLU */
-    (ULONG)_aglu_noop, /* idx 1:  -36 gluLookAt */
-    (ULONG)_aglu_noop, /* idx 2:  -42 */
+    (ULONG)_aglu_look, /* idx 1:  -36 gluLookAt */
+    (ULONG)_aglu_ort2, /* idx 2:  -42 gluOrtho2D */
     (ULONG)_aglu_pers, /* idx 3:  -48 gluPerspective */
     (ULONG)_aglu_noop, (ULONG)_aglu_noop, (ULONG)_aglu_noop, (ULONG)_aglu_noop, /* -54..-72 */
     (ULONG)_aglu_noop, (ULONG)_aglu_noop, (ULONG)_aglu_noop, /* -78..-90 */

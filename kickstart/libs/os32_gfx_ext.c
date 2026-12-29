@@ -405,7 +405,10 @@ BOOL AndRegionRegion(const struct Region *srcRegion, struct Region *destRegion) 
 }
 
 /* ==================== View / ViewPort / Copper / DBuf ==================== */
+#ifndef PFS3_FREESTANDING
 static ULONG g_vbeam_counter = 0;
+#endif
+void FreeCopList(APTR copList);
 
 void InitView(APTR view) {
     if (view) wb_memset(view, 0, 18);
@@ -415,53 +418,125 @@ void InitVPort(struct ViewPort *vp) {
     if (vp) wb_memset(vp, 0, sizeof(*vp));
 }
 
-ULONG MakeVPort(APTR view, struct ViewPort *vp) {
-    (void)view; (void)vp;
-    return 0; /* MVP_OK */
-}
-
-ULONG MrgCop(APTR view) {
-    (void)view;
-    return 0; /* MCOP_OK */
-}
-
-void LoadView(APTR view) {
-    (void)view;
-}
-
-void ScrollVPort(struct ViewPort *vp) {
-    (void)vp;
-}
+/* MakeVPort, MrgCop, LoadView, ScrollVPort moved to m68k_kernel/gui/gfx_screen_sprite_engine.c (.text) */
 
 LONG VBeamPos(void) {
+#ifdef PFS3_FREESTANDING
+    UWORD vposr  = *(volatile UWORD *)(uintptr_t)0x00DFF004U;
+    UWORD vhposr = *(volatile UWORD *)(uintptr_t)0x00DFF006U;
+    return (LONG)(((ULONG)(vposr & 1U) << 8) | (ULONG)((vhposr >> 8) & 0xFFU));
+#else
     g_vbeam_counter = (g_vbeam_counter + 17U) % 312U;
     return (LONG)g_vbeam_counter;
+#endif
 }
+
+#define MAX_UCOP_SLOTS 8
+#define MAX_UCOP_PAIRS 256
+typedef struct ucop_rec {
+    APTR  ucop;
+    UWORD pairs[MAX_UCOP_PAIRS * 2];
+    ULONG count;
+} ucop_rec_t;
+static ucop_rec_t g_ucop_pool[MAX_UCOP_SLOTS];
+
+static ucop_rec_t *ucop_find(APTR copList, BOOL create) {
+    if (!copList) return NULL;
+    for (int i = 0; i < MAX_UCOP_SLOTS; i++) {
+        if (g_ucop_pool[i].ucop == copList) return &g_ucop_pool[i];
+    }
+    if (!create) return NULL;
+    for (int i = 0; i < MAX_UCOP_SLOTS; i++) {
+        if (!g_ucop_pool[i].ucop) {
+            g_ucop_pool[i].ucop = copList;
+            g_ucop_pool[i].count = 0U;
+            return &g_ucop_pool[i];
+        }
+    }
+    return NULL;
+}
+
+const UWORD *gfx_ucoplist_get_words(APTR ucop, ULONG *out_pairs) {
+    ucop_rec_t *r = ucop_find(ucop, FALSE);
+    if (!r || r->count == 0U) {
+        if (out_pairs) *out_pairs = 0U;
+        return NULL;
+    }
+    if (out_pairs) *out_pairs = r->count;
+    return r->pairs;
+}
+
+#ifdef PFS3_FREESTANDING
+void gfx_sync_view_to_chipset(APTR view) {
+    ULONG ctl = pv_r32(KPV_CHIPSET_BASE + KPV_CS_CTL);
+    if (!view) {
+        pv_w32(KPV_CHIPSET_BASE + KPV_CS_CTL, ctl | 1U);
+        return;
+    }
+    pv_w32(KPV_CHIPSET_BASE + KPV_CS_CTL, ctl & ~1U);
+    struct View *vx = (struct View *)view;
+    for (struct ViewPort *vp = vx->ViewPort; vp; vp = vp->Next) {
+        ULONG np = 0U;
+        const UWORD *w = gfx_ucoplist_get_words(vp->UCopIns, &np);
+        if (w && np > 0U) {
+            pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, k68_pv_buf_to_pa(w));
+            pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG1, np);
+            pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 5U);
+            break;
+        }
+    }
+}
+#endif
 
 void FreeVPortCopLists(struct ViewPort *vp) {
     if (!vp) return;
     vp->DspIns = NULL;
     vp->SprIns = NULL;
     vp->ClrIns = NULL;
+    if (vp->UCopIns) { FreeCopList(vp->UCopIns); vp->UCopIns = NULL; }
 }
 
-void FreeCopList(APTR copList) { (void)copList; }
-void FreeCprList(APTR cprList) { (void)cprList; }
+void FreeCopList(APTR copList) {
+    ucop_rec_t *r = ucop_find(copList, FALSE);
+    if (r) { r->ucop = NULL; r->count = 0U; }
+}
+
+void FreeCprList(APTR cprList) {
+    FreeCopList(cprList);
+}
 
 APTR UCopperListInit(APTR uCopList, WORD n) {
     (void)n;
-    if (uCopList) wb_memset(uCopList, 0, 16);
+    if (uCopList) {
+        wb_memset(uCopList, 0, 16);
+        ucop_rec_t *r = ucop_find(uCopList, TRUE);
+        if (r) r->count = 0U;
+    }
     return uCopList;
 }
 
 void CBump(APTR copList) { (void)copList; }
-void CMove(APTR copList, APTR destination, LONG data) { (void)copList; (void)destination; (void)data; }
-void CWait(APTR copList, LONG v, LONG h) { (void)copList; (void)v; (void)h; }
 
-ULONG VideoControl(struct ColorMap *cm, struct TagItem *tags) {
-    (void)cm; (void)tags;
-    return 0;
+void CMove(APTR copList, APTR destination, LONG data) {
+    ucop_rec_t *r = ucop_find(copList, TRUE);
+    if (!r || r->count >= MAX_UCOP_PAIRS) return;
+    ULONG addr = (ULONG)(uintptr_t)destination;
+    UWORD reg = (UWORD)(addr & 0x01FEU);
+    r->pairs[r->count * 2U + 0U] = reg;
+    r->pairs[r->count * 2U + 1U] = (UWORD)(data & 0xFFFFU);
+    r->count++;
 }
+
+void CWait(APTR copList, LONG v, LONG h) {
+    ucop_rec_t *r = ucop_find(copList, TRUE);
+    if (!r || r->count >= MAX_UCOP_PAIRS) return;
+    UWORD ir1 = (UWORD)(((ULONG)(v & 0xFFL) << 8) | (ULONG)(h & 0xFEL) | 1U);
+    r->pairs[r->count * 2U + 0U] = ir1;
+    r->pairs[r->count * 2U + 1U] = 0xFFFEU;
+    r->count++;
+}
+
+/* VideoControl moved to m68k_kernel/gui/gfx_screen_sprite_engine.c (.text) */
 
 WORD CalcIVG(APTR view, struct ViewPort *vp) {
     (void)view; (void)vp;
@@ -482,18 +557,7 @@ ULONG CoerceMode(struct ViewPort *vp, ULONG monitorid, ULONG flags) {
     return monitorid;
 }
 
-void ChangeVPBitMap(struct ViewPort *vp, struct BitMap *bm, APTR dbi) {
-    (void)vp; (void)bm; (void)dbi;
-}
-
-APTR AllocDBufInfo(struct ViewPort *vp) {
-    (void)vp;
-    return wb_zalloc(64);
-}
-
-void FreeDBufInfo(APTR dbi) {
-    if (dbi) wb_free(dbi);
-}
+/* ChangeVPBitMap, AllocDBufInfo, FreeDBufInfo moved to m68k_kernel/gui/gfx_screen_sprite_engine.c (.text) */
 
 void SyncSBitMap(struct Layer *layer) { (void)layer; }
 void CopySBitMap(struct Layer *layer) { (void)layer; }
@@ -550,324 +614,331 @@ static void exec_bltnode(APTR blit) {
 void QBlit(APTR blit) { exec_bltnode(blit); }
 void QBSBlit(APTR blit) { exec_bltnode(blit); }
 
-/* ==================== Real Sprite (0..7 + Ext 8..31) & GELs Engine ==================== */
-#define MAX_SPRITE_SLOTS 32
-#define SPR_MAX_PIX_SAVE (128U * 128U)
+/* Sprite engine (GetSprite, FreeSprite, ChangeSprite, MoveSprite,
+ * AllocSpriteDataA, FreeSpriteData, GetExtSpriteA, ChangeExtSpriteA,
+ * gfx_*_sprites_*) moved to m68k_kernel/gui/gfx_screen_sprite_engine.c (.text).
+ * GELs / BOBs / AnimOb engine moved to m68k_kernel/gui/gels_bobs_engine.c (.text). */
 
-typedef struct sprite_slot {
-    BOOL    used;
-    BOOL    active;
-    WORD    num;
-    WORD    x, y;
-    UWORD   w, h;
-    UBYTE   depth;       /* 2 = classic 4-col, 4 = attached 16-col, 32 = RTG ARGB */
-    UBYTE   pad;
-    UWORD  *data;        /* classic Amiga posctldata words if owned or referenced */
-    ULONG  *argb;        /* owned decoded ARGB pixel cache (w * h) */
-    ULONG   palette[16];
-    /* Non-destructive compositor save state */
-    BOOL    saved;
-    WORD    save_x, save_y;
-    UWORD   save_w, save_h;
-    ULONG  *save_buf;
-} sprite_slot_t;
+/* ==================== Syscall Scene Controller (SYS_AMIGA_LVO op 40) ==================== */
+#include "graphics/gels.h"
+#include "intuition/intuition.h"
 
-typedef struct spr_data_hdr {
-    ULONG  magic;        /* 'SPRD' */
-    UWORD  w, h;
-    UBYTE  depth;
-    UBYTE  pad[3];
+extern LONG gfx_sprite_scene_op(LONG subop, IPTR a1, IPTR a2, IPTR a3);
+extern void gfx_scene_recomposite_now(void);
+extern ULONG gels_get_last_collision_mask(void);
+#ifdef PFS3_FREESTANDING
+extern struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagItem *tags);
+extern BOOL CloseScreen(struct Screen *s);
+extern void ScreenDepth(struct Screen *scr, ULONG flags, APTR reserved);
+extern void ScreenPosition(struct Screen *scr, ULONG flags, LONG x1, LONG y1, LONG x2, LONG y2);
+extern struct Screen *intuition_get_wb_screen(void);
+#endif
+
+#define MAX_SCENE_SCREENS 16
+#define MAX_SCENE_BOBS    32
+
+typedef struct sc_scr_open { WORD left, top; UWORD w, h, depth, flags; ULONG display_id; char title[64]; } sc_scr_open_t;
+typedef struct sc_scr_info { LONG handle; WORD left, top; UWORD w, h, depth; WORD z_order; ULONG display_id, mode_flags; char title[64]; } sc_scr_info_t;
+typedef struct sc_scr_blit { LONG handle; WORD x, y; UWORD w, h, fmt, pad; ULONG src_ptr; } sc_scr_blit_t;
+typedef struct sc_scr_pal  { LONG handle; UWORD start_pen, count; ULONG argb_ptr; } sc_scr_pal_t;
+typedef struct sc_spr_alloc_e { WORD req_num; UWORD w, h, depth; ULONG flags; LONG screen_handle; } sc_spr_alloc_e_t;
+typedef struct sc_spr_mov_e   { LONG slot; WORD x, y, z_priority; UBYTE x_rep, y_rep; LONG screen_handle; } sc_spr_mov_e_t;
+typedef struct sc_bob_create { LONG screen_handle; UWORD w, h, depth, me_mask, hit_mask; WORD z_order; UWORD pad; ULONG flags; } sc_bob_create_t;
+typedef struct sc_bob_update { LONG handle; WORD x, y, z_order; UWORD me_mask, hit_mask, visible; } sc_bob_update_t;
+
+typedef struct scene_bob_slot {
+    BOOL used, visible;
+    WORD z_order;
+    LONG screen_handle;
+    struct RastPort *rp;
+    struct ViewPort *vp;
+    struct Bob bob;
+    struct VSprite vs;
     ULONG *argb;
-} spr_data_hdr_t;
+} scene_bob_slot_t;
 
-static ULONG         g_sprite_mask = 0;
-static sprite_slot_t g_sprites[MAX_SPRITE_SLOTS];
-static ULONG         g_default_spr_pal[16] = {
-    0x00000000U, 0xFFFF4444U, 0xFF111111U, 0xFFFFEEAAU,
-    0xFF44AAFFU, 0xFF44FF88U, 0xFFFFAA00U, 0xFFCCCCCCU,
-    0xFF222244U, 0xFFAA44FFU, 0xFF00DDDDU, 0xFFFFFF44U,
-    0xFFFF66CCU, 0xFF88FF44U, 0xFF6688FFU, 0xFFFFFFFFU,
-};
+static struct Screen   *g_scene_screens[MAX_SCENE_SCREENS];
+#ifdef PFS3_FREESTANDING
+static char             g_scene_titles[MAX_SCENE_SCREENS][64];
+#endif
+static scene_bob_slot_t g_scene_bobs[MAX_SCENE_BOBS];
+static struct GelsInfo  g_scene_gi;
+static struct VSprite   g_scene_head_vs, g_scene_tail_vs;
+static struct collTable g_scene_coll;
+static BOOL             g_scene_gi_ready = FALSE;
 
-static WORD spr_rd_be16(const UWORD *p) { return (WORD)(*p); }
-
-static void spr_decode_classic(sprite_slot_t *sl, const UWORD *words) {
-    if (!sl || !words) return;
-    UWORD h = sl->h ? sl->h : 16U;
-    if (h > 64U) h = 64U;
-    sl->w = 16U;
-    sl->h = h;
-    sl->depth = 2U;
-    ULONG npix = (ULONG)sl->w * (ULONG)sl->h;
-    if (sl->argb) { wb_free(sl->argb); sl->argb = NULL; }
-    sl->argb = (ULONG *)wb_zalloc(npix * 4U);
-    if (!sl->argb) return;
-    for (UWORD row = 0; row < h; row++) {
-        UWORD p0 = (UWORD)spr_rd_be16(words + 2U + row * 2U);
-        UWORD p1 = (UWORD)spr_rd_be16(words + 3U + row * 2U);
-        for (UWORD col = 0; col < 16U; col++) {
-            UWORD bit = (UWORD)(0x8000U >> col);
-            ULONG ci = ((p0 & bit) ? 1U : 0U) | ((p1 & bit) ? 2U : 0U);
-            sl->argb[(ULONG)row * 16U + col] = ci ? (sl->palette[ci] | 0xFF000000U) : 0x00000000U;
-        }
-    }
+static struct Screen *scene_get_screen(LONG handle) {
+    if (handle > 0 && handle < MAX_SCENE_SCREENS) return g_scene_screens[handle];
+#ifdef PFS3_FREESTANDING
+    if (handle == 0) return intuition_get_wb_screen();
+#endif
+    return NULL;
 }
 
-BOOL gfx_has_active_sprites(void) {
-    for (int i = 0; i < MAX_SPRITE_SLOTS; i++) {
-        if (g_sprites[i].used && g_sprites[i].active && g_sprites[i].argb) return TRUE;
+static void scene_ensure_gels(struct RastPort *rp) {
+    if (!g_scene_gi_ready) {
+        wb_memset(&g_scene_gi, 0, sizeof(g_scene_gi));
+        wb_memset(&g_scene_coll, 0, sizeof(g_scene_coll));
+        g_scene_gi.collHandler = &g_scene_coll;
+        g_scene_gi.rightmost = 1024; g_scene_gi.bottommost = 768;
+        InitGels(&g_scene_head_vs, &g_scene_tail_vs, &g_scene_gi);
+        g_scene_gi_ready = TRUE;
     }
-    return FALSE;
+    if (rp) rp->GelsInfo = &g_scene_gi;
 }
 
-void gfx_composite_sprites_before_present(struct BitMap *scr_bm) {
-    if (!scr_bm || !scr_bm->bm_ARGB) return;
-    LONG sw = (LONG)scr_bm->bm_Width, sh = (LONG)scr_bm->bm_Height;
-    ULONG st = scr_bm->bm_Stride;
-    for (int i = 0; i < MAX_SPRITE_SLOTS; i++) {
-        sprite_slot_t *sl = &g_sprites[i];
-        sl->saved = FALSE;
-        if (!sl->used || !sl->active || !sl->argb || sl->w == 0 || sl->h == 0) continue;
-        LONG x0 = sl->x < 0 ? 0 : (LONG)sl->x;
-        LONG y0 = sl->y < 0 ? 0 : (LONG)sl->y;
-        LONG x1 = (LONG)sl->x + (LONG)sl->w;
-        LONG y1 = (LONG)sl->y + (LONG)sl->h;
-        if (x1 > sw) x1 = sw;
-        if (y1 > sh) y1 = sh;
-        if (x1 <= x0 || y1 <= y0) continue;
-        UWORD cw = (UWORD)(x1 - x0), ch = (UWORD)(y1 - y0);
-        ULONG need = (ULONG)cw * (ULONG)ch;
-        if (need > SPR_MAX_PIX_SAVE) continue;
-        if (!sl->save_buf) sl->save_buf = (ULONG *)wb_malloc(need * 4U);
-        else if (need > (ULONG)sl->save_w * (ULONG)sl->save_h) {
-            wb_free(sl->save_buf);
-            sl->save_buf = (ULONG *)wb_malloc(need * 4U);
+LONG gfx_scene_ctl(LONG subop, IPTR a1, IPTR a2, IPTR a3) {
+    if (subop >= 10 && subop <= 15) {
+        IPTR vp_ptr = 0;
+        if (subop == 10 && a1) {
+            const sc_spr_alloc_e_t *r = (const sc_spr_alloc_e_t *)a1;
+            struct Screen *s = (r->screen_handle > 0) ? scene_get_screen(r->screen_handle) : NULL;
+            vp_ptr = s ? (IPTR)&s->ViewPort : 0;
+        } else if (subop == 13 && a1) {
+            const sc_spr_mov_e_t *r = (const sc_spr_mov_e_t *)a1;
+            struct Screen *s = (r->screen_handle > 0) ? scene_get_screen(r->screen_handle) : NULL;
+            vp_ptr = s ? (IPTR)&s->ViewPort : 0;
         }
-        if (!sl->save_buf) continue;
-        sl->save_x = (WORD)x0; sl->save_y = (WORD)y0;
-        sl->save_w = cw; sl->save_h = ch;
-        sl->saved = TRUE;
-        for (LONG py = y0; py < y1; py++) {
-            ULONG *drow = scr_bm->bm_ARGB + (ULONG)py * st + (ULONG)x0;
-            ULONG *srow = sl->save_buf + (ULONG)(py - y0) * cw;
-            const ULONG *pix = sl->argb + (ULONG)(py - sl->y) * sl->w + (ULONG)(x0 - sl->x);
-            for (LONG c = 0; c < (LONG)cw; c++) {
-                srow[c] = drow[c];
-                ULONG sp = pix[c];
-                ULONG a = (sp >> 24) & 0xFFU;
-                if (a == 255U) {
-                    drow[c] = sp;
-                } else if (a > 0U) {
-                    ULONG dp = drow[c];
-                    ULONG inv = 256U - a;
-                    ULONG r = (((sp >> 16) & 255U) * a + ((dp >> 16) & 255U) * inv) >> 8;
-                    ULONG g = (((sp >> 8) & 255U) * a + ((dp >> 8) & 255U) * inv) >> 8;
-                    ULONG b = ((sp & 255U) * a + (dp & 255U) * inv) >> 8;
-                    drow[c] = 0xFF000000U | (r << 16) | (g << 8) | b;
+        LONG rc = gfx_sprite_scene_op(subop, a1, a2, vp_ptr);
+        if (subop == 15 && rc == 0) gfx_scene_recomposite_now();
+        return rc;
+    }
+    switch (subop) {
+    case 0: { /* AMIGA_GFX_SCR_OPEN */
+#ifdef PFS3_FREESTANDING
+        const sc_scr_open_t *r = (const sc_scr_open_t *)a1;
+        if (!r) return -1;
+        int slot = -1;
+        for (int i = 1; i < MAX_SCENE_SCREENS; i++) {
+            if (!g_scene_screens[i]) { slot = i; break; }
+        }
+        if (slot < 0) return -1;
+        wb_strncpy(g_scene_titles[slot], r->title[0] ? r->title : "Ai X Mixed Screen", 63);
+        g_scene_titles[slot][63] = '\0';
+        struct TagItem tags[9]; int t = 0;
+        tags[t].ti_Tag = SA_Left;      tags[t].ti_Data = (IPTR)(LONG)r->left; t++;
+        tags[t].ti_Tag = SA_Top;       tags[t].ti_Data = (IPTR)(LONG)r->top; t++;
+        tags[t].ti_Tag = SA_Width;     tags[t].ti_Data = (IPTR)r->w; t++;
+        tags[t].ti_Tag = SA_Height;    tags[t].ti_Data = (IPTR)r->h; t++;
+        tags[t].ti_Tag = SA_Depth;     tags[t].ti_Data = (IPTR)(r->depth ? r->depth : 4U); t++;
+        tags[t].ti_Tag = SA_DisplayID; tags[t].ti_Data = (IPTR)r->display_id; t++;
+        tags[t].ti_Tag = SA_Title;     tags[t].ti_Data = (IPTR)g_scene_titles[slot]; t++;
+        if (r->flags & 1U) { tags[t].ti_Tag = SA_Behind; tags[t].ti_Data = 1; t++; }
+        tags[t].ti_Tag = TAG_DONE;     tags[t].ti_Data = 0;
+        struct Screen *s = OpenScreenTagList(NULL, tags);
+        if (!s) return -1;
+        g_scene_screens[slot] = s;
+        return (LONG)slot;
+#else
+        (void)a1; return -1;
+#endif
+    }
+    case 1: { /* SCR_CLOSE */
+#ifdef PFS3_FREESTANDING
+        LONG h = (LONG)a1;
+        if (h <= 0 || h >= MAX_SCENE_SCREENS || !g_scene_screens[h]) return -1;
+        CloseScreen(g_scene_screens[h]); g_scene_screens[h] = NULL; return 0;
+#else
+        (void)a1; return -1;
+#endif
+    }
+    case 2: { /* SCR_DEPTH */
+#ifdef PFS3_FREESTANDING
+        struct Screen *s = scene_get_screen((LONG)a1);
+        if (!s) return -1;
+        ScreenDepth(s, (ULONG)a2, NULL); return 0;
+#else
+        (void)a1; (void)a2; return -1;
+#endif
+    }
+    case 3: { /* SCR_MOVE */
+#ifdef PFS3_FREESTANDING
+        struct Screen *s = scene_get_screen((LONG)a1);
+        if (!s) return -1;
+        LONG x = (LONG)(WORD)((a2 >> 16) & 0xFFFFU);
+        LONG y = (LONG)(WORD)(a2 & 0xFFFFU);
+        ScreenPosition(s, (ULONG)a3, x, y, 0, 0); return 0;
+#else
+        (void)a1; (void)a2; (void)a3; return -1;
+#endif
+    }
+    case 4: { /* SCR_SET_PALETTE */
+        const sc_scr_pal_t *r = (const sc_scr_pal_t *)a1;
+        if (!r || !r->argb_ptr) return -1;
+        struct Screen *s = scene_get_screen(r->handle);
+        if (!s || !s->ViewPort.ColorMap || !s->ViewPort.ColorMap->ColorTable) return -1;
+        const ULONG *src = (const ULONG *)(uintptr_t)r->argb_ptr;
+        struct ColorMap *cm = s->ViewPort.ColorMap;
+        for (ULONG i = 0; i < (ULONG)r->count; i++) {
+            ULONG pen = (ULONG)r->start_pen + i;
+            if (pen < (ULONG)cm->Count) cm->ColorTable[pen] = src[i] | 0xFF000000U;
+        }
+        gfx_scene_recomposite_now();
+        return 0;
+    }
+    case 5: { /* SCR_BLIT_RECT */
+        const sc_scr_blit_t *r = (const sc_scr_blit_t *)a1;
+        if (!r || !r->src_ptr) return -1;
+        struct Screen *s = scene_get_screen(r->handle);
+        if (!s) return -1;
+        struct BitMap *bm = s->RastPort.BitMap ? s->RastPort.BitMap : s->sc_BitMapPtr;
+        if (!bm) return -1;
+        if (r->fmt == 0U && (bm->Flags & BMF_RTG_ARGB32) && bm->bm_ARGB) {
+            const ULONG *src = (const ULONG *)(uintptr_t)r->src_ptr;
+            for (UWORD row = 0; row < r->h; row++) {
+                LONG dy = (LONG)r->y + (LONG)row;
+                if (dy < 0 || dy >= (LONG)bm->bm_Height) continue;
+                for (UWORD col = 0; col < r->w; col++) {
+                    LONG dx = (LONG)r->x + (LONG)col;
+                    if (dx >= 0 && dx < (LONG)bm->bm_Width)
+                        bm->bm_ARGB[(ULONG)dy * bm->bm_Stride + (ULONG)dx] = src[(ULONG)row * r->w + col];
                 }
             }
-        }
-    }
-}
-
-static BOOL g_spr_prev_dirty = FALSE;
-static LONG g_spr_px0 = 0, g_spr_py0 = 0, g_spr_px1 = 0, g_spr_py1 = 0;
-
-BOOL gfx_get_sprite_dirty_bounds(LONG *x0, LONG *y0, LONG *x1, LONG *y1) {
-    BOOL has = g_spr_prev_dirty;
-    LONG ux0 = g_spr_px0, uy0 = g_spr_py0, ux1 = g_spr_px1, uy1 = g_spr_py1;
-    BOOL cur_has = FALSE;
-    LONG cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
-    for (int i = 0; i < MAX_SPRITE_SLOTS; i++) {
-        sprite_slot_t *sl = &g_sprites[i];
-        if (!sl->saved) continue;
-        LONG sx0 = (LONG)sl->save_x, sy0 = (LONG)sl->save_y;
-        LONG sx1 = sx0 + (LONG)sl->save_w, sy1 = sy0 + (LONG)sl->save_h;
-        if (!cur_has) { cur_has = TRUE; cx0 = sx0; cy0 = sy0; cx1 = sx1; cy1 = sy1; }
-        else {
-            if (sx0 < cx0) cx0 = sx0;
-            if (sy0 < cy0) cy0 = sy0;
-            if (sx1 > cx1) cx1 = sx1;
-            if (sy1 > cy1) cy1 = sy1;
-        }
-        if (!has) { has = TRUE; ux0 = sx0; uy0 = sy0; ux1 = sx1; uy1 = sy1; }
-        else {
-            if (sx0 < ux0) ux0 = sx0;
-            if (sy0 < uy0) uy0 = sy0;
-            if (sx1 > ux1) ux1 = sx1;
-            if (sy1 > uy1) uy1 = sy1;
-        }
-    }
-    g_spr_prev_dirty = cur_has;
-    g_spr_px0 = cx0; g_spr_py0 = cy0; g_spr_px1 = cx1; g_spr_py1 = cy1;
-    if (has && x0 && y0 && x1 && y1) {
-        *x0 = ux0; *y0 = uy0; *x1 = ux1; *y1 = uy1;
-    }
-    return has;
-}
-
-void gfx_restore_sprites_after_present(struct BitMap *scr_bm) {
-    if (!scr_bm || !scr_bm->bm_ARGB) return;
-    ULONG st = scr_bm->bm_Stride;
-    for (int i = MAX_SPRITE_SLOTS - 1; i >= 0; i--) {
-        sprite_slot_t *sl = &g_sprites[i];
-        if (!sl->saved || !sl->save_buf) continue;
-        for (UWORD r = 0; r < sl->save_h; r++) {
-            ULONG *drow = scr_bm->bm_ARGB + (ULONG)(sl->save_y + r) * st + (ULONG)sl->save_x;
-            const ULONG *srow = sl->save_buf + (ULONG)r * sl->save_w;
-            wb_memcpy(drow, srow, (ULONG)sl->save_w * 4U);
-        }
-        sl->saved = FALSE;
-    }
-}
-
-/* GELs / BOBs / AnimOb engine moved to m68k_kernel/gui/gels_bobs_engine.c (.text) */
-
-static void spr_write_num(APTR sprite, WORD num) {
-    if (!sprite) return;
-    UBYTE *b = (UBYTE *)sprite;
-    b[10] = (UBYTE)(((UWORD)num >> 8) & 0xFFU);
-    b[11] = (UBYTE)((UWORD)num & 0xFFU);
-}
-
-WORD GetSprite(APTR sprite, WORD num) {
-    WORD picked = -1;
-    if (num >= 0 && num < 8) {
-        ULONG bit = 1U << (ULONG)num;
-        if (g_sprite_mask & bit) return -1;
-        g_sprite_mask |= bit;
-        picked = num;
-    } else if (num >= 8 && num < MAX_SPRITE_SLOTS) {
-        if (g_sprites[num].used) return -1;
-        picked = num;
-    } else {
-        for (WORD i = 7; i >= 1; i--) {
-            ULONG bit = 1U << (ULONG)i;
-            if (!(g_sprite_mask & bit)) { g_sprite_mask |= bit; picked = i; break; }
-        }
-        if (picked < 0) {
-            for (WORD i = 8; i < MAX_SPRITE_SLOTS; i++) {
-                if (!g_sprites[i].used) { picked = i; break; }
-            }
-        }
-    }
-    if (picked < 0) return -1;
-    sprite_slot_t *sl = &g_sprites[picked];
-    if (sl->argb) { wb_free(sl->argb); sl->argb = NULL; }
-    if (sl->save_buf) { wb_free(sl->save_buf); sl->save_buf = NULL; }
-    wb_memset(sl, 0, sizeof(*sl));
-    sl->used = TRUE;
-    sl->num = picked;
-    wb_memcpy(sl->palette, g_default_spr_pal, sizeof(sl->palette));
-    spr_write_num(sprite, picked);
-    return picked;
-}
-
-void FreeSprite(WORD num) {
-    if (num >= 0 && num < 8) g_sprite_mask &= ~(1U << (ULONG)num);
-    if (num >= 0 && num < MAX_SPRITE_SLOTS) {
-        sprite_slot_t *sl = &g_sprites[num];
-        if (sl->argb) { wb_free(sl->argb); sl->argb = NULL; }
-        if (sl->save_buf) { wb_free(sl->save_buf); sl->save_buf = NULL; }
-        sl->used = FALSE;
-        sl->active = FALSE;
-    }
-}
-
-void ChangeSprite(struct ViewPort *vp, APTR sprite, APTR newData) {
-    (void)vp;
-    if (!sprite || !newData) return;
-    const UBYTE *b = (const UBYTE *)sprite;
-    WORD num = (WORD)(((UWORD)b[10] << 8) | b[11]);
-    UWORD h  = (UWORD)(((UWORD)b[4] << 8) | b[5]);
-    if (num < 0 || num >= MAX_SPRITE_SLOTS || !g_sprites[num].used) return;
-    sprite_slot_t *sl = &g_sprites[num];
-    sl->h = h ? h : 16U;
-    sl->data = (UWORD *)newData;
-    /* Check if passed an AllocSpriteDataA() header ('SPRD') */
-    const spr_data_hdr_t *dh = (const spr_data_hdr_t *)newData;
-    if (dh->magic == 0x53505244U && dh->argb && dh->w && dh->h) {
-        ULONG npix = (ULONG)dh->w * (ULONG)dh->h;
-        if (sl->argb) wb_free(sl->argb);
-        sl->argb = (ULONG *)wb_malloc(npix * 4U);
-        if (sl->argb) {
-            wb_memcpy(sl->argb, dh->argb, npix * 4U);
-            sl->w = dh->w; sl->h = dh->h; sl->depth = dh->depth;
-            sl->active = TRUE;
-        }
-    } else {
-        spr_decode_classic(sl, (const UWORD *)newData);
-        sl->active = (sl->argb != NULL);
-    }
-}
-
-void MoveSprite(struct ViewPort *vp, APTR sprite, WORD x, WORD y) {
-    (void)vp;
-    if (!sprite) return;
-    UBYTE *b = (UBYTE *)sprite;
-    WORD num = (WORD)(((UWORD)b[10] << 8) | b[11]);
-    b[6] = (UBYTE)(((UWORD)x >> 8) & 0xFFU); b[7] = (UBYTE)((UWORD)x & 0xFFU);
-    b[8] = (UBYTE)(((UWORD)y >> 8) & 0xFFU); b[9] = (UBYTE)((UWORD)y & 0xFFU);
-    if (num >= 0 && num < MAX_SPRITE_SLOTS && g_sprites[num].used) {
-        g_sprites[num].x = x;
-        g_sprites[num].y = y;
-    }
-}
-
-APTR AllocSpriteDataA(const struct BitMap *bm, const struct TagItem *tags) {
-    (void)tags;
-    spr_data_hdr_t *dh = (spr_data_hdr_t *)wb_zalloc(sizeof(*dh));
-    if (!dh) return NULL;
-    dh->magic = 0x53505244U;
-    if (!bm) { dh->w = 16U; dh->h = 16U; dh->depth = 2U; return dh; }
-    BOOL is_rtg = ((bm->Flags & BMF_RTG_ARGB32) && bm->bm_ARGB) ? TRUE : FALSE;
-    UWORD w = is_rtg ? (UWORD)bm->bm_Width : (UWORD)(bm->BytesPerRow * 8U);
-    UWORD h = is_rtg ? (UWORD)bm->bm_Height : (UWORD)bm->Rows;
-    if (w > 128U) w = 128U;
-    if (h > 128U) h = 128U;
-    dh->w = w; dh->h = h;
-    dh->depth = is_rtg ? 32U : (UBYTE)(bm->Depth ? bm->Depth : 2U);
-    if (w && h) {
-        dh->argb = (ULONG *)wb_zalloc((ULONG)w * (ULONG)h * 4U);
-        if (dh->argb) {
-            for (UWORD r = 0; r < h; r++) {
-                for (UWORD c = 0; c < w; c++) {
-                    if (is_rtg) {
-                        dh->argb[(ULONG)r * w + c] = bm->bm_ARGB[(ULONG)r * bm->bm_Stride + c];
-                    } else {
-                        ULONG pen = 0;
-                        ULONG off = (ULONG)r * bm->BytesPerRow + (c >> 3);
-                        UBYTE msk = (UBYTE)(0x80U >> (c & 7));
-                        for (ULONG p = 0; p < (ULONG)dh->depth && p < 8U; p++) {
-                            if (bm->Planes[p] && (bm->Planes[p][off] & msk)) pen |= (1UL << p);
-                        }
-                        dh->argb[(ULONG)r * w + c] = pen ? g_default_spr_pal[pen & 15U] : 0U;
+        } else if (r->fmt == 1U && !(bm->Flags & BMF_RTG_ARGB32) && bm->Planes[0]) {
+            const UBYTE *src = (const UBYTE *)(uintptr_t)r->src_ptr;
+            ULONG depth = bm->Depth > 8U ? 8U : bm->Depth;
+            for (UWORD row = 0; row < r->h; row++) {
+                LONG dy = (LONG)r->y + (LONG)row;
+                if (dy < 0 || dy >= (LONG)bm->Rows) continue;
+                for (UWORD col = 0; col < r->w; col++) {
+                    LONG dx = (LONG)r->x + (LONG)col;
+                    if (dx < 0 || dx >= (LONG)bm->BytesPerRow * 8) continue;
+                    UBYTE pen = src[(ULONG)row * r->w + col];
+                    ULONG off = (ULONG)dy * bm->BytesPerRow + ((ULONG)dx >> 3);
+                    UBYTE msk = (UBYTE)(0x80U >> ((ULONG)dx & 7U));
+                    for (ULONG p = 0; p < depth; p++) {
+                        if (!bm->Planes[p]) continue;
+                        if (pen & (1U << p)) bm->Planes[p][off] |= msk;
+                        else bm->Planes[p][off] &= (UBYTE)~msk;
                     }
                 }
             }
+        } else return -1;
+        gfx_scene_recomposite_now();
+        return 0;
+    }
+    case 6: { /* SCR_QUERY_STACK */
+#ifdef PFS3_FREESTANDING
+        sc_scr_info_t *out = (sc_scr_info_t *)a1;
+        ULONG max_n = (ULONG)a2;
+        if (!out || max_n == 0) return 0;
+        extern struct Screen *gfx_get_front_screen_ptr(void);
+        struct Screen *f = gfx_get_front_screen_ptr();
+        if (!f) f = intuition_get_wb_screen();
+        ULONG n = 0;
+        for (struct Screen *s = f; s && n < max_n; s = s->NextScreen, n++) {
+            wb_memset(&out[n], 0, sizeof(out[n]));
+            for (int i = 1; i < MAX_SCENE_SCREENS; i++) if (g_scene_screens[i] == s) { out[n].handle = i; break; }
+            out[n].left = s->LeftEdge; out[n].top = s->TopEdge;
+            out[n].w = (UWORD)s->Width; out[n].h = (UWORD)s->Height;
+            out[n].depth = s->BitMap[5]; out[n].z_order = (WORD)n;
+            out[n].display_id = s->sc_DisplayID; out[n].mode_flags = s->sc_ModeFlags;
+            if (s->Title) { wb_strncpy(out[n].title, (const char *)s->Title, 63); out[n].title[63] = '\0'; }
         }
+        return (LONG)n;
+#else
+        (void)a1; (void)a2; return 0;
+#endif
     }
-    return dh;
-}
-
-void FreeSpriteData(APTR sp) {
-    if (!sp) return;
-    spr_data_hdr_t *dh = (spr_data_hdr_t *)sp;
-    if (dh->magic == 0x53505244U) {
-        if (dh->argb) wb_free(dh->argb);
-        dh->magic = 0;
+    case 20: { /* BOB_CREATE */
+        const sc_bob_create_t *r = (const sc_bob_create_t *)a1;
+        if (!r || r->w == 0 || r->h == 0) return -1;
+        int idx = -1;
+        for (int i = 0; i < MAX_SCENE_BOBS; i++) if (!g_scene_bobs[i].used) { idx = i; break; }
+        if (idx < 0) return -1;
+        struct Screen *s = scene_get_screen(r->screen_handle);
+        scene_bob_slot_t *bs = &g_scene_bobs[idx];
+        wb_memset(bs, 0, sizeof(*bs));
+        bs->used = TRUE; bs->visible = TRUE; bs->z_order = r->z_order; bs->screen_handle = r->screen_handle;
+        bs->rp = s ? &s->RastPort : NULL; bs->vp = s ? &s->ViewPort : NULL;
+        if (bs->rp) scene_ensure_gels(bs->rp);
+        UWORD ww = (UWORD)((r->w + 15U) / 16U);
+        bs->vs.Width = (WORD)ww; bs->vs.Height = (WORD)r->h;
+        bs->vs.Depth = (WORD)(r->depth ? r->depth : 32U);
+        bs->vs.MeMask = (WORD)r->me_mask; bs->vs.HitMask = (WORD)r->hit_mask;
+        bs->vs.Flags = (WORD)VSF_RTG_ARGB32;
+        if (r->flags & 2U) bs->vs.Flags |= (WORD)VSF_ALPHA_BLEND;
+        if (r->flags & 8U) bs->vs.Flags |= (WORD)SAVEBACK;
+        bs->vs.VSBob = &bs->bob; bs->bob.BobVSprite = &bs->vs;
+        ULONG npix = (ULONG)ww * 16U * (ULONG)r->h;
+        bs->argb = (ULONG *)wb_zalloc(npix * 4U);
+        bs->vs.ImageData = (WORD *)bs->argb;
+        if (r->flags & 8U) bs->bob.SaveBuffer = (WORD *)wb_zalloc(npix * 4U);
+        if (r->flags & 4U) {
+            bs->bob.DBuffer = (struct DBufPacket *)wb_zalloc(sizeof(struct DBufPacket));
+            if (bs->bob.DBuffer) bs->bob.DBuffer->BufBuffer = (WORD *)wb_zalloc(npix * 4U);
+        }
+        bs->vs.CollMask = (WORD *)wb_zalloc((ULONG)ww * (ULONG)r->h * 2U);
+        bs->vs.BorderLine = (WORD *)wb_zalloc((ULONG)ww * 2U);
+        bs->bob.ImageShadow = bs->vs.CollMask;
+        if (bs->rp) AddBob(&bs->bob, bs->rp);
+        return (LONG)idx;
     }
-    wb_free(sp);
+    case 21: { /* BOB_DESTROY */
+        LONG h = (LONG)a1;
+        if (h < 0 || h >= MAX_SCENE_BOBS || !g_scene_bobs[h].used) return -1;
+        scene_bob_slot_t *bs = &g_scene_bobs[h];
+        if (bs->rp) RemIBob(&bs->bob, bs->rp, bs->vp);
+        if (bs->argb) wb_free(bs->argb);
+        if (bs->bob.SaveBuffer) wb_free(bs->bob.SaveBuffer);
+        if (bs->bob.DBuffer) { if (bs->bob.DBuffer->BufBuffer) wb_free(bs->bob.DBuffer->BufBuffer); wb_free(bs->bob.DBuffer); }
+        if (bs->vs.CollMask) wb_free(bs->vs.CollMask);
+        if (bs->vs.BorderLine) wb_free(bs->vs.BorderLine);
+        wb_memset(bs, 0, sizeof(*bs));
+        return 0;
+    }
+    case 22: { /* BOB_SET_PIXELS */
+        LONG h = (LONG)a1;
+        const ULONG *src = (const ULONG *)a2;
+        if (h < 0 || h >= MAX_SCENE_BOBS || !g_scene_bobs[h].used || !src) return -1;
+        scene_bob_slot_t *bs = &g_scene_bobs[h];
+        wb_memcpy(bs->argb, src, (ULONG)bs->vs.Width * 16U * (ULONG)bs->vs.Height * 4U);
+        InitMasks(&bs->vs);
+        return 0;
+    }
+    case 23: { /* BOB_UPDATE */
+        const sc_bob_update_t *r = (const sc_bob_update_t *)a1;
+        if (!r || r->handle < 0 || r->handle >= MAX_SCENE_BOBS || !g_scene_bobs[r->handle].used) return -1;
+        scene_bob_slot_t *bs = &g_scene_bobs[r->handle];
+        bs->vs.X = r->x; bs->vs.Y = r->y; bs->z_order = r->z_order;
+        bs->vs.MeMask = (WORD)r->me_mask; bs->vs.HitMask = (WORD)r->hit_mask;
+        bs->visible = r->visible ? TRUE : FALSE;
+        return 0;
+    }
+    case 24: { /* BOB_DRAW_ALL */
+        LONG sh = (LONG)a1;
+        struct Screen *s = scene_get_screen(sh);
+        struct RastPort *rp = s ? &s->RastPort : NULL;
+        struct ViewPort *vp = s ? &s->ViewPort : NULL;
+        if (!rp) return -1;
+        scene_ensure_gels(rp);
+        for (int i = 0; i < MAX_SCENE_BOBS; i++) { g_scene_bobs[i].bob.Before = NULL; g_scene_bobs[i].bob.After = NULL; }
+        int order[MAX_SCENE_BOBS]; int nb = 0;
+        for (int i = 0; i < MAX_SCENE_BOBS; i++) {
+            if (g_scene_bobs[i].used && g_scene_bobs[i].visible && g_scene_bobs[i].screen_handle == sh) order[nb++] = i;
+        }
+        for (int i = 0; i < nb - 1; i++)
+            for (int j = i + 1; j < nb; j++)
+                if (g_scene_bobs[order[j]].z_order < g_scene_bobs[order[i]].z_order) { int t = order[i]; order[i] = order[j]; order[j] = t; }
+        g_scene_head_vs.NextVSprite = &g_scene_tail_vs;
+        g_scene_tail_vs.PrevVSprite = &g_scene_head_vs;
+        for (int i = 0; i < nb; i++) {
+            struct VSprite *vs = &g_scene_bobs[order[i]].vs;
+            struct VSprite *prev = g_scene_tail_vs.PrevVSprite;
+            vs->PrevVSprite = prev; vs->NextVSprite = &g_scene_tail_vs;
+            prev->NextVSprite = vs; g_scene_tail_vs.PrevVSprite = vs;
+            if (i > 0) g_scene_bobs[order[i]].bob.After = &g_scene_bobs[order[i - 1]].bob;
+        }
+        if (nb > 0) { SortGList(rp); DrawGList(rp, vp); DoCollision(rp); }
+        gfx_scene_recomposite_now();
+        return (LONG)gels_get_last_collision_mask();
+    }
+    case 25: return (LONG)gels_get_last_collision_mask();
+    default: return -1;
+    }
 }
 
-LONG GetExtSpriteA(APTR ss, const struct TagItem *tags) {
-    (void)tags;
-    return (LONG)GetSprite(ss, -1);
-}
-
-ULONG ChangeExtSpriteA(struct ViewPort *vp, APTR oldsp, APTR newsp, const struct TagItem *tags) {
-    (void)tags;
-    if (!oldsp || !newsp) return 0;
-    ChangeSprite(vp, oldsp, newsp);
-    return 1;
+ULONG gfx_scene_bob_buf_bytes(LONG handle) {
+    if (handle < 0 || handle >= MAX_SCENE_BOBS || !g_scene_bobs[handle].used) return 0U;
+    return (ULONG)g_scene_bobs[handle].vs.Width * 16U * (ULONG)g_scene_bobs[handle].vs.Height * 4U;
 }

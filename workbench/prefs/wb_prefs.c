@@ -4628,6 +4628,10 @@ void wb_app_aixhelp(const char *arg)       { wb_launch_aw_app("/usr/bin/aixhelp"
 void wb_app_boingball(const char *arg)     { wb_launch_aw_app("/usr/bin/boingball", arg); }
 void wb_app_bobsdemo(const char *arg)      { wb_launch_aw_app("/usr/bin/bobsdemo", arg); }
 void wb_app_pascalsprites(const char *arg) { wb_launch_aw_app("/usr/bin/pascalsprites", arg); }
+void wb_app_memacs(const char *arg)        { wb_launch_aw_app("/usr/bin/memacs", arg); }
+void wb_app_wbmenuprefs(const char *arg)   { wb_launch_aw_app("/usr/bin/wbmenuedit", arg); }
+void wb_app_github(const char *arg)        { wb_launch_aw_app("/usr/bin/amigithub", arg); }
+void wb_app_mesa3ddemo(const char *arg)    { wb_launch_aw_app("/usr/bin/mesa3ddemo", arg); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4646,6 +4650,10 @@ int cmd_aixhelp(const char *args)       { return exec_any_binary("/usr/bin/aixhe
 int cmd_boingball(const char *args)     { return exec_any_binary("/usr/bin/boingball", (args && args[0]) ? args : ""); }
 int cmd_bobsdemo(const char *args)      { return exec_any_binary("/usr/bin/bobsdemo", (args && args[0]) ? args : ""); }
 int cmd_pascalsprites(const char *args) { return exec_any_binary("/usr/bin/pascalsprites", (args && args[0]) ? args : ""); }
+int cmd_memacs(const char *args)        { return exec_any_binary("/usr/bin/memacs", (args && args[0]) ? args : ""); }
+int cmd_wbmenuprefs(const char *args)   { return exec_any_binary("/usr/bin/wbmenuedit", (args && args[0]) ? args : ""); }
+int cmd_github(const char *args)        { return exec_any_binary("/usr/bin/amigithub", (args && args[0]) ? args : ""); }
+int cmd_mesa3ddemo(const char *args)    { return exec_any_binary("/usr/bin/mesa3ddemo", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4664,6 +4672,10 @@ void wb_app_aixhelp(const char *arg)       { (void)arg; }
 void wb_app_boingball(const char *arg)     { (void)arg; }
 void wb_app_bobsdemo(const char *arg)      { (void)arg; }
 void wb_app_pascalsprites(const char *arg) { (void)arg; }
+void wb_app_memacs(const char *arg)        { (void)arg; }
+void wb_app_wbmenuprefs(const char *arg)   { (void)arg; }
+void wb_app_github(const char *arg)        { (void)arg; }
+void wb_app_mesa3ddemo(const char *arg)    { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */
@@ -4794,6 +4806,9 @@ static void mm_pref_ev(struct Window *w, struct IntuiMessage *m) {
             mm_pref_revert(st);
             mm_pref_close(w);
             return;
+        } else if (gid == 13) { /* Edit Menus... */
+            wb_app_wbmenuprefs(NULL);
+            return;
         }
         mm_apply_now();
         intuition_redraw_window(w);
@@ -4838,6 +4853,9 @@ void wb_app_prefs_menu(void) {
     struct NewGadget n8 = { 150, 222, 180, 16, NULL, NULL, 8, 0, NULL, NULL };
     struct TagItem t8[] = { { GTSL_Min, 50 }, { GTSL_Max, 100 }, { GTSL_Level, (IPTR)st->orig_op }, { TAG_DONE, 0 } };
     st->g_op = g = CreateGadgetA(SLIDER_KIND, g, &n8, t8);
+
+    struct NewGadget be = { 304, 152, 128, 22, (STRPTR)"Edit Menus...", NULL, 13, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &be, NULL);
 
     struct NewGadget bs = { 16, 256, 92, 22, (STRPTR)"Save", NULL, 10, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bs, NULL);
@@ -5130,7 +5148,7 @@ static void net_pref_draw(struct Window *w, struct RastPort *rp) {
     gfx_draw_text_argb(rp, 18, 21, hdr, -1, 0xFFFFFFFFU, 0, FALSE);
     gfx_draw_text_argb(rp, 18, 36, sub, -1, 0xFFDCEBFFU, 0, FALSE);
 
-    gfx_draw_text_argb(rp, 14, 152, "Wi-Fi Profile (WPA/WPA2 driver requires chipset firmware):", -1, 0xFF883300U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 152, "Wi-Fi WPA1(TKIP)/WPA2(CCMP) ready (fw in SYS:Devs/Firmware/):", -1, 0xFF1F4E8CU, 0, FALSE);
     gfx_draw_text_argb(rp, 14, 166, "Ethernet: Intel e1000/e1000e/I219, Realtek RTL8168/8169/8125, VirtIO-Net.", -1, 0xFF333333U, 0, FALSE);
 
     gfx_fill_rect_argb(rp, 10, 294, 488, 18, 0xFF2B4C7EU);
@@ -5163,7 +5181,7 @@ static void net_pref_ev(struct Window *w, struct IntuiMessage *m) {
 #endif
         } else if (gid == 11) { /* Connect WiFi */
             net_ini_save(st);
-            wb_strcpy(st->status, "WiFi profile saved; native 802.11/WPA2 driver (e.g. iwlwifi) not yet built.");
+            wb_strcpy(st->status, "Wi-Fi saved; WPA1/WPA2 ready (stage chipset fw in SYS:Devs/Firmware/).");
         } else if (gid == 12) { /* Save */
             net_ini_save(st);
             net_pref_close(w);
@@ -5249,6 +5267,10 @@ static const pref_cli_desc_t g_pref_cli_table[] = {
     { "devicesetup", "devicesetup.prefs",NULL,                    NULL,                    wb_app_prefs_devicesetup },
     { "x86apps",     "x86apps.prefs",    NULL,                    NULL,                    wb_app_prefs_x86apps },
     { "x64apps",     "x86apps.prefs",    NULL,                    NULL,                    wb_app_prefs_x86apps },
+    { "mesa3d",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "opengl",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "vulkan",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "warp3d",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
     { "palette",    "palette.prefs",    wb_pref_load_palette,    wb_pref_save_palette,    wb_app_prefs_palette },
     { "wbpattern",  "wbpattern.prefs",  wb_pref_load_wbpattern,  wb_pref_save_wbpattern,  wb_app_prefs_wbpattern },
     { "screenmode", "screenmode.prefs", wb_pref_load_screenmode, wb_pref_save_screenmode, wb_app_prefs_screenmode },

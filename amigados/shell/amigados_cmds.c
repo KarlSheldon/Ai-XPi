@@ -13,29 +13,35 @@
  * dos_Fault, and utility.library's Amiga2Date/Date2Amiga. */
 
 /* ==================== Local Helpers ==================== */
-static void preprocess_kv(const char *in, char *out, size_t out_sz) {
-    int in_dq = 0;
-    size_t o = 0;
-    for (const char *p = in ? in : ""; *p && o + 1 < out_sz; p++) {
-        if (*p == '*' && in_dq && p[1]) {
-            if (o + 2 < out_sz) { out[o++] = *p++; out[o++] = *p; }
-            continue;
-        }
-        if (*p == '"') in_dq = !in_dq;
-        if (!in_dq && *p == '=') {
-            out[o++] = ' ';
-            continue;
-        }
-        out[o++] = *p;
-    }
-    out[o] = '\0';
-}
-
 static APTR parse_cmd_args(const char *tmpl, LONG *arr, size_t nslots, const char *args) {
     k68_memset(arr, 0, sizeof(LONG) * nslots);
-    char prep[512];
-    preprocess_kv(args, prep, sizeof(prep));
-    return dos_read_args(tmpl, arr, prep);
+    APTR ra = dos_read_args(tmpl, arr, args ? args : "");
+    if (!ra) g_ioerr = (int)dos_ioerr();
+    return ra;
+}
+
+static APTR parse_cmd_named(const char *cmd, LONG *arr, size_t nslots, const char *args) {
+    const char *tmpl = dos_cmd_template(cmd);
+    APTR ra = parse_cmd_args(tmpl ? tmpl : "", arr, nslots, args);
+    if (!ra) {
+        char fbuf[80];
+        dos_Fault(g_ioerr, NULL, fbuf, sizeof(fbuf));
+        kcon_printf("%s: %s\n", cmd, fbuf);
+    }
+    return ra;
+}
+
+static int parse_strict_num(const char *s, long *out) {
+    if (!s) return 0;
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s) return 0;
+    char *end = NULL;
+    long v = k68_strtol(s, &end, 10);
+    if (!end || end == s) return 0;
+    while (*end == ' ' || *end == '\t') end++;
+    if (*end != '\0') return 0;
+    *out = v;
+    return 1;
 }
 
 static int split_multi_tail(LONG *arr_multi, LONG *arr_tail, char **items, int max_items, const char **tail_out) {
@@ -89,6 +95,44 @@ static void sort_dirents_str(fs_dirent_t *ents, int n, const char *sort_str) {
     }
 }
 
+static int ensure_parent_dirs(const char *path) {
+    char tmp[256];
+    k68_strncpy(tmp, path, sizeof(tmp) - 1);
+    tmp[sizeof(tmp) - 1] = '\0';
+    size_t l = k68_strlen(tmp);
+    while (l > 0 && tmp[l - 1] == '/') tmp[--l] = '\0';
+    char *start = (char *)k68_strchr(tmp, ':');
+    start = start ? (start + 1) : (tmp[0] == '/' ? tmp + 1 : tmp);
+    for (char *s = start; *s; s++) {
+        if (*s == '/') {
+            *s = '\0';
+            fs_stat_t st;
+            if (vfs_stat(tmp, &st) != 0) (void)vfs_mkdir(tmp);
+            *s = '/';
+        }
+    }
+    return 0;
+}
+
+static struct Task *find_task_by_id_or_name(const char *spec) {
+    if (!spec || !spec[0]) return exec_find_task(NULL);
+    struct Task *t = exec_find_task(spec);
+    if (t) return t;
+    long pid = 0;
+    if (parse_strict_num(spec, &pid) && pid >= 1) {
+        int idx = 1;
+        struct List *lists[2] = { &g_sysbase->TaskReady, &g_sysbase->TaskWait };
+        for (int li = 0; li < 2; li++) {
+            for (struct Node *n = lists[li]->lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
+                if (idx == (int)pid) return (struct Task *)n;
+                idx++;
+            }
+        }
+        if (pid == 1) return exec_find_task(NULL);
+    }
+    return NULL;
+}
+
 static int parse_month(const char *m) {
     static const char *const mons[12] = { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" };
     for (int i = 0; i < 12; i++) if (k68_stricmp(m, mons[i]) == 0) return i + 1;
@@ -104,7 +148,7 @@ static int parse_weekday(const char *w) {
     return -1;
 }
 
-static int parse_amiga_datetime(const char *date_s, const char *time_s, uint64_t *out_unix) {
+static int parse_amiga_datetime(const char *date_s, const char *time_s, uint64_t *out_unix, int future_wday) {
     uint32_t now = k68_rtc_now_sec();
     uint32_t am = (now > 252460800U) ? (now - 252460800U) : 0U;
     struct ClockData cd;
@@ -125,9 +169,15 @@ static int parse_amiga_datetime(const char *date_s, const char *time_s, uint64_t
             am += 86400U;
             Amiga2Date(am, &cd);
         } else if (wd >= 0) {
-            int diff = (int)cd.wday - wd;
-            if (diff <= 0) diff += 7;
-            am = (am >= (uint32_t)diff * 86400U) ? (am - (uint32_t)diff * 86400U) : 0U;
+            if (future_wday) {
+                int diff = wd - (int)cd.wday;
+                if (diff <= 0) diff += 7;
+                am += (uint32_t)diff * 86400U;
+            } else {
+                int diff = (int)cd.wday - wd;
+                if (diff <= 0) diff += 7;
+                am = (am >= (uint32_t)diff * 86400U) ? (am - (uint32_t)diff * 86400U) : 0U;
+            }
             Amiga2Date(am, &cd);
         } else {
             /* DD-MMM-YY */
@@ -175,19 +225,155 @@ static int out_str_to_file_or_con(const char *to_path, const char *buf, uint32_t
 }
 
 /* ==================== Dir ==================== */
-static void dir_walk(const char *dir, const char *parsed_pat, int all, int only_dirs, int only_files, int inter, int wide, int depth) {
-    if (depth > 8) return;
-    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
-    if (!ents) return;
-    int n = vfs_readdir(dir, ents, 128);
-    if (n < 0) { k68_free(ents); return; }
+extern int dos_ext_is_root_path(const char *name);
+#ifndef ACCESS_READ
+#define ACCESS_READ (-2L)
+#endif
+
+static int g_dir_broke = 0;
+
+static void dir_put_spaces(int n) {
+    for (int i = 0; i < n; i++) kcon_putc(' ');
+}
+
+static void dir_child_path(const char *dir, const char *name, char *out, size_t osz) {
+    if (dos_ext_is_root_path(dir)) k68_snprintf(out, osz, "%s:", name);
+    else dos_join_amiga(dir, name, out, osz);
+}
+
+static int dir_read_via_dos(const char *path, fs_dirent_t *ents, int max_e,
+                            int *is_file_out, char *single_name, size_t sn_sz) {
+    BPTR lk = dos_Lock(path, ACCESS_READ);
+    if (!lk) {
+        LONG err = dos_ioerr();
+        g_ioerr = err ? (int)err : 205;
+        return -1;
+    }
+    uint8_t fib[260];
+    if (!dos_Examine(lk, fib)) {
+        LONG err = dos_ioerr();
+        g_ioerr = err ? (int)err : 205;
+        dos_UnLock(lk);
+        return -1;
+    }
+    LONG etype = (LONG)fs_rd32be(fib + 4);
+    if (etype < 0) {
+        if (is_file_out) *is_file_out = 1;
+        if (single_name && sn_sz > 0) {
+            k68_strncpy(single_name, (const char *)(fib + 8), sn_sz - 1);
+            single_name[sn_sz - 1] = '\0';
+        }
+        dos_UnLock(lk);
+        return 1;
+    }
+    if (is_file_out) *is_file_out = 0;
+    int n = 0;
+    while (n < max_e && dos_ExNext(lk, fib)) {
+        k68_memset(&ents[n], 0, sizeof(ents[n]));
+        k68_strncpy(ents[n].name, (const char *)(fib + 8), sizeof(ents[n].name) - 1);
+        ents[n].is_dir = ((LONG)fs_rd32be(fib + 4) > 0) ? 1 : 0;
+        ents[n].size = fs_rd32be(fib + 124);
+        ents[n].ino = fs_rd32be(fib + 0);
+        n++;
+    }
+    dos_UnLock(lk);
+    return n;
+}
+
+static int dir_walk(const char *dir, const char *parsed_pat, int all, int only_dirs,
+                    int only_files, int inter, int wide, int depth);
+
+static int dir_inter_prompt(const char *dir, const char *name, int is_dir,
+                            const char *parsed_pat, int all, int only_dirs,
+                            int only_files, int depth) {
+    for (;;) {
+        if (dos_CheckSignal(0x1000UL)) {
+            kcon_puts("***Break\n");
+            g_dir_broke = 1;
+            return 2;
+        }
+        dir_put_spaces(depth * 5 + (is_dir ? 5 : 2));
+        kcon_printf(is_dir ? "%s (dir) ? " : "%s ? ", name);
+        char ans[128];
+        ans[0] = '\0';
+        kcon_readline(ans, sizeof(ans));
+        const char *a = ans;
+        while (*a == ' ' || *a == '\t') a++;
+        if (!*a) return 0;
+        char ch = *a;
+        if (ch == 'q' || ch == 'Q') return 2;
+        if (ch == 'b' || ch == 'B') return 1;
+        if (ch == 'e' || ch == 'E') {
+            if (!is_dir) {
+                kcon_puts("Not a directory\n");
+                continue;
+            }
+            char sub[256];
+            dir_child_path(dir, name, sub, sizeof(sub));
+            int rc = dir_walk(sub, parsed_pat, all, only_dirs, only_files, 1, 0, depth + 1);
+            return (rc == 2) ? 2 : 0;
+        }
+        if (ch == 't' || ch == 'T') {
+            if (is_dir) {
+                kcon_puts("Can't type a directory\n");
+                continue;
+            }
+            char fp[256];
+            dir_child_path(dir, name, fp, sizeof(fp));
+            dcmd_type(fp);
+            return 0;
+        }
+        if (ch == 'd' || ch == 'D') {
+            char fp[256];
+            dir_child_path(dir, name, fp, sizeof(fp));
+            if (!dos_DeleteFile(fp)) {
+                kcon_printf("Could not delete '%s'\n", name);
+            }
+            return 0;
+        }
+        if (ch == 'c' || ch == 'C') {
+            a++;
+            while (*a == ' ' || *a == '\t') a++;
+            if (*a) (void)dos_run_command_line(a);
+            continue;
+        }
+        if (ch == '?') {
+            kcon_puts("E=Enter, B=Back, T=Type, D=Delete, C <cmd>=Command, Q=Quit, <Ret>=Next\n");
+            continue;
+        }
+        return 0;
+    }
+}
+
+static int dir_walk(const char *dir, const char *parsed_pat, int all, int only_dirs,
+                    int only_files, int inter, int wide, int depth) {
+    if (depth > 8) return 0;
+    if (dos_CheckSignal(0x1000UL)) {
+        kcon_puts("***Break\n");
+        g_dir_broke = 1;
+        return 2;
+    }
+    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
+    if (!ents) return 0;
+    int is_file = 0;
+    char sname[128];
+    int n = dir_read_via_dos(dir, ents, 512, &is_file, sname, sizeof(sname));
+    if (n < 0 || is_file) { k68_free(ents); return 0; }
     sort_dirents_str(ents, n, "D");
+
     if (wide && !inter) {
         if (depth > 0) kcon_printf("\n%s:\n", dir);
         int col = 0;
         const int col_w = 19;
         const int cols = 4;
         for (int i = 0; i < n; i++) {
+            if (dos_CheckSignal(0x1000UL)) {
+                if (col > 0) kcon_putc('\n');
+                kcon_puts("***Break\n");
+                g_dir_broke = 1;
+                k68_free(ents);
+                return 2;
+            }
             if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
             if (only_dirs && !ents[i].is_dir) continue;
             if (only_files && ents[i].is_dir) continue;
@@ -203,49 +389,118 @@ static void dir_walk(const char *dir, const char *parsed_pat, int all, int only_
             } else {
                 int pad = col_w - clen;
                 if (pad < 1) pad = 1;
-                for (int p = 0; p < pad; p++) kcon_putc(' ');
+                dir_put_spaces(pad);
             }
         }
         if (col > 0) kcon_putc('\n');
         if (all) {
             for (int i = 0; i < n; i++) {
                 if (ents[i].is_dir) {
-                    if (only_dirs && !ents[i].is_dir) continue;
-                    char sub[256]; dos_join_amiga(dir, ents[i].name, sub, sizeof(sub));
-                    dir_walk(sub, NULL, 1, only_dirs, only_files, inter, 1, depth + 1);
+                    char sub[256];
+                    dir_child_path(dir, ents[i].name, sub, sizeof(sub));
+                    if (dir_walk(sub, parsed_pat, 1, only_dirs, only_files, 0, 1, depth + 1) == 2) {
+                        k68_free(ents);
+                        return 2;
+                    }
                 }
             }
         }
         k68_free(ents);
-        return;
+        return 0;
     }
+
+    if (inter) {
+        for (int i = 0; i < n; i++) {
+            if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
+            if (only_dirs && !ents[i].is_dir) continue;
+            if (only_files && ents[i].is_dir) continue;
+            int rc = dir_inter_prompt(dir, ents[i].name, ents[i].is_dir,
+                                      parsed_pat, all, only_dirs, only_files, depth);
+            if (rc == 1) { k68_free(ents); return 0; }
+            if (rc == 2) { k68_free(ents); return 2; }
+        }
+        k68_free(ents);
+        return 0;
+    }
+
+    /* Standard AmigaDOS 3.1/3.2 output: Pass 1 = drawers (5-space indent per level) */
     for (int i = 0; i < n; i++) {
-        if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
-        if (only_dirs && !ents[i].is_dir) continue;
-        if (only_files && ents[i].is_dir) continue;
-        for (int k = 0; k < depth; k++) kcon_puts("  ");
-        kcon_printf("  %s%s", ents[i].name, ents[i].is_dir ? " (dir)" : "");
-        if (inter) {
-            kcon_puts(" ? ");
-            char ans[16]; ans[0] = '\0';
-            kcon_readline(ans, sizeof(ans));
-            if (ans[0] == 'q' || ans[0] == 'Q') { k68_free(ents); return; }
-            if (ans[0] == 't' || ans[0] == 'T') {
-                char fp[256]; dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
-                dcmd_type(fp);
-            } else if (ans[0] == 'd' || ans[0] == 'D') {
-                char fp[256]; dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
-                vfs_unlink(fp);
-            }
-        } else {
-            kcon_putc('\n');
+        if (!ents[i].is_dir) continue;
+        if (dos_CheckSignal(0x1000UL)) {
+            kcon_puts("***Break\n");
+            g_dir_broke = 1;
+            k68_free(ents);
+            return 2;
         }
-        if (all && ents[i].is_dir) {
-            char sub[256]; dos_join_amiga(dir, ents[i].name, sub, sizeof(sub));
-            dir_walk(sub, NULL, 1, only_dirs, only_files, inter, 0, depth + 1);
+        int matched = (!parsed_pat || !parsed_pat[0] || dos_match_pattern(parsed_pat, ents[i].name, TRUE));
+        if (!only_files && matched) {
+            dir_put_spaces(depth * 5 + 5);
+            kcon_printf("%s (dir)\n", ents[i].name);
+        }
+        if (all) {
+            char sub[256];
+            dir_child_path(dir, ents[i].name, sub, sizeof(sub));
+            if (dir_walk(sub, parsed_pat, 1, only_dirs, only_files, 0, 0, depth + 1) == 2) {
+                k68_free(ents);
+                return 2;
+            }
         }
     }
+
+    /* Pass 2 = files (2-column layout within 78 columns) */
+    if (!only_dirs) {
+        int base_ind = depth * 5 + 2;
+        int col_w = 34;
+        int two_col = (base_ind + col_w + 10 <= 78);
+        int col = 0, prev_len = 0;
+        for (int i = 0; i < n; i++) {
+            if (ents[i].is_dir) continue;
+            if (dos_CheckSignal(0x1000UL)) {
+                if (col == 1) kcon_putc('\n');
+                kcon_puts("***Break\n");
+                g_dir_broke = 1;
+                k68_free(ents);
+                return 2;
+            }
+            if (parsed_pat && parsed_pat[0] && !dos_match_pattern(parsed_pat, ents[i].name, TRUE)) continue;
+            int flen = (int)k68_strlen(ents[i].name);
+            if (col == 1 && (flen >= col_w || base_ind + col_w + flen > 78)) {
+                kcon_putc('\n');
+                col = 0;
+            }
+            if (col == 0) {
+                dir_put_spaces(base_ind);
+                kcon_puts(ents[i].name);
+                if (two_col && flen < col_w) {
+                    col = 1;
+                    prev_len = flen;
+                } else {
+                    kcon_putc('\n');
+                }
+            } else {
+                int pad = col_w - prev_len;
+                if (pad < 2) pad = 2;
+                dir_put_spaces(pad);
+                kcon_puts(ents[i].name);
+                kcon_putc('\n');
+                col = 0;
+            }
+        }
+        if (col == 1) kcon_putc('\n');
+    }
+
     k68_free(ents);
+    return 0;
+}
+
+static void dir_print_lock_err(const char *spec) {
+    LONG err = dos_ioerr();
+    g_ioerr = err ? (int)err : 205;
+    char fbuf[96];
+    fbuf[0] = '\0';
+    dos_Fault(g_ioerr, NULL, fbuf, sizeof(fbuf));
+    kcon_printf("Could not get information for %s\n", spec);
+    if (fbuf[0]) kcon_printf("%s\n", fbuf);
 }
 
 int dcmd_dir(const char *args) {
@@ -269,8 +524,8 @@ int dcmd_dir(const char *args) {
     cleaned[co] = '\0';
 
     LONG arr[7];
-    APTR ra = parse_cmd_args("DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S,WIDE/S", arr, 7, cleaned);
-    if (!ra) { kcon_puts("DIR: bad arguments\n"); return 10; }
+    APTR ra = parse_cmd_named("DIR", arr, 7, cleaned);
+    if (!ra) return 10;
     const char *spec = arr[0] ? (const char *)(uintptr_t)arr[0] : g_cwd;
     const char *opt = arr[1] ? (const char *)(uintptr_t)arr[1] : "";
     int all = arr[2] ? 1 : 0;
@@ -285,27 +540,66 @@ int dcmd_dir(const char *args) {
         else if (*s == 'i' || *s == 'I') inter = 1;
         else if (*s == 'w' || *s == 'W') wide = 1;
     }
+
+    g_dir_broke = 0;
     char dir[256], pat[128], pbuf[256];
     if (dos_has_wildcard(spec)) {
         dos_split_dir_pat(spec, dir, sizeof(dir), pat, sizeof(pat));
         dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
-        fs_stat_t st;
-        if (vfs_stat(dir, &st) != 0) { dos_free_args(ra); g_ioerr = 205; return 10; }
-        dir_walk(dir, pbuf, all, only_dirs, only_files, inter, wide, 0);
+        BPTR lk = dos_Lock(dir, ACCESS_READ);
+        if (!lk) {
+            dir_print_lock_err(spec);
+            dos_free_args(ra);
+            return 10;
+        }
+        dos_UnLock(lk);
+        (void)dir_walk(dir, pbuf, all, only_dirs, only_files, inter, wide, 0);
     } else {
         dos_resolve_rel(spec, dir, sizeof(dir));
-        fs_stat_t st;
-        if (vfs_stat(dir, &st) != 0) {
-            kcon_printf("Could not open directory '%s'\n", spec);
-            dos_free_args(ra); g_ioerr = 205; return 10;
+        BPTR lk = dos_Lock(dir, ACCESS_READ);
+        if (!lk) {
+            dir_print_lock_err(spec);
+            dos_free_args(ra);
+            return 10;
         }
-        dir_walk(dir, NULL, all, only_dirs, only_files, inter, wide, 0);
+        uint8_t fib[260];
+        if (!dos_Examine(lk, fib)) {
+            dos_UnLock(lk);
+            dir_print_lock_err(spec);
+            dos_free_args(ra);
+            return 10;
+        }
+        LONG etype = (LONG)fs_rd32be(fib + 4);
+        dos_UnLock(lk);
+        if (etype < 0) {
+            if (!only_dirs) {
+                const char *fname = (const char *)(fib + 8);
+                if (inter) {
+                    char parent[256], unused[128];
+                    dos_split_dir_pat(dir, parent, sizeof(parent), unused, sizeof(unused));
+                    (void)dir_inter_prompt(parent, fname, 0, NULL, all, only_dirs, only_files, 0);
+                } else if (wide) {
+                    kcon_printf("%s\n", fname);
+                } else {
+                    kcon_printf("  %s\n", fname);
+                }
+            }
+        } else {
+            (void)dir_walk(dir, NULL, all, only_dirs, only_files, inter, wide, 0);
+        }
     }
     dos_free_args(ra);
-    return 0;
+    return g_dir_broke ? 5 : 0;
 }
 
 /* ==================== List ==================== */
+typedef struct {
+    fs_dirent_t d;
+    fs_stat_t   st;
+    char        link_tgt[128];
+    int         is_link;
+} list_ent_t;
+
 static void list_format_entry(const char *lfmt, const char *dir, const fs_dirent_t *e, const fs_stat_t *st, char *out, size_t osz) {
     char prot[9], dstr[24], tstr[16], full[256], dir_slash[256];
     dos_format_prot(st->amiga_prot, prot);
@@ -322,7 +616,10 @@ static void list_format_entry(const char *lfmt, const char *dir, const fs_dirent
     for (const char *sp = lfmt; *sp; sp++) {
         if (*sp == '%' && sp[1]) {
             sp++;
+            if (*sp == '-') sp++;
+            while (*sp >= '0' && *sp <= '9') sp++;
             if (*sp == 'S' || *sp == 's') s_total++;
+            if (!*sp) break;
         }
     }
     int s_idx = 0;
@@ -330,6 +627,11 @@ static void list_format_entry(const char *lfmt, const char *dir, const fs_dirent
     for (const char *p = lfmt; *p && o + 1 < osz; p++) {
         if (*p == '%' && p[1]) {
             p++;
+            int left = 0, width = 0;
+            if (*p == '-') { left = 1; p++; }
+            while (*p >= '0' && *p <= '9') { width = width * 10 + (*p - '0'); p++; }
+            if (width > 64) width = 64;
+            if (!*p) break;
             char c = *p;
             char seg[256]; seg[0] = '\0';
             if (c == 'N' || c == 'n') k68_strncpy(seg, e->name, sizeof(seg) - 1);
@@ -362,9 +664,16 @@ static void list_format_entry(const char *lfmt, const char *dir, const fs_dirent
             }
             else if (c == '%') k68_strcpy(seg, "%");
             size_t sl = k68_strlen(seg);
+            int pad = (width > (int)sl) ? (width - (int)sl) : 0;
+            if (!left) {
+                while (pad-- > 0 && o + 1 < osz) out[o++] = ' ';
+            }
             if (o + sl >= osz) sl = osz - 1 - o;
             k68_memcpy(out + o, seg, sl);
             o += sl;
+            if (left) {
+                while (pad-- > 0 && o + 1 < osz) out[o++] = ' ';
+            }
         } else {
             out[o++] = *p;
         }
@@ -376,79 +685,168 @@ typedef struct {
     const char *pat_buf;
     const char *sub_needle;
     const char *lfmt;
-    const char *sort_str;
+    int sort_key;   /* 0=name, 1=date, 2=size */
+    int sort_group; /* 0=dirsfirst, 1=filesfirst, 2=mixed */
+    int sort_rev;
     int quick, keys, nodates, nohead, files_only, dirs_only, block, all;
     int has_since, has_upto;
     uint64_t since_ts, upto_ts;
     int total_items;
+    int broke;
     uint64_t total_bytes;
 } list_opts_t;
 
-static void list_walk(const char *dir, list_opts_t *o, int depth) {
-    if (depth > 8) return;
-    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
-    if (!ents) return;
-    int n = vfs_readdir(dir, ents, 128);
-    if (n < 0) { k68_free(ents); return; }
-    sort_dirents_str(ents, n, o->sort_str);
-    if (!o->nohead && !o->lfmt && depth == 0) kcon_printf("Directory \"%s\"\n", dir);
-    for (int i = 0; i < n; i++) {
-        if (o->pat_buf && !dos_match_pattern(o->pat_buf, ents[i].name, TRUE)) continue;
-        if (o->sub_needle && o->sub_needle[0]) {
-            size_t nl = k68_strlen(o->sub_needle);
-            int hit = 0;
-            for (const char *h = ents[i].name; *h; h++) {
-                if (k68_strnicmp(h, o->sub_needle, nl) == 0) { hit = 1; break; }
+static void list_parse_sort(const char *s, list_opts_t *o) {
+    o->sort_key = 0; o->sort_group = 0; o->sort_rev = 0;
+    if (!s || !s[0]) return;
+    while (*s) {
+        while (*s == ' ' || *s == '\t' || *s == ',') s++;
+        if (!*s) break;
+        char tk[24]; size_t i = 0;
+        while (*s && *s != ',' && *s != ' ' && *s != '\t' && i + 1 < sizeof(tk)) tk[i++] = *s++;
+        tk[i] = '\0';
+        if (k68_stricmp(tk, "N") == 0 || k68_stricmp(tk, "NAME") == 0) o->sort_key = 0;
+        else if (k68_stricmp(tk, "D") == 0 || k68_stricmp(tk, "DATE") == 0) o->sort_key = 1;
+        else if (k68_stricmp(tk, "S") == 0 || k68_stricmp(tk, "SIZE") == 0) o->sort_key = 2;
+        else if (k68_stricmp(tk, "R") == 0 || k68_stricmp(tk, "REVERSE") == 0) o->sort_rev = 1;
+        else if (k68_stricmp(tk, "DF") == 0 || k68_stricmp(tk, "DIRSFIRST") == 0) o->sort_group = 0;
+        else if (k68_stricmp(tk, "FF") == 0 || k68_stricmp(tk, "FILESFIRST") == 0) o->sort_group = 1;
+        else if (k68_stricmp(tk, "M") == 0 || k68_stricmp(tk, "MIXED") == 0) o->sort_group = 2;
+    }
+}
+
+static int list_cmp_ent(const list_ent_t *a, const list_ent_t *b, const list_opts_t *o) {
+    if (o->sort_group == 0 && a->d.is_dir != b->d.is_dir) return a->d.is_dir ? -1 : 1;
+    if (o->sort_group == 1 && a->d.is_dir != b->d.is_dir) return a->d.is_dir ? 1 : -1;
+    int r = 0;
+    if (o->sort_key == 1) {
+        if (a->st.mtime != b->st.mtime) r = (a->st.mtime < b->st.mtime) ? -1 : 1;
+    } else if (o->sort_key == 2) {
+        if (a->st.size != b->st.size) r = (a->st.size < b->st.size) ? -1 : 1;
+    }
+    if (r == 0) r = k68_stricmp(a->d.name, b->d.name);
+    return o->sort_rev ? -r : r;
+}
+
+static void list_sort_ents(list_ent_t *ents, int n, const list_opts_t *o) {
+    for (int gap = n / 2; gap > 0; gap /= 2) {
+        for (int i = gap; i < n; i++) {
+            list_ent_t tmp = ents[i];
+            int j = i;
+            while (j >= gap && list_cmp_ent(&ents[j - gap], &tmp, o) > 0) {
+                ents[j] = ents[j - gap];
+                j -= gap;
             }
-            if (!hit) continue;
-        }
-        if (o->files_only && ents[i].is_dir) continue;
-        if (o->dirs_only && !ents[i].is_dir) continue;
-        char full[256]; dos_join_amiga(dir, ents[i].name, full, sizeof(full));
-        fs_stat_t st; k68_memset(&st, 0, sizeof(st));
-        if (vfs_stat(full, &st) != 0) {
-            st.size = ents[i].size;
-            st.mode = ents[i].is_dir ? (FS_MODE_IFDIR | 0755U) : (FS_MODE_IFREG | 0644U);
-        }
-        if (o->has_since && st.mtime < o->since_ts) continue;
-        if (o->has_upto && st.mtime > o->upto_ts) continue;
-        if (o->lfmt) {
-            char line[384];
-            list_format_entry(o->lfmt, dir, &ents[i], &st, line, sizeof(line));
-            kcon_printf("%s\n", line);
-        } else if (o->quick) {
-            kcon_printf("%s\n", ents[i].name);
-        } else {
-            char prot[9], dstr[24], tstr[16];
-            dos_format_prot(st.amiga_prot, prot);
-            dos_format_amiga_date(st.mtime, dstr, sizeof(dstr), tstr, sizeof(tstr), 0);
-            if (o->keys) kcon_printf("[%5u] ", (uint32_t)st.ino);
-            if (ents[i].is_dir) {
-                kcon_printf("%-24s     Dir %s", ents[i].name, prot);
-            } else if (o->block) {
-                kcon_printf("%-24s %7u %s", ents[i].name, (uint32_t)((st.size + 511ULL) / 512ULL), prot);
-            } else {
-                kcon_printf("%-24s %7u %s", ents[i].name, (uint32_t)st.size, prot);
-            }
-            if (!o->nodates) kcon_printf(" %s %s", dstr, tstr);
-            kcon_putc('\n');
-            if (st.comment[0]) kcon_printf(": %s\n", st.comment);
-        }
-        o->total_items++;
-        o->total_bytes += st.size;
-        if (o->all && ents[i].is_dir) {
-            list_walk(full, o, depth + 1);
+            ents[j] = tmp;
         }
     }
-    k68_free(ents);
+}
+
+static void list_print_one(const char *dir, const list_ent_t *le, list_opts_t *o) {
+    if (o->lfmt) {
+        char line[384];
+        list_format_entry(o->lfmt, dir, &le->d, &le->st, line, sizeof(line));
+        kcon_printf("%s\n", line);
+    } else if (o->quick) {
+        kcon_printf("%s\n", le->d.name);
+    } else {
+        char prot[9], dstr[24], tstr[16], col[16];
+        dos_format_prot(le->st.amiga_prot, prot);
+        dos_format_amiga_date(le->st.mtime, dstr, sizeof(dstr), tstr, sizeof(tstr), 0);
+        if (o->keys) kcon_printf("[%5u] ", (uint32_t)le->st.ino);
+        if (le->is_link) k68_strcpy(col, "<Link>");
+        else if (le->d.is_dir) k68_strcpy(col, "Dir");
+        else {
+            uint32_t v = o->block ? (uint32_t)((le->st.size + 511ULL) / 512ULL) : (uint32_t)le->st.size;
+            k68_snprintf(col, sizeof(col), "%u", v);
+        }
+        kcon_printf("%-24s %7s %s", le->d.name, col, prot);
+        if (!o->nodates) kcon_printf(" %s %s", dstr, tstr);
+        if (le->is_link && le->link_tgt[0]) kcon_printf(" -> %s", le->link_tgt);
+        kcon_putc('\n');
+        if (le->st.comment[0]) kcon_printf(": %s\n", le->st.comment);
+    }
+    o->total_items++;
+    o->total_bytes += le->st.size;
+}
+
+static void list_stat_ent(const char *full, const fs_dirent_t *de, list_ent_t *le) {
+    le->d = *de;
+    k68_memset(&le->st, 0, sizeof(le->st));
+    le->is_link = 0;
+    le->link_tgt[0] = '\0';
+    fs_stat_t lst;
+    if (vfs_lstat(full, &lst) == 0 && (lst.mode & FS_MODE_IFMT) == FS_MODE_IFLNK) {
+        le->is_link = 1;
+        le->st = lst;
+        (void)vfs_readlink(full, le->link_tgt, sizeof(le->link_tgt));
+        fs_stat_t tst;
+        if (vfs_stat(full, &tst) == 0) {
+            le->st.size = tst.size;
+            le->st.mtime = tst.mtime;
+        }
+    } else if (vfs_stat(full, &le->st) != 0) {
+        le->st.size = de->size;
+        le->st.mode = de->is_dir ? (FS_MODE_IFDIR | 0755U) : (FS_MODE_IFREG | 0644U);
+    }
+}
+
+static void list_walk(const char *dir, list_opts_t *o, int depth) {
+    if (depth > 8 || o->broke) return;
+    if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); o->broke = 1; return; }
+    fs_dirent_t *raw = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
+    if (!raw) return;
+    int n = vfs_readdir(dir, raw, 512);
+    if (n < 0) { k68_free(raw); return; }
+    list_ent_t *ents = (n > 0) ? (list_ent_t *)k68_malloc(sizeof(list_ent_t) * (size_t)n) : NULL;
+    if (n > 0 && !ents) { k68_free(raw); return; }
+    for (int i = 0; i < n; i++) {
+        char full[256]; dos_join_amiga(dir, raw[i].name, full, sizeof(full));
+        list_stat_ent(full, &raw[i], &ents[i]);
+    }
+    k68_free(raw);
+    if (n > 1) list_sort_ents(ents, n, o);
+    int hdr_shown = 0;
+    if (!o->nohead && !o->lfmt && !o->quick && depth == 0) {
+        kcon_printf("Directory \"%s\"\n", dir);
+        hdr_shown = 1;
+    }
+    for (int i = 0; i < n; i++) {
+        if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); o->broke = 1; break; }
+        int matched = (!o->pat_buf || dos_match_pattern(o->pat_buf, ents[i].d.name, TRUE));
+        int show = matched;
+        if (show && o->sub_needle && o->sub_needle[0]) {
+            size_t nl = k68_strlen(o->sub_needle);
+            int hit = 0;
+            for (const char *h = ents[i].d.name; *h; h++) {
+                if (k68_strnicmp(h, o->sub_needle, nl) == 0) { hit = 1; break; }
+            }
+            if (!hit) show = 0;
+        }
+        if (show && o->files_only && ents[i].d.is_dir) show = 0;
+        if (show && o->dirs_only && !ents[i].d.is_dir) show = 0;
+        if (show && o->has_since && ents[i].st.mtime < o->since_ts) show = 0;
+        if (show && o->has_upto && ents[i].st.mtime > o->upto_ts) show = 0;
+        if (show) {
+            if (!hdr_shown && !o->nohead && !o->lfmt && !o->quick && depth > 0) {
+                kcon_printf("\nDirectory \"%s\"\n", dir);
+                hdr_shown = 1;
+            }
+            list_print_one(dir, &ents[i], o);
+        }
+        if (o->all && ents[i].d.is_dir && !ents[i].is_link) {
+            char full[256]; dos_join_amiga(dir, ents[i].d.name, full, sizeof(full));
+            list_walk(full, o, depth + 1);
+            if (o->broke) break;
+        }
+    }
+    if (ents) k68_free(ents);
 }
 
 int dcmd_list(const char *args) {
     LONG arr[17];
-    APTR ra = parse_cmd_args(
-        "DIR/M,P=PAT/K,KEYS/S,DATES/S,NODATES/S,TO/K,SUB/K,SINCE/K,UPTO/K,QUICK/S,BLOCK/S,NOHEAD/S,FILES/S,DIRS/S,LFORMAT/K,ALL/S,SORT/K",
-        arr, 17, args);
-    if (!ra) { kcon_puts("LIST: bad arguments\n"); return 10; }
+    APTR ra = parse_cmd_named("LIST", arr, 17, args);
+    if (!ra) return 10;
     list_opts_t o; k68_memset(&o, 0, sizeof(o));
     char pat_compiled[256]; pat_compiled[0] = '\0';
     if (arr[1]) {
@@ -458,12 +856,8 @@ int dcmd_list(const char *args) {
     o.keys = arr[2] ? 1 : 0;
     o.nodates = (arr[4] && !arr[3]) ? 1 : 0;
     o.sub_needle = arr[6] ? (const char *)(uintptr_t)arr[6] : NULL;
-    if (arr[7]) {
-        if (parse_amiga_datetime((const char *)(uintptr_t)arr[7], NULL, &o.since_ts) == 0) o.has_since = 1;
-    }
-    if (arr[8]) {
-        if (parse_amiga_datetime((const char *)(uintptr_t)arr[8], NULL, &o.upto_ts) == 0) o.has_upto = 1;
-    }
+    if (arr[7] && parse_amiga_datetime((const char *)(uintptr_t)arr[7], NULL, &o.since_ts, 0) == 0) o.has_since = 1;
+    if (arr[8] && parse_amiga_datetime((const char *)(uintptr_t)arr[8], NULL, &o.upto_ts, 0) == 0) o.has_upto = 1;
     o.quick = arr[9] ? 1 : 0;
     o.block = arr[10] ? 1 : 0;
     o.nohead = arr[11] ? 1 : 0;
@@ -471,7 +865,7 @@ int dcmd_list(const char *args) {
     o.dirs_only = arr[13] ? 1 : 0;
     o.lfmt = arr[14] ? (const char *)(uintptr_t)arr[14] : NULL;
     o.all = arr[15] ? 1 : 0;
-    o.sort_str = arr[16] ? (const char *)(uintptr_t)arr[16] : "D";
+    list_parse_sort(arr[16] ? (const char *)(uintptr_t)arr[16] : NULL, &o);
 
     char *to_buf = NULL; size_t to_len = 0;
     const char *to_path = arr[5] ? (const char *)(uintptr_t)arr[5] : NULL;
@@ -480,6 +874,7 @@ int dcmd_list(const char *args) {
         if (to_buf) kcon_capture_push(to_buf, 65535, &to_len, 0);
     }
 
+    int rc = 0;
     char **dirs = arr[0] ? (char **)(uintptr_t)arr[0] : NULL;
     if (!dirs || !dirs[0]) {
         list_walk(g_cwd, &o, 0);
@@ -489,6 +884,11 @@ int dcmd_list(const char *args) {
             if (dos_has_wildcard(spec)) {
                 char d[256], pat[128], pbuf[256];
                 dos_split_dir_pat(spec, d, sizeof(d), pat, sizeof(pat));
+                fs_stat_t dst;
+                if (vfs_stat(d, &dst) != 0) {
+                    kcon_printf("Could not find '%s'\n", spec);
+                    g_ioerr = 205; rc = 10; continue;
+                }
                 dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
                 const char *saved = o.pat_buf;
                 o.pat_buf = pbuf;
@@ -497,44 +897,35 @@ int dcmd_list(const char *args) {
             } else {
                 char r[256]; dos_resolve_rel(spec, r, sizeof(r));
                 fs_stat_t st;
-                if (vfs_stat(r, &st) != 0) {
+                if (vfs_lstat(r, &st) != 0) {
                     kcon_printf("Could not find '%s'\n", spec);
-                    g_ioerr = 205;
-                } else if (st.mode & FS_MODE_IFDIR) {
+                    g_ioerr = 205; rc = 10;
+                } else if ((st.mode & FS_MODE_IFMT) != FS_MODE_IFLNK && (st.mode & FS_MODE_IFDIR)) {
                     list_walk(r, &o, 0);
                 } else {
                     char d[256], fn[128];
                     dos_split_dir_pat(r, d, sizeof(d), fn, sizeof(fn));
-                    fs_dirent_t e; k68_memset(&e, 0, sizeof(e));
-                    k68_strncpy(e.name, fn, sizeof(e.name) - 1);
-                    e.size = st.size; e.ino = st.ino;
-                    if (o.lfmt) {
-                        char ln[384]; list_format_entry(o.lfmt, d, &e, &st, ln, sizeof(ln));
-                        kcon_printf("%s\n", ln);
-                    } else {
-                        char prot[9], dstr[24], tstr[16];
-                        dos_format_prot(st.amiga_prot, prot);
-                        dos_format_amiga_date(st.mtime, dstr, sizeof(dstr), tstr, sizeof(tstr), 0);
-                        if (o.keys) kcon_printf("[%5u] ", (uint32_t)st.ino);
-                        kcon_printf("%-24s %7u %s %s %s\n", e.name, (uint32_t)st.size, prot, dstr, tstr);
-                        if (st.comment[0]) kcon_printf(": %s\n", st.comment);
-                    }
-                    o.total_items++;
-                    o.total_bytes += st.size;
+                    fs_dirent_t de; k68_memset(&de, 0, sizeof(de));
+                    k68_strncpy(de.name, fn, sizeof(de.name) - 1);
+                    list_ent_t le;
+                    list_stat_ent(r, &de, &le);
+                    list_print_one(d, &le, &o);
                 }
             }
+            if (o.broke) break;
         }
     }
-    if (!o.nohead && !o.lfmt && !o.quick) {
+    if (!o.nohead && !o.lfmt && !o.quick && !o.broke && rc == 0) {
         kcon_printf("%d item(s) - %u bytes used.\n", o.total_items, (uint32_t)o.total_bytes);
     }
     if (to_path && to_buf) {
         kcon_capture_pop();
-        out_str_to_file_or_con(to_path, to_buf, (uint32_t)to_len);
+        if (out_str_to_file_or_con(to_path, to_buf, (uint32_t)to_len) != 0) rc = 10;
         k68_free(to_buf);
     }
     dos_free_args(ra);
-    return 0;
+    if (o.broke) return 5;
+    return rc;
 }
 
 /* ==================== CD / Assign / MakeDir / Rename / MakeLink ==================== */
@@ -607,24 +998,53 @@ static void print_assign_entry(const k68_assign_t *a) {
     }
 }
 
-int dcmd_assign(const char *args) {
-    if (!args || !args[0]) {
-        int n = vfs_assign_count();
-        kcon_puts("Volumes/Assigns:\n");
-        for (int i = 0; i < n; i++) {
-            k68_assign_t one;
-            if (vfs_assign_get(i, &one) == 0) print_assign_entry(&one);
-        }
-        return 0;
+static void assign_print_vols(void) {
+    kcon_puts("Volumes:\n");
+    for (int i = 0; i < vfs_mount_count(); i++) {
+        k68_mount_t *mt = vfs_get_mount(i);
+        kcon_printf("  %s (%s:)\n", mt->mnt->label, mt->dev_name);
     }
+    kcon_puts("  Ram Disk (RAM:)\n");
+}
+
+static void assign_print_dirs(const char *filter) {
+    kcon_puts("Directories:\n");
+    int n = vfs_assign_count();
+    for (int i = 0; i < n; i++) {
+        k68_assign_t one;
+        if (vfs_assign_get(i, &one) == 0 && (!filter || !filter[0] || k68_stricmp(one.name, filter) == 0)) {
+            print_assign_entry(&one);
+        }
+    }
+}
+
+static void assign_print_devs(void) {
+    kcon_puts("Devices:\n");
+    for (int i = 0; i < vfs_mount_count(); i++) {
+        k68_mount_t *mt = vfs_get_mount(i);
+        kcon_printf("  %s:\n", mt->dev_name);
+    }
+    kcon_puts("  RAM:  CON:  RAW:  NIL:  NULL:  PIPE:  QUEUE:  FIFO:  AUX:  SER:  PRT:  PAR:  SPEAK:  ZERO:  RANDOM:  CLIP:  AUDIO:  TCP:  HTTP:\n");
+    int mc = dos_mounted_dev_count();
+    if (mc > 0) {
+        kcon_puts("  DOSDrivers:");
+        for (int i = 0; i < mc; i++) {
+            dos_mount_spec_t sp;
+            if (dos_mounted_dev_get(i, &sp) == 0) kcon_printf(" %s:", sp.dev_name);
+        }
+        kcon_puts("\n");
+    }
+}
+
+int dcmd_assign(const char *args) {
     LONG arr[12];
-    APTR ra = parse_cmd_args("NAME,TARGET/M,LIST/S,EXISTS/S,DISMOUNT/S,DEFER/S,PATH/S,ADD/S,REMOVE/S,VOLS/S,DIRS/S,DEVICES/S",
-                             arr, 12, args);
-    if (!ra) { kcon_puts("ASSIGN: bad arguments\n"); return 10; }
+    APTR ra = parse_cmd_named("ASSIGN", arr, 12, args);
+    if (!ra) return 10;
     const char *name = arr[0] ? (const char *)(uintptr_t)arr[0] : NULL;
     char clean_nm[32];
     if (name) {
         k68_strncpy(clean_nm, name, sizeof(clean_nm) - 1);
+        clean_nm[sizeof(clean_nm) - 1] = '\0';
         size_t l = k68_strlen(clean_nm);
         if (l > 0 && clean_nm[l - 1] == ':') clean_nm[l - 1] = '\0';
     } else clean_nm[0] = '\0';
@@ -639,40 +1059,32 @@ int dcmd_assign(const char *args) {
                 return 0;
             }
         }
+        if (k68_stricmp(clean_nm, "RAM") == 0) {
+            kcon_puts("  RAM          Ram Disk:\n");
+            dos_free_args(ra); return 0;
+        }
+        for (int i = 0; i < vfs_mount_count(); i++) {
+            k68_mount_t *mt = vfs_get_mount(i);
+            if (k68_stricmp(mt->dev_name, clean_nm) == 0 ||
+                (mt->mnt && k68_stricmp(mt->mnt->label, clean_nm) == 0)) {
+                kcon_printf("  %-12s %s:\n", mt->mnt ? mt->mnt->label : mt->dev_name, mt->dev_name);
+                dos_free_args(ra); return 0;
+            }
+        }
+        for (int i = 0; i < dos_mounted_dev_count(); i++) {
+            dos_mount_spec_t sp;
+            if (dos_mounted_dev_get(i, &sp) == 0 && k68_stricmp(sp.dev_name, clean_nm) == 0) {
+                kcon_printf("  %-12s [mounted]\n", sp.dev_name);
+                dos_free_args(ra); return 0;
+            }
+        }
         dos_free_args(ra);
         return 5;
     }
-    if (arr[9]) { /* VOLS */
-        for (int i = 0; i < vfs_mount_count(); i++) {
-            k68_mount_t *mt = vfs_get_mount(i);
-            kcon_printf("  %s (%s:)\n", mt->mnt->label, mt->dev_name);
-        }
-        kcon_puts("  Ram Disk (RAM:)\n");
-        dos_free_args(ra); return 0;
-    }
-    if (arr[11]) { /* DEVICES */
-        for (int i = 0; i < vfs_mount_count(); i++) {
-            k68_mount_t *mt = vfs_get_mount(i);
-            kcon_printf("  %s:\n", mt->dev_name);
-        }
-        kcon_puts("  RAM:  CON:  RAW:  NIL:  NULL:  PIPE:  QUEUE:  FIFO:  AUX:  SER:  PRT:  PAR:  SPEAK:  ZERO:  RANDOM:  CLIP:  AUDIO:  TCP:  HTTP:\n");
-        int mc = dos_mounted_dev_count();
-        if (mc > 0) {
-            kcon_puts("  DOSDrivers:");
-            for (int i = 0; i < mc; i++) {
-                dos_mount_spec_t sp;
-                if (dos_mounted_dev_get(i, &sp) == 0) kcon_printf(" %s:", sp.dev_name);
-            }
-            kcon_puts("\n");
-        }
-        dos_free_args(ra); return 0;
-    }
-    if (arr[10]) { /* DIRS */
-        int n = vfs_assign_count();
-        for (int i = 0; i < n; i++) {
-            k68_assign_t one;
-            if (vfs_assign_get(i, &one) == 0) print_assign_entry(&one);
-        }
+    if (arr[9] || arr[10] || arr[11]) { /* Combinable VOLS / DIRS / DEVICES */
+        if (arr[9])  assign_print_vols();
+        if (arr[10]) assign_print_dirs(clean_nm);
+        if (arr[11]) assign_print_devs();
         dos_free_args(ra); return 0;
     }
     if (arr[4] && clean_nm[0]) { /* DISMOUNT */
@@ -686,9 +1098,44 @@ int dcmd_assign(const char *args) {
         int rc = vfs_assign_remove(clean_nm) == 0 ? 0 : 5;
         dos_free_args(ra); return rc;
     }
-    if (arr[8] && clean_nm[0]) { /* REMOVE */
-        int rc = vfs_assign_remove(clean_nm) == 0 ? 0 : 5;
-        dos_free_args(ra); return rc;
+    if (arr[8] && clean_nm[0]) { /* REMOVE (whole assign OR matching targets) */
+        if (!arr[1]) {
+            int rc = vfs_assign_remove(clean_nm) == 0 ? 0 : 5;
+            dos_free_args(ra); return rc;
+        }
+        char **tgts = (char **)(uintptr_t)arr[1];
+        k68_assign_t cur;
+        int found = 0;
+        for (int i = 0; i < vfs_assign_count(); i++) {
+            if (vfs_assign_get(i, &cur) == 0 && k68_stricmp(cur.name, clean_nm) == 0) { found = 1; break; }
+        }
+        if (!found) { dos_free_args(ra); return 5; }
+        char keep[1 + K68_ASSIGN_MAX_EXTRA][128];
+        int nkeep = 0, removed = 0;
+        char all_t[1 + K68_ASSIGN_MAX_EXTRA][128];
+        int nall = 0;
+        k68_strncpy(all_t[nall++], cur.target, 127); all_t[0][127] = '\0';
+        for (int e = 0; e < cur.extra_cnt && nall < 1 + K68_ASSIGN_MAX_EXTRA; e++) {
+            k68_strncpy(all_t[nall], cur.extra[e], 127); all_t[nall][127] = '\0'; nall++;
+        }
+        for (int a = 0; a < nall; a++) {
+            int drop = 0;
+            for (int t = 0; tgts && tgts[t]; t++) {
+                char rt[128], rp[128];
+                dos_resolve_rel(tgts[t], rt, sizeof(rt));
+                vfs_translate_path(rt, g_cwd, rp, sizeof(rp));
+                if (k68_stricmp(all_t[a], rt) == 0 || k68_stricmp(all_t[a], rp) == 0) { drop = 1; break; }
+            }
+            if (drop) removed++;
+            else { k68_strcpy(keep[nkeep++], all_t[a]); }
+        }
+        if (removed == 0) { dos_free_args(ra); return 5; }
+        (void)vfs_assign_remove(clean_nm);
+        for (int k = 0; k < nkeep; k++) {
+            if (k == 0) (void)vfs_assign_set_flags(clean_nm, keep[k], g_cwd, cur.is_defer, cur.is_path);
+            else        (void)vfs_assign_add(clean_nm, keep[k], g_cwd);
+        }
+        dos_free_args(ra); return 0;
     }
     if (clean_nm[0] && arr[1]) {
         char **tgts = (char **)(uintptr_t)arr[1];
@@ -698,6 +1145,13 @@ int dcmd_assign(const char *args) {
         int rc = 0;
         for (int i = 0; tgts && tgts[i]; i++) {
             char rt[256]; dos_resolve_rel(tgts[i], rt, sizeof(rt));
+            if (!is_defer && !is_path) {
+                fs_stat_t st;
+                if (vfs_stat(rt, &st) != 0) {
+                    kcon_printf("ASSIGN: can't find '%s'\n", tgts[i]);
+                    g_ioerr = 205; rc = 10; continue;
+                }
+            }
             if (i == 0 && !is_add) {
                 rc |= (vfs_assign_set_flags(clean_nm, rt, g_cwd, is_defer != 0, is_path != 0) == 0 ? 0 : 10);
             } else {
@@ -714,13 +1168,12 @@ int dcmd_assign(const char *args) {
         int rc = vfs_assign_remove(clean_nm) == 0 ? 0 : 5;
         dos_free_args(ra); return rc;
     }
-    /* Default list */
-    int n = vfs_assign_count();
-    for (int i = 0; i < n; i++) {
-        k68_assign_t one;
-        if (vfs_assign_get(i, &one) == 0 && (!clean_nm[0] || k68_stricmp(one.name, clean_nm) == 0)) {
-            print_assign_entry(&one);
-        }
+    if (!clean_nm[0]) {
+        assign_print_vols();
+        assign_print_dirs(NULL);
+        assign_print_devs();
+    } else {
+        assign_print_dirs(clean_nm);
     }
     dos_free_args(ra);
     return 0;
@@ -728,13 +1181,21 @@ int dcmd_assign(const char *args) {
 
 int dcmd_makedir(const char *args) {
     LONG arr[1];
-    APTR ra = parse_cmd_args("NAME/M/A", arr, 1, args);
+    APTR ra = parse_cmd_named("MAKEDIR", arr, 1, args);
     if (!ra) return 10;
     char **names = (char **)(uintptr_t)arr[0];
     int rc = 0;
     for (int i = 0; names && names[i]; i++) {
         char r[256]; dos_resolve_rel(names[i], r, sizeof(r));
-        if (vfs_mkdir(r) != 0) { kcon_printf("MakeDir: failed '%s'\n", names[i]); rc = 10; }
+        fs_stat_t st;
+        if (vfs_stat(r, &st) == 0) {
+            kcon_printf("MakeDir: '%s' already exists\n", names[i]);
+            g_ioerr = 203; rc = 10; continue;
+        }
+        if (vfs_mkdir(r) != 0) {
+            kcon_printf("MakeDir: failed '%s'\n", names[i]);
+            g_ioerr = 205; rc = 10;
+        }
     }
     dos_free_args(ra);
     return rc;
@@ -742,24 +1203,78 @@ int dcmd_makedir(const char *args) {
 
 int dcmd_rename(const char *args) {
     LONG arr[3];
-    APTR ra = parse_cmd_args("FROM/M,TO=AS,QUIET/S", arr, 3, args);
+    APTR ra = parse_cmd_named("RENAME", arr, 3, args);
     if (!ra) return 10;
     char *items[24]; const char *to = NULL;
     int n = split_multi_tail(&arr[0], &arr[1], items, 24, &to);
+    int quiet = arr[2] ? 1 : 0;
     if (n <= 0 || !to) { dos_free_args(ra); return 10; }
     char rto[256]; dos_resolve_rel(to, rto, sizeof(rto));
     fs_stat_t dst_st;
     int dst_dir = (vfs_stat(rto, &dst_st) == 0 && (dst_st.mode & FS_MODE_IFDIR));
+    /* Expand wildcards to count total sources first */
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        if (dos_has_wildcard(items[i])) {
+            char d[256], pat[128], pbuf[256];
+            dos_split_dir_pat(items[i], d, sizeof(d), pat, sizeof(pat));
+            dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
+            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 256);
+            if (ents) {
+                int c = vfs_readdir(d, ents, 256);
+                for (int j = 0; j < c; j++) if (dos_match_pattern(pbuf, ents[j].name, TRUE)) total++;
+                k68_free(ents);
+            }
+        } else total++;
+    }
+    if (total > 1 && !dst_dir) {
+        if (!quiet) kcon_puts("Rename: destination must be a directory\n");
+        g_ioerr = 212;
+        dos_free_args(ra);
+        return 10;
+    }
     int rc = 0;
     for (int i = 0; i < n; i++) {
-        char rs[256], rd[256]; dos_resolve_rel(items[i], rs, sizeof(rs));
-        if (dst_dir) {
-            char d[256], fn[128]; dos_split_dir_pat(rs, d, sizeof(d), fn, sizeof(fn));
-            dos_join_amiga(rto, fn, rd, sizeof(rd));
+        if (dos_has_wildcard(items[i])) {
+            char d[256], pat[128], pbuf[256];
+            dos_split_dir_pat(items[i], d, sizeof(d), pat, sizeof(pat));
+            dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
+            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 256);
+            if (!ents) { rc = 20; break; }
+            int c = vfs_readdir(d, ents, 256);
+            int hits = 0;
+            for (int j = 0; j < c; j++) {
+                if (!dos_match_pattern(pbuf, ents[j].name, TRUE)) continue;
+                hits++;
+                char rs[256], rd[256];
+                dos_join_amiga(d, ents[j].name, rs, sizeof(rs));
+                if (dst_dir) dos_join_amiga(rto, ents[j].name, rd, sizeof(rd));
+                else k68_strncpy(rd, rto, sizeof(rd));
+                if (vfs_rename(rs, rd) != 0) {
+                    if (!quiet) kcon_printf("Rename: failed '%s'\n", rs);
+                    g_ioerr = 215; rc = 10;
+                }
+            }
+            k68_free(ents);
+            if (!hits) {
+                if (!quiet) kcon_printf("Rename: no match for '%s'\n", items[i]);
+                g_ioerr = 205; rc = 10;
+            }
         } else {
-            k68_strncpy(rd, rto, sizeof(rd));
+            char rs[256], rd[256]; dos_resolve_rel(items[i], rs, sizeof(rs));
+            if (dst_dir) {
+                char d[256], fn[128]; dos_split_dir_pat(rs, d, sizeof(d), fn, sizeof(fn));
+                dos_join_amiga(rto, fn, rd, sizeof(rd));
+            } else {
+                k68_strncpy(rd, rto, sizeof(rd));
+            }
+            if (vfs_rename(rs, rd) != 0) {
+                if (!quiet) kcon_printf("Rename: failed '%s'\n", items[i]);
+                fs_stat_t ss;
+                g_ioerr = (vfs_stat(rs, &ss) != 0) ? 205 : 215;
+                rc = 10;
+            }
         }
-        if (vfs_rename(rs, rd) != 0) { kcon_printf("Rename: failed '%s'\n", items[i]); rc = 10; }
     }
     dos_free_args(ra);
     return rc;
@@ -767,31 +1282,95 @@ int dcmd_rename(const char *args) {
 
 int dcmd_makelink(const char *args) {
     LONG arr[5];
-    APTR ra = parse_cmd_args("FROM/A,TO/A,HARD/S,SOFT/S,FORCE/S", arr, 5, args);
+    APTR ra = parse_cmd_named("MAKELINK", arr, 5, args);
     if (!ra) return 10;
     char rf[256], rt[256];
     dos_resolve_rel((const char *)(uintptr_t)arr[0], rf, sizeof(rf));
     const char *raw_t = (const char *)(uintptr_t)arr[1];
+    int is_soft = arr[3] ? 1 : 0;
+    if (!is_soft) {
+        char check_p[256];
+        dos_resolve_rel(raw_t, check_p, sizeof(check_p));
+        fs_stat_t st;
+        if (vfs_stat(check_p, &st) != 0) {
+            kcon_printf("MakeLink: target '%s' not found\n", raw_t);
+            g_ioerr = 205;
+            dos_free_args(ra);
+            return 10;
+        }
+    }
     if (k68_strchr(raw_t, ':')) vfs_translate_path(raw_t, g_cwd, rt, sizeof(rt));
     else k68_strncpy(rt, raw_t, sizeof(rt));
     if (arr[4]) (void)vfs_unlink(rf); /* FORCE */
     int rc = vfs_symlink(rt, rf) == 0 ? 0 : 10;
+    if (rc != 0) {
+        kcon_printf("MakeLink: failed to create link '%s'\n", (const char *)(uintptr_t)arr[0]);
+        g_ioerr = 205;
+    }
     dos_free_args(ra);
     return rc;
 }
 
-/* ==================== Copy (Streaming, Wildcards, ALL, CLONE/DATES/NOPRO/COM/MAKEDIR) ==================== */
-static int copy_single_file(const char *src, const char *dst, int clone, int dates, int nopro, int com) {
+/* ==================== Copy (Streaming, Wildcards, ALL, CLONE/DATES/NOPRO/COM/MAKEDIR/FORCE/UPDATE) ==================== */
+extern BOOL dos_IsFileSystem(const char *name);
+extern BPTR dos_Open(const char *name, LONG mode);
+extern LONG dos_Write(BPTR fh_b, CONST_APTR b, LONG len);
+extern BOOL dos_Close(BPTR fh_b);
+
+typedef struct {
+    int all, quiet, clone, dates, nopro, com, force, update;
+    uint32_t buf_sz;
+} copy_opts_t;
+
+static int copy_single_file(const char *src, const char *dst, const copy_opts_t *o) {
+    char psrc[256], pdst[256];
+    vfs_translate_path(src, g_cwd, psrc, sizeof(psrc));
+    vfs_translate_path(dst, g_cwd, pdst, sizeof(pdst));
+    if (k68_stricmp(psrc, pdst) == 0) {
+        if (!o->quiet) kcon_printf("Copy: cannot copy '%s' onto itself\n", src);
+        g_ioerr = 202;
+        return 10;
+    }
     fs_stat_t st;
     if (vfs_stat(src, &st) != 0 || !(st.mode & FS_MODE_IFREG)) return 10;
-    uint8_t *buf = (uint8_t *)k68_malloc(16384);
+    int dst_is_fs = dos_IsFileSystem(dst) ? 1 : 0;
+    if (dst_is_fs) {
+        fs_stat_t dst_st;
+        if (vfs_stat(dst, &dst_st) == 0) {
+            if (o->update && dst_st.mtime >= st.mtime) return 0;
+            if (dst_st.amiga_prot & 0x01U) {
+                if (!o->force) {
+                    if (!o->quiet) kcon_printf("Copy: '%s' is protected from deletion\n", dst);
+                    g_ioerr = 222;
+                    return 10;
+                }
+                (void)vfs_set_prot(dst, dst_st.amiga_prot & ~0x01U);
+            }
+        }
+    }
+    uint8_t *buf = (uint8_t *)k68_malloc(o->buf_sz);
     if (!buf) return 20;
+    if (!dst_is_fs) {
+        BPTR fh = dos_Open(dst, 1006 /* MODE_NEWFILE */);
+        if (!fh) { k68_free(buf); return 10; }
+        uint64_t off = 0;
+        while (off < st.size) {
+            uint32_t chunk = (st.size - off > o->buf_sz) ? o->buf_sz : (uint32_t)(st.size - off);
+            uint32_t got = 0;
+            if (vfs_read_at(src, off, buf, chunk, &got) != 0 || got == 0) break;
+            (void)dos_Write(fh, buf, (LONG)got);
+            off += got;
+        }
+        (void)dos_Close(fh);
+        k68_free(buf);
+        return 0;
+    }
     uint64_t off = 0;
     if (st.size == 0) {
-        vfs_write_all(dst, "", 0);
+        if (vfs_write_all(dst, "", 0) != 0) { k68_free(buf); return 10; }
     } else {
         while (off < st.size) {
-            uint32_t chunk = (st.size - off > 16384ULL) ? 16384U : (uint32_t)(st.size - off);
+            uint32_t chunk = (st.size - off > o->buf_sz) ? o->buf_sz : (uint32_t)(st.size - off);
             uint32_t got = 0, wr = 0;
             if (vfs_read_at(src, off, buf, chunk, &got) != 0 || got == 0) break;
             if (off == 0) {
@@ -803,27 +1382,30 @@ static int copy_single_file(const char *src, const char *dst, int clone, int dat
         }
     }
     k68_free(buf);
-    if (clone || dates) (void)vfs_set_mtime(dst, st.mtime);
-    if (!nopro)         (void)vfs_set_prot(dst, st.amiga_prot);
-    if ((clone || com) && st.comment[0]) (void)vfs_set_comment(dst, st.comment);
+    if (o->clone || o->dates) (void)vfs_set_mtime(dst, st.mtime);
+    if (o->nopro) (void)vfs_set_prot(dst, 0U);
+    else          (void)vfs_set_prot(dst, o->clone ? st.amiga_prot : (st.amiga_prot & ~0x10U));
+    if ((o->clone || o->com) && st.comment[0]) (void)vfs_set_comment(dst, st.comment);
     return 0;
 }
 
-static int copy_dir_rec(const char *src_dir, const char *dst_dir, int all, int clone, int dates, int nopro, int com, int depth) {
+static int copy_dir_rec(const char *src_dir, const char *dst_dir, const char *pat_buf, const copy_opts_t *o, int depth) {
     if (depth > 8) return 0;
-    (void)vfs_mkdir(dst_dir);
-    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+    if (!pat_buf) (void)vfs_mkdir(dst_dir);
+    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
     if (!ents) return 20;
-    int n = vfs_readdir(src_dir, ents, 128);
+    int n = vfs_readdir(src_dir, ents, 512);
     int rc = 0;
     for (int i = 0; i < n; i++) {
         char sp[256], dp[256];
         dos_join_amiga(src_dir, ents[i].name, sp, sizeof(sp));
         dos_join_amiga(dst_dir, ents[i].name, dp, sizeof(dp));
         if (ents[i].is_dir) {
-            if (all) rc |= copy_dir_rec(sp, dp, all, clone, dates, nopro, com, depth + 1);
-        } else {
-            rc |= copy_single_file(sp, dp, clone, dates, nopro, com);
+            if (o->all) rc |= copy_dir_rec(sp, dp, pat_buf, o, depth + 1);
+        } else if (!pat_buf || dos_match_pattern(pat_buf, ents[i].name, TRUE)) {
+            if (pat_buf) (void)vfs_mkdir(dst_dir);
+            if (!o->quiet) kcon_printf("  %s..copied\n", ents[i].name);
+            rc |= copy_single_file(sp, dp, o);
         }
     }
     k68_free(ents);
@@ -831,18 +1413,36 @@ static int copy_dir_rec(const char *src_dir, const char *dst_dir, int all, int c
 }
 
 int dcmd_copy(const char *args) {
-    LONG arr[11];
-    APTR ra = parse_cmd_args("FROM/M,TO,ALL/S,QUIET/S,BUF=BUFFER/K/N,CLONE/S,DATES/S,NOPRO/S,COM/S,NOREQ/S,MAKEDIR/S", arr, 11, args);
-    if (!ra) { kcon_puts("COPY: bad arguments\n"); return 10; }
+    LONG arr[13];
+    APTR ra = parse_cmd_named("COPY", arr, 13, args);
+    if (!ra) return 10;
     char *items[24]; const char *to = NULL;
     int n = split_multi_tail(&arr[0], &arr[1], items, 24, &to);
     if (n <= 0) { dos_free_args(ra); return 10; }
     if (!to) to = g_cwd;
-    int all = arr[2] ? 1 : 0, quiet = arr[3] ? 1 : 0;
-    int clone = arr[5] ? 1 : 0, dates = arr[6] ? 1 : 0, nopro = arr[7] ? 1 : 0, com = arr[8] ? 1 : 0;
+    copy_opts_t o;
+    o.all    = arr[2] ? 1 : 0;
+    o.quiet  = arr[3] ? 1 : 0;
+    o.clone  = arr[5] ? 1 : 0;
+    o.dates  = arr[6] ? 1 : 0;
+    o.nopro  = arr[7] ? 1 : 0;
+    o.com    = arr[8] ? 1 : 0;
+    o.force  = arr[11] ? 1 : 0;
+    o.update = arr[12] ? 1 : 0;
+    o.buf_sz = 16384U;
+    if (arr[4]) {
+        LONG blks = *(LONG *)(uintptr_t)arr[4];
+        if (blks < 1) blks = 1;
+        uint32_t sz = (uint32_t)blks * 512U;
+        if (sz > 65536U) sz = 65536U;
+        o.buf_sz = sz;
+    }
     int makedir = arr[10] ? 1 : 0;
     char rto[256]; dos_resolve_rel(to, rto, sizeof(rto));
-    if (makedir) (void)vfs_mkdir(rto);
+    if (makedir) {
+        (void)ensure_parent_dirs(rto);
+        (void)vfs_mkdir(rto);
+    }
     fs_stat_t dst_st;
     int dst_dir = (vfs_stat(rto, &dst_st) == 0 && (dst_st.mode & FS_MODE_IFDIR));
     int rc = 0;
@@ -853,30 +1453,16 @@ int dcmd_copy(const char *args) {
             dos_split_dir_pat(spec, d, sizeof(d), pat, sizeof(pat));
             dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
             (void)vfs_mkdir(rto);
-            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
-            if (!ents) { rc = 20; break; }
-            int cnt = vfs_readdir(d, ents, 128);
-            for (int j = 0; j < cnt; j++) {
-                if (!dos_match_pattern(pbuf, ents[j].name, TRUE)) continue;
-                char sp[256], dp[256];
-                dos_join_amiga(d, ents[j].name, sp, sizeof(sp));
-                dos_join_amiga(rto, ents[j].name, dp, sizeof(dp));
-                if (ents[j].is_dir) {
-                    if (all) rc |= copy_dir_rec(sp, dp, all, clone, dates, nopro, com, 0);
-                } else {
-                    if (!quiet) kcon_printf("  %s..copied\n", ents[j].name);
-                    rc |= copy_single_file(sp, dp, clone, dates, nopro, com);
-                }
-            }
-            k68_free(ents);
+            rc |= copy_dir_rec(d, rto, pbuf, &o, 0);
         } else {
             char rs[256]; dos_resolve_rel(spec, rs, sizeof(rs));
             fs_stat_t sst;
             if (vfs_stat(rs, &sst) != 0) {
-                kcon_printf("Copy: cannot open '%s'\n", spec); g_ioerr = 205; rc = 10; continue;
+                if (!o.quiet) kcon_printf("Copy: cannot open '%s'\n", spec);
+                g_ioerr = 205; rc = 10; continue;
             }
             if (sst.mode & FS_MODE_IFDIR) {
-                rc |= copy_dir_rec(rs, rto, all, clone, dates, nopro, com, 0);
+                rc |= copy_dir_rec(rs, rto, NULL, &o, 0);
             } else {
                 char dp[256];
                 if (dst_dir) {
@@ -885,8 +1471,9 @@ int dcmd_copy(const char *args) {
                 } else {
                     k68_strncpy(dp, rto, sizeof(dp));
                 }
-                if (copy_single_file(rs, dp, clone, dates, nopro, com) != 0) {
-                    kcon_printf("Copy: failed '%s'\n", spec); rc = 10;
+                if (copy_single_file(rs, dp, &o) != 0) {
+                    if (!o.quiet && g_ioerr != 202 && g_ioerr != 222) kcon_printf("Copy: failed '%s'\n", spec);
+                    rc = 10;
                 }
             }
         }
@@ -899,35 +1486,51 @@ int dcmd_copy(const char *args) {
 static int delete_one(const char *path, int all, int force, int quiet, int depth) {
     if (depth > 8) return 0;
     fs_stat_t st;
-    if (vfs_lstat(path, &st) != 0) { g_ioerr = 205; return 10; }
+    if (vfs_lstat(path, &st) != 0) {
+        if (!quiet) kcon_printf("Not Deleted: %s (object not found)\n", path);
+        g_ioerr = 205;
+        return 10;
+    }
     if ((st.amiga_prot & 0x01U) && !force) { /* FIBF_DELETE set => protected from deletion! */
-        kcon_printf("%s: object is protected from deletion\n", path);
+        if (!quiet) kcon_printf("%s: object is protected from deletion\n", path);
         g_ioerr = 222;
         return 10;
     }
-    if (st.mode & FS_MODE_IFDIR) {
+    if ((st.mode & FS_MODE_IFMT) != FS_MODE_IFLNK && (st.mode & FS_MODE_IFDIR)) {
         if (all) {
-            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 256);
             if (!ents) return 20;
-            int n = vfs_readdir(path, ents, 128);
-            for (int i = 0; i < n; i++) {
-                char ch[256]; dos_join_amiga(path, ents[i].name, ch, sizeof(ch));
-                if (delete_one(ch, 1, force, quiet, depth + 1) != 0) { k68_free(ents); return 10; }
+            for (;;) {
+                int n = vfs_readdir(path, ents, 256);
+                if (n <= 0) break;
+                int prev_n = n;
+                for (int i = 0; i < n; i++) {
+                    char ch[256]; dos_join_amiga(path, ents[i].name, ch, sizeof(ch));
+                    if (delete_one(ch, 1, force, quiet, depth + 1) != 0) { k68_free(ents); return 10; }
+                }
+                if (prev_n < 256) break;
             }
             k68_free(ents);
         }
-        if (vfs_rmdir(path) != 0) { g_ioerr = 216; return 10; }
+        if (vfs_rmdir(path) != 0) {
+            if (!quiet) kcon_printf("%s Not Deleted: directory not empty\n", path);
+            g_ioerr = 216;
+            return 10;
+        }
         if (!quiet) kcon_printf("%s Deleted (dir)\n", path);
         return 0;
     }
-    if (vfs_unlink(path) != 0) { return 10; }
+    if (vfs_unlink(path) != 0) {
+        if (!quiet) kcon_printf("Not Deleted: %s\n", path);
+        return 10;
+    }
     if (!quiet) kcon_printf("%s Deleted\n", path);
     return 0;
 }
 
 int dcmd_delete(const char *args) {
     LONG arr[4];
-    APTR ra = parse_cmd_args("FILE/M/A,ALL/S,QUIET/S,FORCE/S", arr, 4, args);
+    APTR ra = parse_cmd_named("DELETE", arr, 4, args);
     if (!ra) return 10;
     char **files = (char **)(uintptr_t)arr[0];
     int all = arr[1] ? 1 : 0, quiet = arr[2] ? 1 : 0, force = arr[3] ? 1 : 0;
@@ -938,16 +1541,23 @@ int dcmd_delete(const char *args) {
             char d[256], pat[128], pbuf[256];
             dos_split_dir_pat(spec, d, sizeof(d), pat, sizeof(pat));
             dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
-            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
             if (!ents) { rc = 20; break; }
-            int n = vfs_readdir(d, ents, 128);
+            int n = vfs_readdir(d, ents, 512);
+            int hits = 0;
             for (int j = 0; j < n; j++) {
                 if (dos_match_pattern(pbuf, ents[j].name, TRUE)) {
+                    hits++;
                     char fp[256]; dos_join_amiga(d, ents[j].name, fp, sizeof(fp));
                     if (delete_one(fp, all, force, quiet, 0) != 0) rc = 10;
                 }
             }
             k68_free(ents);
+            if (!hits) {
+                if (!quiet) kcon_printf("Not Deleted: %s (object not found)\n", spec);
+                g_ioerr = 205;
+                if (rc == 0) rc = 5;
+            }
         } else {
             char r[256]; dos_resolve_rel(spec, r, sizeof(r));
             if (delete_one(r, all, force, quiet, 0) != 0) rc = 10;
@@ -973,9 +1583,12 @@ static uint32_t prot_bit(char c) {
     }
 }
 
-static int apply_prot_one(const char *path, const char *flags, int add, int sub, int is_grp, int is_oth) {
+static int apply_prot_one(const char *path, const char *flags, int add, int sub, int is_grp, int is_oth, int quiet) {
     fs_stat_t st;
-    if (vfs_stat(path, &st) != 0) { g_ioerr = 205; return 10; }
+    if (vfs_stat(path, &st) != 0) {
+        if (!quiet) kcon_printf("Protect: cannot find '%s'\n", path);
+        g_ioerr = 205; return 10;
+    }
     uint32_t p = st.amiga_prot;
     uint32_t shift = is_grp ? 8U : (is_oth ? 12U : 0U);
     if (!flags || !flags[0]) {
@@ -1019,90 +1632,129 @@ static int apply_prot_one(const char *path, const char *flags, int add, int sub,
     return vfs_set_prot(path, p) == 0 ? 0 : 10;
 }
 
-static int walk_meta(const char *spec, int all, int (*fn)(const char *, const void *), const void *ctx) {
+static int walk_meta_dir(const char *dir, const char *pbuf, int all, int (*fn)(const char *, const void *), const void *ctx, int depth, int *broke, int *hits) {
+    if (depth > 8 || *broke) return 0;
+    if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); *broke = 1; return 5; }
+    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
+    if (!ents) return 20;
+    int n = vfs_readdir(dir, ents, 512);
+    if (n < 0) { k68_free(ents); g_ioerr = 205; return 10; }
     int rc = 0;
+    for (int i = 0; i < n; i++) {
+        if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); *broke = 1; rc = 5; break; }
+        char fp[256]; dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
+        if (!pbuf || dos_match_pattern(pbuf, ents[i].name, TRUE)) {
+            (*hits)++;
+            rc |= fn(fp, ctx);
+        }
+        if (all && ents[i].is_dir) {
+            rc |= walk_meta_dir(fp, pbuf, 1, fn, ctx, depth + 1, broke, hits);
+            if (*broke) break;
+        }
+    }
+    k68_free(ents);
+    return *broke ? 5 : (rc ? 10 : 0);
+}
+
+static int walk_meta(const char *spec, int all, int quiet, const char *cmdname, int (*fn)(const char *, const void *), const void *ctx) {
+    int broke = 0, hits = 0, rc = 0;
     if (dos_has_wildcard(spec)) {
         char d[256], pat[128], pbuf[256];
         dos_split_dir_pat(spec, d, sizeof(d), pat, sizeof(pat));
         dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
-        fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
-        if (!ents) return 20;
-        int n = vfs_readdir(d, ents, 128);
-        if (n < 0) { k68_free(ents); g_ioerr = 205; return 10; }
-        for (int i = 0; i < n; i++) {
-            if (!dos_match_pattern(pbuf, ents[i].name, TRUE)) continue;
-            char fp[256]; dos_join_amiga(d, ents[i].name, fp, sizeof(fp));
-            rc |= fn(fp, ctx);
-            if (all && ents[i].is_dir) {
-                char sub[256]; dos_join_amiga(fp, "#?", sub, sizeof(sub));
-                rc |= walk_meta(sub, 1, fn, ctx);
-            }
+        rc = walk_meta_dir(d, pbuf, all, fn, ctx, 0, &broke, &hits);
+        if (!broke && rc == 0 && hits == 0) {
+            if (!quiet && cmdname) kcon_printf("%s: no match for '%s'\n", cmdname, spec);
+            g_ioerr = 205;
+            return 5;
         }
-        k68_free(ents);
-    } else {
-        char r[256]; dos_resolve_rel(spec, r, sizeof(r));
-        rc |= fn(r, ctx);
-        if (all) {
-            fs_stat_t st;
-            if (vfs_stat(r, &st) == 0 && (st.mode & FS_MODE_IFDIR)) {
-                char sub[256]; dos_join_amiga(r, "#?", sub, sizeof(sub));
-                rc |= walk_meta(sub, 1, fn, ctx);
-            }
+        return rc;
+    }
+    char r[256]; dos_resolve_rel(spec, r, sizeof(r));
+    rc |= fn(r, ctx);
+    if (all) {
+        fs_stat_t st;
+        if (vfs_stat(r, &st) == 0 && (st.mode & FS_MODE_IFDIR)) {
+            rc |= walk_meta_dir(r, NULL, 1, fn, ctx, 0, &broke, &hits);
         }
     }
-    return rc ? 10 : 0;
+    return broke ? 5 : (rc ? 10 : 0);
 }
 
-typedef struct { const char *flags; int add, sub, grp, oth; } prot_ctx_t;
+typedef struct { const char *flags; int add, sub, grp, oth, quiet; } prot_ctx_t;
 static int prot_cb(const char *path, const void *ctx) {
     const prot_ctx_t *c = (const prot_ctx_t *)ctx;
-    return apply_prot_one(path, c->flags, c->add, c->sub, c->grp, c->oth);
+    return apply_prot_one(path, c->flags, c->add, c->sub, c->grp, c->oth, c->quiet);
 }
 int dcmd_protect(const char *args) {
     LONG arr[8];
-    APTR ra = parse_cmd_args("FILE/A,FLAGS,ADD/S,SUB/S,ALL/S,QUIET/S,GROUP/S,OTHER/S", arr, 8, args);
+    APTR ra = parse_cmd_named("PROTECT", arr, 8, args);
     if (!ra) return 10;
-    prot_ctx_t ctx = { arr[1] ? (const char *)(uintptr_t)arr[1] : "", arr[2] ? 1 : 0, arr[3] ? 1 : 0, arr[6] ? 1 : 0, arr[7] ? 1 : 0 };
-    int rc = walk_meta((const char *)(uintptr_t)arr[0], arr[4] ? 1 : 0, prot_cb, &ctx);
+    const char *flags = arr[1] ? (const char *)(uintptr_t)arr[1] : "";
+    for (const char *s = flags; *s; s++) {
+        if (*s != '+' && *s != '-' && !prot_bit(*s)) {
+            kcon_printf("Protect: invalid flag '%c'\n", *s);
+            g_ioerr = 115;
+            dos_free_args(ra);
+            return 10;
+        }
+    }
+    prot_ctx_t ctx = { flags, arr[2] ? 1 : 0, arr[3] ? 1 : 0, arr[6] ? 1 : 0, arr[7] ? 1 : 0, arr[5] ? 1 : 0 };
+    int rc = walk_meta((const char *)(uintptr_t)arr[0], arr[4] ? 1 : 0, ctx.quiet, "Protect", prot_cb, &ctx);
     dos_free_args(ra);
     return rc;
 }
 
+typedef struct { const char *note; int quiet; } note_ctx_t;
 static int note_cb(const char *path, const void *ctx) {
-    if (vfs_set_comment(path, ctx ? (const char *)ctx : "") != 0) { g_ioerr = 205; return 10; }
+    const note_ctx_t *c = (const note_ctx_t *)ctx;
+    if (vfs_set_comment(path, c->note ? c->note : "") != 0) {
+        if (!c->quiet) kcon_printf("FileNote: cannot find '%s'\n", path);
+        g_ioerr = 205; return 10;
+    }
     return 0;
 }
 int dcmd_filenote(const char *args) {
     LONG arr[4];
-    APTR ra = parse_cmd_args("FILE/A,COMMENT,ALL/S,QUIET/S", arr, 4, args);
+    APTR ra = parse_cmd_named("FILENOTE", arr, 4, args);
     if (!ra) return 10;
     const char *note = arr[1] ? (const char *)(uintptr_t)arr[1] : "";
-    int rc = walk_meta((const char *)(uintptr_t)arr[0], arr[2] ? 1 : 0, note_cb, note);
+    if (k68_strlen(note) > 79) {
+        kcon_puts("FileNote: comment too long (max 79 characters)\n");
+        g_ioerr = 210;
+        dos_free_args(ra);
+        return 10;
+    }
+    note_ctx_t ctx = { note, arr[3] ? 1 : 0 };
+    int rc = walk_meta((const char *)(uintptr_t)arr[0], arr[2] ? 1 : 0, ctx.quiet, "FileNote", note_cb, &ctx);
     dos_free_args(ra);
     return rc;
 }
 
 static int date_cb(const char *path, const void *ctx) {
-    if (vfs_set_mtime(path, *(const uint64_t *)ctx) != 0) { g_ioerr = 205; return 10; }
+    if (vfs_set_mtime(path, *(const uint64_t *)ctx) != 0) {
+        kcon_printf("SetDate: cannot find '%s'\n", path);
+        g_ioerr = 205; return 10;
+    }
     return 0;
 }
 int dcmd_setdate(const char *args) {
     LONG arr[4];
-    APTR ra = parse_cmd_args("FILE/A,DATE,TIME,ALL/S", arr, 4, args);
+    APTR ra = parse_cmd_named("SETDATE", arr, 4, args);
     if (!ra) return 10;
     uint64_t ts = 0;
     if (parse_amiga_datetime(arr[1] ? (const char *)(uintptr_t)arr[1] : NULL,
-                             arr[2] ? (const char *)(uintptr_t)arr[2] : NULL, &ts) != 0) {
+                             arr[2] ? (const char *)(uintptr_t)arr[2] : NULL, &ts, 0) != 0) {
         kcon_puts("SetDate: invalid date/time\n");
         dos_free_args(ra); return 10;
     }
-    int rc = walk_meta((const char *)(uintptr_t)arr[0], arr[3] ? 1 : 0, date_cb, &ts);
+    int rc = walk_meta((const char *)(uintptr_t)arr[0], arr[3] ? 1 : 0, 0, "SetDate", date_cb, &ts);
     dos_free_args(ra);
     return rc;
 }
 
 /* ==================== Type (Streaming, Wildcards, HEX, NUMBER, TO, STDIN) ==================== */
-static void type_emit_buf(const uint8_t *buf, uint32_t sz, int hex, int num, int *line_no, uint32_t *off) {
+static void type_emit_buf(const uint8_t *buf, uint32_t sz, int hex, int num, int *line_no, int *at_bol, uint32_t *off) {
     if (hex) {
         for (uint32_t i = 0; i < sz; i += 16) {
             kcon_printf("%08X: ", *off + i);
@@ -1119,23 +1771,19 @@ static void type_emit_buf(const uint8_t *buf, uint32_t sz, int hex, int num, int
         }
         *off += sz;
     } else if (num) {
-        int at_bol = 1;
         for (uint32_t i = 0; i < sz; i++) {
-            if (at_bol) { kcon_printf("%4d: ", (*line_no)++); at_bol = 0; }
+            if (*at_bol) { kcon_printf("%4d: ", (*line_no)++); *at_bol = 0; }
             kcon_putc((char)buf[i]);
-            if (buf[i] == '\n') at_bol = 1;
+            if (buf[i] == '\n') *at_bol = 1;
         }
     } else {
         for (uint32_t i = 0; i < sz; i++) kcon_putc((char)buf[i]);
     }
 }
 
-static int type_one_file(const char *path, uint8_t *buf, int hex, int num) {
-    extern BOOL dos_IsFileSystem(const char *name);
-    extern BPTR dos_Open(const char *name, LONG mode);
+static int type_one_file(const char *path, uint8_t *buf, int hex, int num, int *broke) {
     extern LONG dos_Read(BPTR fh_b, APTR b, LONG len);
-    extern BOOL dos_Close(BPTR fh_b);
-    int lno = 1; uint32_t off = 0;
+    int lno = 1, at_bol = 1; uint32_t off = 0;
     if (!dos_IsFileSystem(path)) {
         BPTR fh = dos_Open(path, 1005 /* MODE_OLDFILE */);
         if (!fh) {
@@ -1146,11 +1794,12 @@ static int type_one_file(const char *path, uint8_t *buf, int hex, int num) {
         uint8_t last_byte = '\n';
         uint32_t total = 0;
         while (total < 65536U) {
+            if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); *broke = 1; dos_Close(fh); return 5; }
             LONG got = dos_Read(fh, buf, 4096);
             if (got <= 0) break;
             last_byte = buf[got - 1];
             uint32_t prev = off;
-            type_emit_buf(buf, (uint32_t)got, hex, num, &lno, &off);
+            type_emit_buf(buf, (uint32_t)got, hex, num, &lno, &at_bol, &off);
             if (off == prev) off += (uint32_t)got;
             total += (uint32_t)got;
         }
@@ -1166,12 +1815,13 @@ static int type_one_file(const char *path, uint8_t *buf, int hex, int num) {
     }
     uint8_t last_byte = '\n';
     while (off < st.size) {
+        if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); *broke = 1; return 5; }
         uint32_t chunk = (st.size - off > 4096ULL) ? 4096U : (uint32_t)(st.size - off);
         uint32_t got = 0;
         if (vfs_read_at(path, off, buf, chunk, &got) != 0 || got == 0) break;
         last_byte = buf[got - 1];
         uint32_t prev = off;
-        type_emit_buf(buf, got, hex, num, &lno, &off);
+        type_emit_buf(buf, got, hex, num, &lno, &at_bol, &off);
         if (off == prev) off += got;
     }
     if (!hex && st.size > 0 && last_byte != '\n') kcon_putc('\n');
@@ -1180,55 +1830,66 @@ static int type_one_file(const char *path, uint8_t *buf, int hex, int num) {
 
 int dcmd_type(const char *args) {
     LONG arr[5];
-    APTR ra = parse_cmd_args("FROM/M/A,TO/K,OPT/K,HEX/S,NUMBER/S", arr, 5, args);
+    APTR ra = parse_cmd_named("TYPE", arr, 5, args);
     if (!ra) return 10;
     char **files = (char **)(uintptr_t)arr[0];
     const char *opt = arr[2] ? (const char *)(uintptr_t)arr[2] : "";
-    int hex = arr[3] || k68_stricmp(opt, "H") == 0;
-    int num = arr[4] || k68_stricmp(opt, "N") == 0;
+    int hex = arr[3] ? 1 : 0;
+    int num = arr[4] ? 1 : 0;
+    for (const char *s = opt; *s; s++) {
+        if (*s == 'h' || *s == 'H') hex = 1;
+        else if (*s == 'n' || *s == 'N') num = 1;
+    }
     const char *to_path = arr[1] ? (const char *)(uintptr_t)arr[1] : NULL;
     char *cap = NULL; size_t clen = 0;
     if (to_path) {
         cap = (char *)k68_malloc(65536);
         if (cap) kcon_capture_push(cap, 65535, &clen, 0);
     }
-    int rc = 0;
+    int rc = 0, broke = 0;
     uint8_t *buf = (uint8_t *)k68_malloc(4096);
-    if (!buf) { dos_free_args(ra); return 20; }
-    for (int i = 0; files && files[i]; i++) {
+    if (!buf) { if (to_path && cap) { kcon_capture_pop(); k68_free(cap); } dos_free_args(ra); return 20; }
+    for (int i = 0; files && files[i] && !broke; i++) {
         if (k68_stricmp(files[i], "STDIN") == 0 && kcon_input_active()) {
-            int lno = 1; uint32_t off = 0;
+            int lno = 1, at_bol = 1; uint32_t off = 0;
             size_t got = 0;
             kcon_input_read_all((char *)buf, 4096, &got);
-            type_emit_buf(buf, (uint32_t)got, hex, num, &lno, &off);
+            type_emit_buf(buf, (uint32_t)got, hex, num, &lno, &at_bol, &off);
             continue;
         }
         if (dos_has_wildcard(files[i])) {
             char d[256], pat[128], pbuf[256];
             dos_split_dir_pat(files[i], d, sizeof(d), pat, sizeof(pat));
             dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
-            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
             if (ents) {
-                int n = vfs_readdir(d, ents, 128);
-                for (int j = 0; j < n; j++) {
+                int n = vfs_readdir(d, ents, 512);
+                int hits = 0;
+                for (int j = 0; j < n && !broke; j++) {
                     if (ents[j].is_dir || !dos_match_pattern(pbuf, ents[j].name, TRUE)) continue;
+                    hits++;
                     char fp[256]; dos_join_amiga(d, ents[j].name, fp, sizeof(fp));
-                    rc |= type_one_file(fp, buf, hex, num);
+                    rc |= type_one_file(fp, buf, hex, num, &broke);
                 }
                 k68_free(ents);
+                if (!hits) {
+                    kcon_printf("Type: cannot open '%s'\n", files[i]);
+                    g_ioerr = 205; rc |= 10;
+                }
             }
         } else {
             char r[256]; dos_resolve_rel(files[i], r, sizeof(r));
-            rc |= type_one_file(r, buf, hex, num);
+            rc |= type_one_file(r, buf, hex, num, &broke);
         }
     }
     k68_free(buf);
     if (to_path && cap) {
         kcon_capture_pop();
-        out_str_to_file_or_con(to_path, cap, (uint32_t)clen);
+        if (out_str_to_file_or_con(to_path, cap, (uint32_t)clen) != 0) rc |= 10;
         k68_free(cap);
     }
     dos_free_args(ra);
+    if (broke) return 5;
     return rc ? 10 : 0;
 }
 
@@ -1248,41 +1909,50 @@ static int search_buf(const char *label, const char *buf, const char *needle, co
     while (*s) {
         char fl[256]; int l = 0;
         while (*s && *s != '\n' && l < 254) fl[l++] = *s++;
+        /* Discard remainder of lines exceeding 254 bytes so line numbers stay accurate */
+        while (*s && *s != '\n') s++;
         fl[l] = '\0'; if (*s == '\n') s++;
         if (l > 0 && fl[l - 1] == '\r') fl[l - 1] = '\0';
         int hit = pat_buf ? dos_match_pattern(pat_buf, fl, match_case ? FALSE : TRUE) : sub_strstr(fl, needle, match_case);
         if (hit) {
             found = 1;
             if (!quiet) {
-                if (quick && label) kcon_printf("%s\n", label);
-                else {
+                if (quick) {
+                    if (label) {
+                        if (nonum) kcon_printf("%s: %s\n", label, fl);
+                        else kcon_printf("%s: %d %s\n", label, ln, fl);
+                    } else {
+                        if (nonum) kcon_printf("%s\n", fl);
+                        else kcon_printf("%d %s\n", ln, fl);
+                    }
+                } else {
                     if (show_hdr && label && !hdr_printed) { kcon_printf("%s\n", label); hdr_printed = 1; }
                     if (nonum) kcon_printf("%s\n", fl);
                     else kcon_printf("%d %s\n", ln, fl);
                 }
             }
-            if (quick) break;
         }
         ln++;
     }
     return found;
 }
 
-static int search_path(const char *path, const char *needle, const char *pat_buf, int all, int nonum, int quiet, int quick, int file_only, int match_case, int show_hdr, int depth) {
-    if (depth > 8) return 0;
+static int search_path(const char *path, const char *fpbuf, const char *needle, const char *pat_buf, int all, int nonum, int quiet, int quick, int file_only, int match_case, int show_hdr, int depth, int *broke) {
+    if (depth > 8 || *broke) return 0;
+    if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); *broke = 1; return 0; }
     fs_stat_t st;
     if (vfs_stat(path, &st) != 0) return 0;
     if (st.mode & FS_MODE_IFDIR) {
         int found = 0;
-        fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+        fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
         if (!ents) return 0;
-        int n = vfs_readdir(path, ents, 128);
-        for (int i = 0; i < n; i++) {
+        int n = vfs_readdir(path, ents, 512);
+        for (int i = 0; i < n && !*broke; i++) {
             char ch[256]; dos_join_amiga(path, ents[i].name, ch, sizeof(ch));
             if (ents[i].is_dir) {
-                if (all) found |= search_path(ch, needle, pat_buf, all, nonum, quiet, quick, file_only, match_case, 1, depth + 1);
-            } else {
-                found |= search_path(ch, needle, pat_buf, all, nonum, quiet, quick, file_only, match_case, 1, depth + 1);
+                if (all) found |= search_path(ch, fpbuf, needle, pat_buf, all, nonum, quiet, quick, file_only, match_case, 1, depth + 1, broke);
+            } else if (!fpbuf || dos_match_pattern(fpbuf, ents[i].name, TRUE)) {
+                found |= search_path(ch, fpbuf, needle, pat_buf, all, nonum, quiet, quick, file_only, match_case, 1, depth + 1, broke);
             }
         }
         k68_free(ents);
@@ -1302,7 +1972,7 @@ static int search_path(const char *path, const char *needle, const char *pat_buf
 
 int dcmd_search(const char *args) {
     LONG arr[9];
-    APTR ra = parse_cmd_args("FROM/M,SEARCH,ALL/S,NONUM/S,QUIET/S,QUICK/S,FILE/S,PATTERN/S,CASE/S", arr, 9, args);
+    APTR ra = parse_cmd_named("SEARCH", arr, 9, args);
     if (!ra) return 10;
     char *items[24]; const char *needle = NULL;
     int n = split_multi_tail(&arr[0], &arr[1], items, 24, &needle);
@@ -1312,7 +1982,7 @@ int dcmd_search(const char *args) {
     int match_case = arr[8] ? 1 : 0;
     char pbuf[256]; const char *pptr = NULL;
     if (is_pat) { dos_parse_pattern(needle, pbuf, sizeof(pbuf), match_case ? FALSE : TRUE); pptr = pbuf; }
-    int found = 0;
+    int found = 0, broke = 0;
     if (n == 0 || (n == 1 && k68_stricmp(items[0], "STDIN") == 0)) {
         if (kcon_input_active()) {
             char *buf = (char *)k68_malloc(32768);
@@ -1324,45 +1994,45 @@ int dcmd_search(const char *args) {
                 k68_free(buf);
             }
         } else {
-            found = search_path(g_cwd, needle, pptr, all, nonum, quiet, quick, file_only, match_case, 1, 0);
+            found = search_path(g_cwd, NULL, needle, pptr, all, nonum, quiet, quick, file_only, match_case, 1, 0, &broke);
         }
     } else {
         int multi = (n > 1);
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < n && !broke; i++) {
             if (dos_has_wildcard(items[i])) {
                 char d[256], pat[128], fpbuf[256];
                 dos_split_dir_pat(items[i], d, sizeof(d), pat, sizeof(pat));
                 dos_parse_pattern(pat, fpbuf, sizeof(fpbuf), TRUE);
-                fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
-                if (ents) {
-                    int cnt = vfs_readdir(d, ents, 128);
-                    for (int j = 0; j < cnt; j++) {
-                        if (!dos_match_pattern(fpbuf, ents[j].name, TRUE)) continue;
-                        char fp[256]; dos_join_amiga(d, ents[j].name, fp, sizeof(fp));
-                        found |= search_path(fp, needle, pptr, all, nonum, quiet, quick, file_only, match_case, 1, 0);
-                    }
-                    k68_free(ents);
-                }
+                found |= search_path(d, fpbuf, needle, pptr, all, nonum, quiet, quick, file_only, match_case, 1, 0, &broke);
             } else {
                 char r[256]; dos_resolve_rel(items[i], r, sizeof(r));
-                found |= search_path(r, needle, pptr, all, nonum, quiet, quick, file_only, match_case, multi, 0);
+                found |= search_path(r, NULL, needle, pptr, all, nonum, quiet, quick, file_only, match_case, multi, 0, &broke);
             }
         }
     }
     dos_free_args(ra);
+    if (broke) return 5;
     return found ? 0 : 5; /* Authentic AmigaDOS WARN=5 if not found */
 }
 
 /* ==================== Sort / Join ==================== */
+static int sort_cmp_lines(const char *la, const char *lb, int col, int cs, int num, int rev) {
+    const char *a = (k68_strlen(la) > (size_t)col) ? (la + col) : "";
+    const char *b = (k68_strlen(lb) > (size_t)col) ? (lb + col) : "";
+    int c = num ? ((int)k68_strtol(a, NULL, 10) - (int)k68_strtol(b, NULL, 10))
+                : (cs ? k68_strcmp(a, b) : k68_stricmp(a, b));
+    return rev ? -c : c;
+}
+
 int dcmd_sort(const char *args) {
-    LONG arr[6];
-    APTR ra = parse_cmd_args("FROM/A,TO/A,COLSTART/K/N,CASE/S,NUMERIC/S,REVERSE/S", arr, 6, args);
+    LONG arr[7];
+    APTR ra = parse_cmd_named("SORT", arr, 7, args);
     if (!ra) return 10;
     const char *src = (const char *)(uintptr_t)arr[0];
     const char *dst = (const char *)(uintptr_t)arr[1];
     int col = arr[2] ? (int)(*(LONG *)(uintptr_t)arr[2]) - 1 : 0;
     if (col < 0) col = 0;
-    int cs = arr[3] ? 1 : 0, num = arr[4] ? 1 : 0, rev = arr[5] ? 1 : 0;
+    int cs = arr[3] ? 1 : 0, num = arr[4] ? 1 : 0, rev = arr[5] ? 1 : 0, uniq = arr[6] ? 1 : 0;
 
     char *buf = NULL; uint32_t sz = 0;
     if (k68_stricmp(src, "STDIN") == 0 && kcon_input_active()) {
@@ -1375,44 +2045,83 @@ int dcmd_sort(const char *args) {
         if (dos_read_file_dyn(rs, &raw, &sz) != 0) { dos_free_args(ra); g_ioerr = 205; return 10; }
         buf = (char *)raw;
     }
-    char **lines = (char **)k68_malloc(sizeof(char *) * 512);
+    int cap = 1;
+    for (uint32_t i = 0; i < sz; i++) if (buf[i] == '\n') cap++;
+    char **lines = (char **)k68_malloc(sizeof(char *) * (size_t)cap);
     if (!lines) { k68_free(buf); dos_free_args(ra); return 20; }
     int cnt = 0; char *s = buf;
-    while (*s && cnt < 512) {
+    while (*s && cnt < cap) {
         lines[cnt++] = s;
         while (*s && *s != '\n') s++;
         if (*s == '\n') { if (s > buf && s[-1] == '\r') s[-1] = '\0'; *s++ = '\0'; }
     }
-    for (int i = 0; i < cnt; i++) {
-        for (int j = i + 1; j < cnt; j++) {
-            const char *a = (k68_strlen(lines[i]) > (size_t)col) ? (lines[i] + col) : "";
-            const char *b = (k68_strlen(lines[j]) > (size_t)col) ? (lines[j] + col) : "";
-            int c = num ? ((int)k68_strtol(a, NULL, 10) - (int)k68_strtol(b, NULL, 10))
-                        : (cs ? k68_strcmp(a, b) : k68_stricmp(a, b));
-            if (rev) c = -c;
-            if (c > 0) { char *t = lines[i]; lines[i] = lines[j]; lines[j] = t; }
+    for (int gap = cnt / 2; gap > 0; gap /= 2) {
+        for (int i = gap; i < cnt; i++) {
+            char *tmp = lines[i];
+            int j = i;
+            while (j >= gap && sort_cmp_lines(lines[j - gap], tmp, col, cs, num, rev) > 0) {
+                lines[j] = lines[j - gap];
+                j -= gap;
+            }
+            lines[j] = tmp;
         }
     }
-    char *out = (char *)k68_zalloc(sz + 512U + 4U);
+    int rc = 0;
+    char *out = (char *)k68_zalloc(sz + (uint32_t)cnt + 4U);
     if (out) {
         size_t op = 0;
         for (int i = 0; i < cnt; i++) {
+            if (uniq && i > 0 && (cs ? (k68_strcmp(lines[i], lines[i - 1]) == 0) : (k68_stricmp(lines[i], lines[i - 1]) == 0))) continue;
             size_t ll = k68_strlen(lines[i]);
             k68_memcpy(out + op, lines[i], ll); op += ll;
             out[op++] = '\n';
         }
         char rd[256]; dos_resolve_rel(dst, rd, sizeof(rd));
-        (void)vfs_write_all(rd, out, (uint32_t)op);
+        if (vfs_write_all(rd, out, (uint32_t)op) != 0) {
+            kcon_printf("Sort: cannot write '%s'\n", dst);
+            rc = 10;
+        }
         k68_free(out);
-    }
+    } else rc = 20;
     k68_free(lines); k68_free(buf);
     dos_free_args(ra);
+    return rc;
+}
+
+static int join_append_one(const char *rf, const char *rd, uint8_t *buf, uint64_t *out_off, int *first) {
+    char psrc[256], pdst[256];
+    vfs_translate_path(rf, g_cwd, psrc, sizeof(psrc));
+    vfs_translate_path(rd, g_cwd, pdst, sizeof(pdst));
+    if (k68_stricmp(psrc, pdst) == 0) {
+        kcon_printf("Join: cannot overwrite input file '%s'\n", rf);
+        g_ioerr = 202;
+        return 10;
+    }
+    fs_stat_t st;
+    if (vfs_stat(rf, &st) != 0 || !(st.mode & FS_MODE_IFREG)) {
+        kcon_printf("Join: cannot open '%s'\n", rf);
+        g_ioerr = 205;
+        return 10;
+    }
+    uint64_t foff = 0;
+    while (foff < st.size) {
+        uint32_t ch = (st.size - foff > 16384ULL) ? 16384U : (uint32_t)(st.size - foff);
+        uint32_t got = 0, wr = 0;
+        if (vfs_read_at(rf, foff, buf, ch, &got) != 0 || got == 0) break;
+        if (*first) {
+            if (vfs_write_all(rd, buf, got) != 0) return 10;
+            *first = 0;
+        } else {
+            if (vfs_write_at(rd, *out_off, buf, got, &wr) != 0) return 10;
+        }
+        foff += got; *out_off += got;
+    }
     return 0;
 }
 
 int dcmd_join(const char *args) {
     LONG arr[2];
-    APTR ra = parse_cmd_args("FILE/M/A,AS=TO/K/A", arr, 2, args);
+    APTR ra = parse_cmd_named("JOIN", arr, 2, args);
     if (!ra) return 10;
     char **files = (char **)(uintptr_t)arr[0];
     const char *dst = (const char *)(uintptr_t)arr[1];
@@ -1420,25 +2129,37 @@ int dcmd_join(const char *args) {
     uint8_t *buf = (uint8_t *)k68_malloc(16384);
     if (!buf) { dos_free_args(ra); return 20; }
     uint64_t out_off = 0;
-    int first = 1;
-    for (int i = 0; files && files[i]; i++) {
-        char rf[256]; dos_resolve_rel(files[i], rf, sizeof(rf));
-        fs_stat_t st;
-        if (vfs_stat(rf, &st) != 0) { kcon_printf("Join: cannot open '%s'\n", files[i]); k68_free(buf); dos_free_args(ra); return 10; }
-        uint64_t foff = 0;
-        while (foff < st.size) {
-            uint32_t ch = (st.size - foff > 16384ULL) ? 16384U : (uint32_t)(st.size - foff);
-            uint32_t got = 0, wr = 0;
-            if (vfs_read_at(rf, foff, buf, ch, &got) != 0 || got == 0) break;
-            if (first) { (void)vfs_write_all(rd, buf, got); first = 0; }
-            else       { (void)vfs_write_at(rd, out_off, buf, got, &wr); }
-            foff += got; out_off += got;
+    int first = 1, rc = 0;
+    for (int i = 0; files && files[i] && rc == 0; i++) {
+        if (dos_has_wildcard(files[i])) {
+            char d[256], pat[128], pbuf[256];
+            dos_split_dir_pat(files[i], d, sizeof(d), pat, sizeof(pat));
+            dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
+            fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 256);
+            if (!ents) { rc = 20; break; }
+            int n = vfs_readdir(d, ents, 256);
+            sort_dirents_str(ents, n, "N");
+            int hits = 0;
+            for (int j = 0; j < n && rc == 0; j++) {
+                if (ents[j].is_dir || !dos_match_pattern(pbuf, ents[j].name, TRUE)) continue;
+                hits++;
+                char fp[256]; dos_join_amiga(d, ents[j].name, fp, sizeof(fp));
+                rc = join_append_one(fp, rd, buf, &out_off, &first);
+            }
+            k68_free(ents);
+            if (!hits && rc == 0) {
+                kcon_printf("Join: no match for '%s'\n", files[i]);
+                g_ioerr = 205; rc = 10;
+            }
+        } else {
+            char rf[256]; dos_resolve_rel(files[i], rf, sizeof(rf));
+            rc = join_append_one(rf, rd, buf, &out_off, &first);
         }
     }
-    if (first) (void)vfs_write_all(rd, "", 0);
+    if (rc == 0 && first) (void)vfs_write_all(rd, "", 0);
     k68_free(buf);
     dos_free_args(ra);
-    return 0;
+    return rc;
 }
 
 /* ==================== Echo (NOLINE, FIRST, LEN, TO, *N, *T, *E) ==================== */
@@ -1512,6 +2233,7 @@ int dcmd_echo(const char *args) {
 
 /* ==================== Eval (Full Recursive-Descent 32-bit Evaluator) ==================== */
 static const char *g_ev_p;
+static int g_ev_err;
 static int32_t ev_or(void);
 
 static void ev_ws(void) { while (*g_ev_p == ' ' || *g_ev_p == '\t') g_ev_p++; }
@@ -1578,9 +2300,16 @@ static int32_t ev_mul(void) {
     for (;;) {
         ev_ws();
         if (*g_ev_p == '*') { g_ev_p++; v *= ev_unary(); }
-        else if (*g_ev_p == '/') { g_ev_p++; int32_t r = ev_unary(); v = r ? (v / r) : 0; }
-        else if (ev_kw("MOD") || *g_ev_p == '%') { if (*g_ev_p == '%') g_ev_p++; int32_t r = ev_unary(); v = r ? (v % r) : 0; }
-        else break;
+        else if (*g_ev_p == '/') {
+            g_ev_p++; int32_t r = ev_unary();
+            if (!r) { g_ev_err = 1; return 0; }
+            v /= r;
+        } else if (ev_kw("MOD") || *g_ev_p == '%') {
+            if (*g_ev_p == '%') g_ev_p++;
+            int32_t r = ev_unary();
+            if (!r) { g_ev_err = 1; return 0; }
+            v %= r;
+        } else break;
     }
     return v;
 }
@@ -1643,10 +2372,8 @@ static int32_t ev_or(void) {
 }
 
 int dcmd_eval(const char *args) {
-    char expr[256] = "";
-    char to_path[128] = "";
-    char lfmt[64] = "";
-    const char *p = args;
+    char expr[256] = "", to_path[128] = "", lfmt[64] = "";
+    const char *p = args ? args : "";
     size_t eo = 0;
     while (*p) {
         while (*p == ' ' || *p == '\t') p++;
@@ -1664,8 +2391,19 @@ int dcmd_eval(const char *args) {
         k68_memcpy(expr + eo, t, tl); eo += tl;
     }
     expr[eo] = '\0';
+    if (!expr[0]) {
+        kcon_puts("Eval: missing expression\n");
+        g_ioerr = 116;
+        return 10;
+    }
     g_ev_p = expr;
+    g_ev_err = 0;
     int32_t val = ev_or();
+    if (g_ev_err) {
+        kcon_puts("Eval: division by zero\n");
+        g_ioerr = 115;
+        return 10;
+    }
     char out[128];
     if (lfmt[0]) {
         char fmt_u[64]; dos_unescape(lfmt, fmt_u, sizeof(fmt_u));
@@ -1674,15 +2412,32 @@ int dcmd_eval(const char *args) {
             if (*f == '%' && f[1]) {
                 f++;
                 char seg[32]; seg[0] = '\0';
-                if (*f == 'N' || *f == 'n') k68_snprintf(seg, sizeof(seg), "%d", val);
-                else if (*f == 'X' || *f == 'x') {
-                    if (f[1] >= '1' && f[1] <= '8') {
-                        int w = *++f - '0';
-                        char fm[16]; k68_snprintf(fm, sizeof(fm), "%%0%dX", w);
-                        k68_snprintf(seg, sizeof(seg), fm, (uint32_t)val);
-                    } else k68_snprintf(seg, sizeof(seg), "%X", (uint32_t)val);
-                } else if (*f == 'O' || *f == 'o') k68_snprintf(seg, sizeof(seg), "%o", (uint32_t)val);
-                else if (*f == 'C' || *f == 'c') { seg[0] = (char)(val & 0xFF); seg[1] = '\0'; }
+                char spec = *f;
+                int w = 0;
+                if (spec == '%') {
+                    seg[0] = '%'; seg[1] = '\0';
+                } else {
+                    if (f[1] >= '1' && f[1] <= '8') w = *++f - '0';
+                    char conv = 0;
+                    if (spec == 'N' || spec == 'n') conv = 'd';
+                    else if (spec == 'X' || spec == 'x') conv = spec;
+                    else if (spec == 'O' || spec == 'o') {
+                        uint32_t u = (uint32_t)val;
+                        char tmp[16]; int tn = 0;
+                        do { tmp[tn++] = (char)('0' + (u & 7U)); u >>= 3; } while (u);
+                        int pad = (w > tn) ? (w - tn) : 0, si = 0;
+                        while (pad-- > 0) seg[si++] = '0';
+                        while (tn-- > 0) seg[si++] = tmp[tn];
+                        seg[si] = '\0';
+                    }
+                    else if (spec == 'C' || spec == 'c') { seg[0] = (char)(val & 0xFF); seg[1] = '\0'; }
+                    if (conv) {
+                        char fm[12];
+                        if (w) k68_snprintf(fm, sizeof(fm), "%%0%d%c", w, conv);
+                        else   k68_snprintf(fm, sizeof(fm), "%%%c", conv);
+                        k68_snprintf(seg, sizeof(seg), fm, (conv == 'd') ? val : (int32_t)(uint32_t)val);
+                    }
+                }
                 size_t sl = k68_strlen(seg);
                 if (o + sl >= sizeof(out)) sl = sizeof(out) - 1 - o;
                 k68_memcpy(out + o, seg, sl); o += sl;
@@ -1701,10 +2456,11 @@ static uint32_t g_cpu_flags = 0x0FU; /* ICACHE=1 DCACHE=2 BURST=4 COPYBACK=8 FAS
 
 int dcmd_date(const char *args) {
     LONG arr[4];
-    APTR ra = parse_cmd_args("DAY,DATE,TIME,TO/K", arr, 4, args);
-    if (ra && (arr[0] || arr[1] || arr[2])) {
+    APTR ra = parse_cmd_named("DATE", arr, 4, args);
+    if (!ra) return 10;
+    if (arr[0] || arr[1] || arr[2]) {
         const char *d_s = arr[1] ? (const char *)(uintptr_t)arr[1] : (arr[0] ? (const char *)(uintptr_t)arr[0] : NULL);
-        const char *t_s = arr[2] ? (const char *)(uintptr_t)arr[2] : (arr[1] ? NULL : NULL);
+        const char *t_s = arr[2] ? (const char *)(uintptr_t)arr[2] : NULL;
         /* Support "Date 12:34:56" or "Date 20-Dec-26 12:34:56" or "Date Sunday 20-Dec-26 12:34:56" */
         if (arr[0] && !arr[1] && !arr[2]) { d_s = (const char *)(uintptr_t)arr[0]; t_s = NULL; }
         else if (arr[0] && arr[1] && !arr[2]) {
@@ -1714,7 +2470,7 @@ int dcmd_date(const char *args) {
             else { d_s = a1; t_s = NULL; }
         }
         uint64_t target_unix = 0;
-        if (parse_amiga_datetime(d_s, t_s, &target_unix) == 0) {
+        if (parse_amiga_datetime(d_s, t_s, &target_unix, 1) == 0) {
             uint32_t hw = pv_r32(KPV_RTC_BASE + 0x00);
             k68_rtc_set_offset((int64_t)target_unix - (int64_t)hw);
         } else {
@@ -1741,16 +2497,47 @@ static int parse_ver_rev(const char *s, int *ver_out, int *rev_out) {
     return 1;
 }
 
+static int ver_scan_file(const char *path, int has_req, int req_ver, int req_rev, int *ok_out) {
+    uint8_t *buf = NULL; uint32_t sz = 0;
+    if (dos_read_file_dyn(path, &buf, &sz) != 0) return 0;
+    int found = 0;
+    for (uint32_t i = 0; i + 5 < sz; i++) {
+        if (k68_memcmp(buf + i, "$VER:", 5) == 0) {
+            const char *v = (const char *)(buf + i + 5);
+            while (*v == ' ') v++;
+            char line[160]; size_t li = 0;
+            while (v[li] && v[li] != '\r' && v[li] != '\n' && li + 1 < sizeof(line)) { line[li] = v[li]; li++; }
+            line[li] = '\0';
+            kcon_printf("%s\n", line);
+            int fv = 0, fr = 0;
+            *ok_out = 1;
+            if (has_req && parse_ver_rev(line, &fv, &fr)) {
+                *ok_out = (fv > req_ver || (fv == req_ver && fr >= req_rev));
+            }
+            found = 1;
+            break;
+        }
+    }
+    k68_free(buf);
+    return found;
+}
+
 int dcmd_version(const char *args) {
     LONG arr[7];
-    APTR ra = parse_cmd_args("NAME,VERSION/N,REVISION/N,FILE/S,FULL/S,UNIT/N,RES/S", arr, 7, args);
+    APTR ra = parse_cmd_named("VERSION", arr, 7, args);
     if (!ra) return 10;
     const char *name = arr[0] ? (const char *)(uintptr_t)arr[0] : NULL;
     int req_ver = arr[1] ? (int)(*(LONG *)(uintptr_t)arr[1]) : 0;
     int req_rev = arr[2] ? (int)(*(LONG *)(uintptr_t)arr[2]) : 0;
     int full = arr[4] ? 1 : 0;
     int has_req = (arr[1] || arr[2]);
-    if (!name) {
+    long num_ver = 0;
+    if (!name || (!arr[3] && !arr[6] && parse_strict_num(name, &num_ver))) {
+        if (name) {
+            req_ver = (int)num_ver;
+            req_rev = arr[1] ? (int)(*(LONG *)(uintptr_t)arr[1]) : 0;
+            has_req = 1;
+        }
         kcon_puts("Kickstart version 40.68, Workbench version 40.42 (Ai X Rom v.07 / Ai XBench 64 v0.7)\n");
         if (full) kcon_puts("Ai XBench 64 v0.7 / Ai X Rom v.07 / Ai X Shell (compatible with Kickstart/Workbench 3.1/3.2 & AmigaDOS).\n");
         dos_free_args(ra);
@@ -1769,35 +2556,16 @@ int dcmd_version(const char *args) {
     }
     if (arr[3]) { /* FILE */
         char rp[256]; dos_resolve_rel(name, rp, sizeof(rp));
-        uint8_t *buf = NULL; uint32_t sz = 0;
-        if (dos_read_file_dyn(rp, &buf, &sz) == 0) {
-            for (uint32_t i = 0; i + 5 < sz; i++) {
-                if (k68_memcmp(buf + i, "$VER:", 5) == 0) {
-                    const char *v = (const char *)(buf + i + 5);
-                    while (*v == ' ') v++;
-                    char line[160]; size_t li = 0;
-                    while (v[li] && v[li] != '\r' && v[li] != '\n' && li + 1 < sizeof(line)) { line[li] = v[li]; li++; }
-                    line[li] = '\0';
-                    kcon_printf("%s\n", line);
-                    int fv = 0, fr = 0;
-                    int ok = 1;
-                    if (has_req && parse_ver_rev(line, &fv, &fr)) {
-                        ok = (fv > req_ver || (fv == req_ver && fr >= req_rev));
-                    }
-                    k68_free(buf); dos_free_args(ra); return ok ? 0 : 5;
-                }
-            }
-            k68_free(buf);
+        int ok = 1;
+        if (ver_scan_file(rp, has_req, req_ver, req_rev, &ok)) {
+            dos_free_args(ra); return ok ? 0 : 5;
         }
         kcon_printf("Could not find version information for '%s'\n", name);
         dos_free_args(ra); return 5;
     }
-    if (arr[5]) { /* UNIT/N */
-        ULONG unit = (ULONG)(*(LONG *)(uintptr_t)arr[5]);
-        kcon_printf("%s unit %u: ", name, (unsigned)unit);
-    }
     struct Library *lib = exec_open_library(name, 0);
     if (lib) {
+        if (arr[5]) kcon_printf("%s unit %u: ", name, (unsigned)(*(LONG *)(uintptr_t)arr[5]));
         if (full && lib->lib_IdString) kcon_printf("%s %u.%u (%s)\n", lib->lib_Node.ln_Name, lib->lib_Version, lib->lib_Revision, (const char *)lib->lib_IdString);
         else kcon_printf("%s %u.%u\n", lib->lib_Node.ln_Name, lib->lib_Version, lib->lib_Revision);
         int ok = (lib->lib_Version > req_ver || (lib->lib_Version == req_ver && lib->lib_Revision >= req_rev));
@@ -1809,9 +2577,22 @@ int dcmd_version(const char *args) {
     if (!dn) dn = exec_find_name(&g_sysbase->ResourceList, name);
     if (dn) {
         struct Library *dl = (struct Library *)dn;
+        if (arr[5]) kcon_printf("%s unit %u: ", name, (unsigned)(*(LONG *)(uintptr_t)arr[5]));
         kcon_printf("%s %u.%u\n", dn->ln_Name, dl->lib_Version, dl->lib_Revision);
         int ok = (dl->lib_Version > req_ver || (dl->lib_Version == req_ver && dl->lib_Revision >= req_rev));
         dos_free_args(ra); return ok ? 0 : 5;
+    }
+    {
+        static const char *const dirs[5] = { "", "C:", "LIBS:", "DEVS:", "L:" };
+        for (int i = 0; i < 5; i++) {
+            char cand[256];
+            if (i == 0) dos_resolve_rel(name, cand, sizeof(cand));
+            else k68_snprintf(cand, sizeof(cand), "%s%s", dirs[i], name);
+            int ok = 1;
+            if (ver_scan_file(cand, has_req, req_ver, req_rev, &ok)) {
+                dos_free_args(ra); return ok ? 0 : 5;
+            }
+        }
     }
     kcon_printf("Could not find version information for '%s'\n", name);
     dos_free_args(ra);
@@ -1869,92 +2650,86 @@ static void setcpu_sync_attnflags(uint32_t prof, uint32_t fpu) {
     g_sysbase->AttnFlags = af;
 }
 
+static const char *onoff(uint32_t v) { return v ? "ON" : "OFF"; }
+
 static void setcpu_print_dump(void) {
     uint32_t prof   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
     uint32_t compat = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT);
     uint32_t fpu    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
     uint32_t mmufl  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS);
-    uint32_t cacr   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR);
-    uint32_t pcr    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PCR);
-    uint32_t jit    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT);
     uint32_t tc     = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC);
-    uint32_t urp    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_URP);
-    uint32_t srp    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_SRP);
-    uint32_t dtt0   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_DTT0);
-    uint32_t fpcr   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPCR);
-    uint32_t fpsr   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPSR);
-    uint32_t ehits  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_HITS);
-    uint32_t epc    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_PC);
-    uint32_t eva    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_VA);
-    uint32_t cyc_lo = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CYCLES_LO);
-    uint32_t ins_lo = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_INSNS_LO);
 
     kcon_printf("SetCPU Profile: %s  FPU: %s  MMU: %s  JIT: %s\n",
                 setcpu_prof_name(prof), setcpu_fpu_name(fpu),
-                (tc & 0x8000U) ? "ON" : "OFF", jit ? "ON" : "OFF");
+                onoff(tc & 0x8000U), onoff(pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT)));
     kcon_printf("  PCR=0x%08X  CACR=0x%08X  AttnFlags=0x%04X  ExecBase=0x%08X\n",
-                (unsigned)pcr, (unsigned)cacr, (unsigned)g_sysbase->AttnFlags,
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PCR),
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR),
+                (unsigned)g_sysbase->AttnFlags,
                 (unsigned)(uintptr_t)g_sysbase);
     kcon_printf("  FPU: FPCR=0x%08X  FPSR=0x%08X  FPSP=%s\n",
-                (unsigned)fpcr, (unsigned)fpsr, (compat & KCPUCTL_COMPAT_FPSP) ? "ON" : "OFF");
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPCR),
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPSR),
+                onoff(compat & KCPUCTL_COMPAT_FPSP));
     kcon_printf("  MMU: TC=0x%08X  URP=0x%08X  SRP=0x%08X  DTT0=0x%08X  Page=4096\n",
-                (unsigned)tc, (unsigned)urp, (unsigned)srp, (unsigned)dtt0);
+                (unsigned)tc,
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_URP),
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_SRP),
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_DTT0));
     kcon_printf("  Patches: MOVESR=%s ADDR24=%s SELFMOD=%s ISP=%s FASTROM=%s ENFORCER=%s\n",
-                (compat & KCPUCTL_COMPAT_MOVESR) ? "ON" : "OFF",
-                (compat & KCPUCTL_COMPAT_ADDR24) ? "ON" : "OFF",
-                (compat & KCPUCTL_COMPAT_SELFMOD) ? "ON" : "OFF",
-                (compat & KCPUCTL_COMPAT_ISP) ? "ON" : "OFF",
-                (mmufl & KCPUCTL_MMU_FASTROM) ? "ON" : "OFF",
-                (mmufl & KCPUCTL_MMU_ENFORCER) ? "ON" : "OFF");
+                onoff(compat & KCPUCTL_COMPAT_MOVESR),
+                onoff(compat & KCPUCTL_COMPAT_ADDR24),
+                onoff(compat & KCPUCTL_COMPAT_SELFMOD),
+                onoff(compat & KCPUCTL_COMPAT_ISP),
+                onoff(mmufl & KCPUCTL_MMU_FASTROM),
+                onoff(mmufl & KCPUCTL_MMU_ENFORCER));
     kcon_printf("  Enforcer Hits=%u (Last PC=0x%08X VA=0x%08X)  Insns=%u Cycles=%u\n",
-                (unsigned)ehits, (unsigned)epc, (unsigned)eva, (unsigned)ins_lo, (unsigned)cyc_lo);
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_HITS),
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_PC),
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_VA),
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_INSNS_LO),
+                (unsigned)pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CYCLES_LO));
 }
 
 static int parse_cpu_num(const char *s, uint32_t *out) {
-    if (k68_stricmp(s, "68000") == 0 || k68_stricmp(s, "000") == 0) { *out = 0U; return 1; }
-    if (k68_stricmp(s, "68010") == 0 || k68_stricmp(s, "010") == 0) { *out = 1U; return 1; }
-    if (k68_stricmp(s, "68020") == 0 || k68_stricmp(s, "020") == 0) { *out = 2U; return 1; }
-    if (k68_stricmp(s, "68030") == 0 || k68_stricmp(s, "030") == 0) { *out = 3U; return 1; }
-    if (k68_stricmp(s, "68040") == 0 || k68_stricmp(s, "040") == 0) { *out = 4U; return 1; }
-    if (k68_stricmp(s, "68060") == 0 || k68_stricmp(s, "060") == 0) { *out = 6U; return 1; }
+    static const struct { const char *f; uint32_t v; } tbl[6] = {
+        { "68000", 0U }, { "68010", 1U }, { "68020", 2U },
+        { "68030", 3U }, { "68040", 4U }, { "68060", 6U },
+    };
+    for (int i = 0; i < 6; i++) {
+        if (k68_stricmp(s, tbl[i].f) == 0 || k68_stricmp(s, tbl[i].f + 2) == 0) { *out = tbl[i].v; return 1; }
+    }
     return 0;
 }
 
 int dcmd_setcpu(const char *args) {
-    uint32_t old_prof   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
-    uint32_t old_compat = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT);
-    uint32_t old_fpu    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
-    uint32_t old_mmufl  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS);
-    uint32_t old_cacr   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR);
-    uint32_t old_jit    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT);
-    UWORD    old_attn   = g_sysbase->AttnFlags;
-
-    uint32_t prof = old_prof, compat = old_compat, fpu = old_fpu;
-    uint32_t mmufl = old_mmufl, cacr = old_cacr, jit = old_jit;
+    static const uint8_t sc_regs[6] = {
+        KPV_CPUCTL_PROFILE, KPV_CPUCTL_COMPAT, KPV_CPUCTL_FPU_MODE,
+        KPV_CPUCTL_MMU_FLAGS, KPV_CPUCTL_CACR, KPV_CPUCTL_JIT
+    };
+    uint32_t oldv[6], cur[6];
+    for (int i = 0; i < 6; i++) oldv[i] = cur[i] = pv_r32(KPV_CPUCTL_BASE + sc_regs[i]);
+    UWORD old_attn = g_sysbase->AttnFlags;
     int changed = 0, do_dump = 0, quiet = 0;
     const char *run_cmd = NULL;
 
-    if (!args || !args[0]) {
-        setcpu_print_dump();
-        return 0;
-    }
+    if (!args || !args[0]) { setcpu_print_dump(); return 0; }
 
     const char *p = args;
     char t[64];
     while (*p) {
         while (*p == ' ' || *p == '\t') p++;
         if (!*p) break;
-        const char *tok_start = p;
         t[0] = '\0';
         dos_tok(&p, t, sizeof(t));
         if (!t[0]) break;
         uint32_t cpu_val = 0;
         if (parse_cpu_num(t, &cpu_val)) {
-            prof = cpu_val; changed = 1;
+            cur[0] = cpu_val; changed = 1;
         } else if (k68_stricmp(t, "RESET") == 0) {
-            prof = 6U; fpu = 6U; jit = 1U; cacr = 0x80008000U;
-            compat = KCPUCTL_COMPAT_MOVESR | KCPUCTL_COMPAT_ISP | KCPUCTL_COMPAT_FPSP;
-            mmufl = 0U;
+            cur[0] = 6U; cur[2] = 6U; cur[5] = 1U; cur[4] = 0x80008000U;
+            cur[1] = KCPUCTL_COMPAT_MOVESR | KCPUCTL_COMPAT_ISP | KCPUCTL_COMPAT_FPSP;
+            cur[3] = 0U;
             pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_ENF_HITS, 0U);
             changed = 1;
         } else if (k68_stricmp(t, "DUMP") == 0) {
@@ -1963,65 +2738,34 @@ int dcmd_setcpu(const char *args) {
             quiet = 1;
         } else if (k68_stricmp(t, "CHECK") == 0) {
             char chk[32]; chk[0] = '\0'; dos_tok(&p, chk, sizeof(chk));
-            if (parse_cpu_num(chk, &cpu_val)) return (prof >= cpu_val) ? 0 : 5;
-            if (k68_stricmp(chk, "FPU") == 0) return (fpu != 0U) ? 0 : 5;
+            if (parse_cpu_num(chk, &cpu_val)) return (cur[0] >= cpu_val) ? 0 : 5;
+            if (k68_stricmp(chk, "FPU") == 0) return cur[2] ? 0 : 5;
             if (k68_stricmp(chk, "MMU") == 0) return (pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U) ? 0 : 5;
             return 5;
         } else if (k68_strnicmp(t, "FPU=", 4) == 0) {
             const char *fv = t + 4;
-            if (k68_stricmp(fv, "NONE") == 0 || k68_stricmp(fv, "OFF") == 0) fpu = 0U;
-            else if (k68_stricmp(fv, "68881") == 0) fpu = 1U;
-            else if (k68_stricmp(fv, "68882") == 0) fpu = 2U;
-            else if (k68_stricmp(fv, "68040") == 0 || k68_stricmp(fv, "040") == 0) fpu = 4U;
-            else if (k68_stricmp(fv, "68060") == 0 || k68_stricmp(fv, "060") == 0) fpu = 6U;
+            if (k68_stricmp(fv, "NONE") == 0 || k68_stricmp(fv, "OFF") == 0) cur[2] = 0U;
+            else if (k68_stricmp(fv, "68881") == 0) cur[2] = 1U;
+            else if (k68_stricmp(fv, "68882") == 0) cur[2] = 2U;
+            else if (k68_stricmp(fv, "68040") == 0 || k68_stricmp(fv, "040") == 0) cur[2] = 4U;
+            else if (k68_stricmp(fv, "68060") == 0 || k68_stricmp(fv, "060") == 0) cur[2] = 6U;
             else { kcon_printf("SETCPU: unknown FPU mode '%s'\n", fv); return 10; }
             changed = 1;
         } else if (k68_strnicmp(t, "FPCR=", 5) == 0) {
             pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPCR, setcpu_parse_hex(t + 5));
         } else if (k68_strnicmp(t, "MMU=", 4) == 0) {
             if (!quiet) kcon_printf("SETCPU: MMU hardware state is %s (active kernel paging preserved)\n",
-                                    (pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U) ? "ON" : "OFF");
-        } else if (k68_stricmp(t, "CACHE") == 0)         { cacr |= 0x80008000U; g_cpu_flags |= 0x03U; changed = 1; }
-        else if (k68_stricmp(t, "NOCACHE") == 0)         { cacr &= ~0x80008000U; g_cpu_flags &= ~0x03U; changed = 1; }
-        else if (k68_stricmp(t, "INSTCACHE") == 0)       { cacr |= 0x00008000U; g_cpu_flags |= 0x01U; changed = 1; }
-        else if (k68_stricmp(t, "NOINSTCACHE") == 0)     { cacr &= ~0x00008000U; g_cpu_flags &= ~0x01U; changed = 1; }
-        else if (k68_stricmp(t, "DATACACHE") == 0)       { cacr |= 0x80000000U; g_cpu_flags |= 0x02U; changed = 1; }
-        else if (k68_stricmp(t, "NODATACACHE") == 0)     { cacr &= ~0x80000000U; g_cpu_flags &= ~0x02U; changed = 1; }
-        else if (k68_stricmp(t, "COPYBACK") == 0)        { g_cpu_flags |= 0x08U; changed = 1; }
-        else if (k68_stricmp(t, "NOCOPYBACK") == 0)      { g_cpu_flags &= ~0x08U; changed = 1; }
-        else if (k68_stricmp(t, "BRANCHCACHE") == 0)     { cacr |= 0x00800000U; changed = 1; }
-        else if (k68_stricmp(t, "NOBRANCHCACHE") == 0)   { cacr &= ~0x00800000U; changed = 1; }
-        else if (k68_stricmp(t, "SUPERSCALAR") == 0)     { cacr |= 0x00000001U; changed = 1; }
-        else if (k68_stricmp(t, "NOSUPERSCALAR") == 0)   { cacr &= ~0x00000001U; changed = 1; }
-        else if (k68_stricmp(t, "JIT") == 0)             { jit = 1U; changed = 1; }
-        else if (k68_stricmp(t, "NOJIT") == 0)           { jit = 0U; changed = 1; }
-        else if (k68_stricmp(t, "MOVESR") == 0)          { compat |= KCPUCTL_COMPAT_MOVESR; changed = 1; }
-        else if (k68_stricmp(t, "NOMOVESR") == 0)        { compat &= ~KCPUCTL_COMPAT_MOVESR; changed = 1; }
-        else if (k68_stricmp(t, "ADDR24") == 0)          { compat |= KCPUCTL_COMPAT_ADDR24; changed = 1; }
-        else if (k68_stricmp(t, "NOADDR24") == 0)        { compat &= ~KCPUCTL_COMPAT_ADDR24; changed = 1; }
-        else if (k68_stricmp(t, "SELFMOD") == 0)         { compat |= KCPUCTL_COMPAT_SELFMOD; changed = 1; }
-        else if (k68_stricmp(t, "NOSELFMOD") == 0)       { compat &= ~KCPUCTL_COMPAT_SELFMOD; changed = 1; }
-        else if (k68_stricmp(t, "ISP") == 0)             { compat |= KCPUCTL_COMPAT_ISP; changed = 1; }
-        else if (k68_stricmp(t, "NOISP") == 0)           { compat &= ~KCPUCTL_COMPAT_ISP; changed = 1; }
-        else if (k68_stricmp(t, "FPSP") == 0)            { compat |= KCPUCTL_COMPAT_FPSP; changed = 1; }
-        else if (k68_stricmp(t, "NOFPSP") == 0)          { compat &= ~KCPUCTL_COMPAT_FPSP; changed = 1; }
-        else if (k68_stricmp(t, "FASTROM") == 0)         { mmufl |= KCPUCTL_MMU_FASTROM; g_cpu_flags |= 0x10U; changed = 1; }
-        else if (k68_stricmp(t, "NOFASTROM") == 0)       { mmufl &= ~KCPUCTL_MMU_FASTROM; g_cpu_flags &= ~0x10U; changed = 1; }
-        else if (k68_stricmp(t, "ENFORCER") == 0)        { mmufl |= KCPUCTL_MMU_ENFORCER; changed = 1; }
-        else if (k68_stricmp(t, "NOENFORCER") == 0)      { mmufl &= ~KCPUCTL_MMU_ENFORCER; changed = 1; }
-        else if (k68_stricmp(t, "MAP") == 0) {
+                                    onoff(pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U));
+        } else if (k68_stricmp(t, "MAP") == 0) {
             char sa[32], ss[32], sm[32];
             sa[0] = ss[0] = sm[0] = '\0';
-            dos_tok(&p, sa, sizeof(sa));
-            dos_tok(&p, ss, sizeof(ss));
-            dos_tok(&p, sm, sizeof(sm));
-            uint32_t addr = setcpu_parse_hex(sa), sz = setcpu_parse_hex(ss);
-            uint32_t fl = 0U, mk = 0U;
-            if (k68_stricmp(sm, "WP") == 0)           { fl = KMMU_MAPP_WRITEPROTECTED; mk = KMMU_MAPP_WRITEPROTECTED; }
-            else if (k68_stricmp(sm, "RW") == 0)      { fl = 0U; mk = KMMU_MAPP_WRITEPROTECTED; }
+            dos_tok(&p, sa, sizeof(sa)); dos_tok(&p, ss, sizeof(ss)); dos_tok(&p, sm, sizeof(sm));
+            uint32_t addr = setcpu_parse_hex(sa), sz = setcpu_parse_hex(ss), fl = 0U, mk = 0U;
+            if (k68_stricmp(sm, "WP") == 0)           { fl = mk = KMMU_MAPP_WRITEPROTECTED; }
+            else if (k68_stricmp(sm, "RW") == 0)      { mk = KMMU_MAPP_WRITEPROTECTED; }
             else if (k68_stricmp(sm, "NOCACHE") == 0) { fl = KMMU_MAPP_CACHEINHIBIT; mk = KMMU_MAPP_CACHEINHIBIT | KMMU_MAPP_COPYBACK; }
             else if (k68_stricmp(sm, "CACHE") == 0)   { fl = KMMU_MAPP_COPYBACK; mk = KMMU_MAPP_CACHEINHIBIT | KMMU_MAPP_COPYBACK; }
-            else { kcon_puts("SETCPU: MAP <hex_addr> <hex_size> <WP|RW|NOCACHE|CACHE>\n"); return 10; }
+            else { kcon_puts("SETCPU: MAP <addr> <size> <WP|RW|NOCACHE|CACHE>\n"); return 10; }
             int mrc = mmu68_set_page_props(mmu68_current_urp(), addr, sz, fl, mk);
             if (!quiet) kcon_printf("SETCPU MAP 0x%08X +0x%X %s -> %s\n", (unsigned)addr, (unsigned)sz, sm, mrc == 0 ? "OK" : "ERR");
             return mrc == 0 ? 0 : 10;
@@ -2031,31 +2775,52 @@ int dcmd_setcpu(const char *args) {
             run_cmd = p;
             break;
         } else {
-            (void)tok_start;
-            kcon_printf("SETCPU: unknown option '%s'\n", t);
-            return 10;
+            static const struct { const char *k; uint8_t tgt; uint8_t cf; uint32_t mask; } sc_opts[14] = {
+                { "CACHE", 0, 0x03, 0x80008000U },
+                { "INSTCACHE", 0, 0x01, 0x00008000U },
+                { "DATACACHE", 0, 0x02, 0x80000000U },
+                { "COPYBACK", 3, 0x08, 0 },
+                { "BRANCHCACHE", 0, 0, 0x00800000U },
+                { "SUPERSCALAR", 0, 0, 0x00000001U },
+                { "JIT", 4, 0, 1 },
+                { "MOVESR", 1, 0, KCPUCTL_COMPAT_MOVESR },
+                { "ADDR24", 1, 0, KCPUCTL_COMPAT_ADDR24 },
+                { "SELFMOD", 1, 0, KCPUCTL_COMPAT_SELFMOD },
+                { "ISP", 1, 0, KCPUCTL_COMPAT_ISP },
+                { "FPSP", 1, 0, KCPUCTL_COMPAT_FPSP },
+                { "FASTROM", 2, 0x10, KCPUCTL_MMU_FASTROM },
+                { "ENFORCER", 2, 0, KCPUCTL_MMU_ENFORCER },
+            };
+            int set = 1;
+            const char *opt = t;
+            if (k68_strnicmp(t, "NO", 2) == 0) { set = 0; opt = t + 2; }
+            int matched = 0;
+            for (int i = 0; i < 14; i++) {
+                if (k68_stricmp(opt, sc_opts[i].k) == 0) {
+                    static const uint8_t tgt_idx[3] = { 4, 1, 3 };
+                    if (sc_opts[i].tgt < 3) {
+                        uint32_t *dst = &cur[tgt_idx[sc_opts[i].tgt]];
+                        if (set) *dst |= sc_opts[i].mask; else *dst &= ~sc_opts[i].mask;
+                    } else if (sc_opts[i].tgt == 4) {
+                        cur[5] = set ? 1U : 0U;
+                    }
+                    if (sc_opts[i].cf) { if (set) g_cpu_flags |= sc_opts[i].cf; else g_cpu_flags &= ~sc_opts[i].cf; }
+                    changed = 1; matched = 1; break;
+                }
+            }
+            if (!matched) { kcon_printf("SETCPU: unknown option '%s'\n", t); return 10; }
         }
     }
 
     if (changed) {
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE, prof);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT, compat);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE, fpu);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS, mmufl);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR, cacr);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT, jit);
+        for (int i = 0; i < 6; i++) pv_w32(KPV_CPUCTL_BASE + sc_regs[i], cur[i]);
         pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
-        setcpu_sync_attnflags(prof, fpu);
+        setcpu_sync_attnflags(cur[0], cur[2]);
     }
 
     if (run_cmd) {
         int rc = dos_run_command_line(run_cmd);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE, old_prof);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_COMPAT, old_compat);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE, old_fpu);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS, old_mmufl);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR, old_cacr);
-        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_JIT, old_jit);
+        for (int i = 0; i < 6; i++) pv_w32(KPV_CPUCTL_BASE + sc_regs[i], oldv[i]);
         pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
         g_sysbase->AttnFlags = old_attn;
         return rc;
@@ -2064,64 +2829,65 @@ int dcmd_setcpu(const char *args) {
     if (do_dump || !changed) setcpu_print_dump();
     else if (!quiet) {
         kcon_printf("SetCPU: %s %s %s (JIT=%s MOVESR=%s ADDR24=%s ENFORCER=%s)\n",
-                    setcpu_prof_name(prof), setcpu_fpu_name(fpu),
+                    setcpu_prof_name(cur[0]), setcpu_fpu_name(cur[2]),
                     (pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U) ? "68060MMU" : "NoMMU",
-                    jit ? "ON" : "OFF",
-                    (compat & KCPUCTL_COMPAT_MOVESR) ? "ON" : "OFF",
-                    (compat & KCPUCTL_COMPAT_ADDR24) ? "ON" : "OFF",
-                    (mmufl & KCPUCTL_MMU_ENFORCER) ? "ON" : "OFF");
+                    onoff(cur[5]), onoff(cur[1] & KCPUCTL_COMPAT_MOVESR),
+                    onoff(cur[1] & KCPUCTL_COMPAT_ADDR24), onoff(cur[3] & KCPUCTL_MMU_ENFORCER));
     }
     return 0;
 }
 
 int dcmd_cpu(const char *args) {
-    if (args && args[0]) {
-        const char *p = args;
-        char t[32];
-        while (*p) {
-            t[0] = '\0';
-            dos_tok(&p, t, sizeof(t));
-            if (!t[0]) break;
-            if (k68_stricmp(t, "CHECK") == 0) {
-                char chk[32]; chk[0] = '\0';
-                dos_tok(&p, chk, sizeof(chk));
-                if (k68_strnicmp(chk, "CHECK=", 6) == 0) k68_strcpy(chk, chk + 6);
-                uint32_t cur = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE), cv = 0;
-                if (parse_cpu_num(chk, &cv)) return (cur >= cv) ? 0 : 5;
-                int ok = (k68_stricmp(chk, "FPU") == 0 || k68_stricmp(chk, "68881") == 0 ||
-                          k68_stricmp(chk, "68882") == 0 || k68_stricmp(chk, "MMU") == 0);
-                return ok ? 0 : 5;
-            }
-            if (k68_strnicmp(t, "CHECK=", 6) == 0) {
-                const char *chk = t + 6;
-                uint32_t cur = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE), cv = 0;
-                if (parse_cpu_num(chk, &cv)) return (cur >= cv) ? 0 : 5;
-                int ok = (k68_stricmp(chk, "FPU") == 0 || k68_stricmp(chk, "68881") == 0 ||
-                          k68_stricmp(chk, "68882") == 0 || k68_stricmp(chk, "MMU") == 0);
-                return ok ? 0 : 5;
-            }
-            if (k68_stricmp(t, "CACHE") == 0)           g_cpu_flags |= 0x03U;
-            else if (k68_stricmp(t, "NOCACHE") == 0)    g_cpu_flags &= ~0x03U;
-            else if (k68_stricmp(t, "INSTCACHE") == 0)  g_cpu_flags |= 0x01U;
-            else if (k68_stricmp(t, "NOINSTCACHE") == 0) g_cpu_flags &= ~0x01U;
-            else if (k68_stricmp(t, "DATACACHE") == 0)  g_cpu_flags |= 0x02U;
-            else if (k68_stricmp(t, "NODATACACHE") == 0) g_cpu_flags &= ~0x02U;
-            else if (k68_stricmp(t, "BURST") == 0)      g_cpu_flags |= 0x04U;
-            else if (k68_stricmp(t, "NOBURST") == 0)    g_cpu_flags &= ~0x04U;
-            else if (k68_stricmp(t, "COPYBACK") == 0)   g_cpu_flags |= 0x08U;
-            else if (k68_stricmp(t, "NOCOPYBACK") == 0) g_cpu_flags &= ~0x08U;
-            else if (k68_stricmp(t, "FASTROM") == 0)    g_cpu_flags |= 0x10U;
-            else if (k68_stricmp(t, "NOFASTROM") == 0)  g_cpu_flags &= ~0x10U;
-            else if (k68_stricmp(t, "TRAP") == 0 || k68_stricmp(t, "NOTRAP") == 0) { /* accepted */ }
-        }
+    LONG arr[22];
+    APTR ra = parse_cmd_named("CPU", arr, 22, args);
+    if (!ra) return 10;
+    uint32_t prof  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
+    uint32_t fpu   = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
+    uint32_t tc    = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC);
+    uint32_t cacr  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR);
+    uint32_t mmufl = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS);
+    if (arr[21]) {
+        const char *chk = (const char *)(uintptr_t)arr[21];
+        uint32_t cv = 0;
+        int ok = 0;
+        if (parse_cpu_num(chk, &cv)) ok = (prof >= cv);
+        else if (k68_stricmp(chk, "68851") == 0 || k68_stricmp(chk, "MMU") == 0) ok = ((tc & 0x8000U) != 0U);
+        else if (k68_stricmp(chk, "68881") == 0) ok = (fpu >= 1U);
+        else if (k68_stricmp(chk, "68882") == 0) ok = (fpu >= 2U);
+        else if (k68_stricmp(chk, "FPU") == 0)   ok = (fpu != 0U);
+        dos_free_args(ra);
+        return ok ? 0 : 5;
     }
+    int changed = 0;
+    static const struct { uint8_t slot, set, cf, is_mmu; uint32_t mask; } c_opts[] = {
+        { 0, 1, 0x03, 0, 0x80008000U }, { 1, 0, 0x03, 0, 0x80008000U },
+        { 2, 1, 0x01, 0, 0x00008000U }, { 3, 0, 0x01, 0, 0x00008000U },
+        { 4, 1, 0x02, 0, 0x80000000U }, { 5, 0, 0x02, 0, 0x80000000U },
+        { 6, 1, 0x04, 0, 0 }, { 8, 1, 0x04, 0, 0 }, { 10, 1, 0x04, 0, 0 },
+        { 7, 0, 0x04, 0, 0 }, { 9, 0, 0x04, 0, 0 }, { 11, 0, 0x04, 0, 0 },
+        { 12, 1, 0x08, 0, 0 }, { 13, 0, 0x08, 0, 0 },
+        { 16, 1, 0x10, 1, KCPUCTL_MMU_FASTROM }, { 17, 0, 0x10, 1, KCPUCTL_MMU_FASTROM },
+    };
+    for (size_t i = 0; i < sizeof(c_opts) / sizeof(c_opts[0]); i++) {
+        if (!arr[c_opts[i].slot]) continue;
+        if (c_opts[i].mask) {
+            uint32_t *dst = c_opts[i].is_mmu ? &mmufl : &cacr;
+            if (c_opts[i].set) *dst |= c_opts[i].mask; else *dst &= ~c_opts[i].mask;
+        }
+        if (c_opts[i].set) g_cpu_flags |= c_opts[i].cf; else g_cpu_flags &= ~c_opts[i].cf;
+        changed = 1;
+    }
+    if (changed) {
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR, cacr);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_MMU_FLAGS, mmufl);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+    }
+    dos_free_args(ra);
     char jit_info[128]; jit_info[0] = '\0';
-    uint32_t prof = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PROFILE);
-    uint32_t fpu  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_FPU_MODE);
-    uint32_t pcr  = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PCR);
+    uint32_t pcr = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_PCR);
     kcon_printf("System: %s %s %s (%s%s%s%s%s)\n",
                 setcpu_prof_name(prof), setcpu_fpu_name(fpu),
-                (pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_TC) & 0x8000U) ? "68060MMU" : "NoMMU",
+                (tc & 0x8000U) ? "68060MMU" : "NoMMU",
                 (g_cpu_flags & 0x01U) ? "InstCache " : "NoInstCache ",
                 (g_cpu_flags & 0x02U) ? "DataCache " : "NoDataCache ",
                 (g_cpu_flags & 0x04U) ? "Burst " : "NoBurst ",
@@ -2143,37 +2909,40 @@ static void fmt_human(ULONG bytes, char *out, size_t osz) {
 
 int dcmd_avail(const char *args) {
     LONG arr[5];
-    APTR ra = parse_cmd_args("CHIP/S,FAST/S,TOTAL/S,FLUSH/S,HUMAN/S", arr, 5, args);
-    if (ra && arr[3]) {
+    APTR ra = parse_cmd_named("AVAIL", arr, 5, args);
+    if (!ra) return 10;
+    if (arr[3]) {
+        exec_expunge_unused_libs();
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
         kcon_puts("Flushed unused libraries, fonts, and caches.\n");
     }
     ULONG tot = exec_avail_mem(MEMF_TOTAL), fr = exec_avail_mem(MEMF_ANY), lg = exec_avail_mem(MEMF_LARGEST);
-    ULONG f_fr = g_nofastmem ? 0U : fr;
-    ULONG f_tot = g_nofastmem ? 0U : tot;
-    ULONG f_lg = g_nofastmem ? 0U : lg;
-    int human = (ra && arr[4]);
-    if (ra && arr[0]) {
-        if (human) { char hb[24]; fmt_human(fr / 4, hb, sizeof(hb)); kcon_printf("%s\n", hb); }
-        else kcon_printf("%u\n", fr / 4);
-    } else if (ra && arr[1]) {
-        if (human) { char hb[24]; fmt_human(f_fr, hb, sizeof(hb)); kcon_printf("%s\n", hb); }
-        else kcon_printf("%u\n", f_fr);
-    } else if (ra && arr[2]) {
-        if (human) { char hb[24]; fmt_human(f_fr ? f_fr : fr / 4, hb, sizeof(hb)); kcon_printf("%s\n", hb); }
-        else kcon_printf("%u\n", f_fr ? f_fr : fr / 4);
+    ULONG c_fr = fr / 4, c_tot = tot / 4, c_lg = lg / 4;
+    ULONG f_fr = g_nofastmem ? 0U : fr, f_tot = g_nofastmem ? 0U : tot, f_lg = g_nofastmem ? 0U : lg;
+    ULONG t_fr = c_fr + f_fr, t_tot = c_tot + f_tot, t_lg = (f_lg > c_lg) ? f_lg : c_lg;
+    int human = arr[4] ? 1 : 0;
+    if (arr[0] || arr[1] || arr[2]) {
+        ULONG val = arr[0] ? c_fr : (arr[1] ? f_fr : t_fr);
+        if (human) { char hb[24]; fmt_human(val, hb, sizeof(hb)); kcon_printf("%s\n", hb); }
+        else kcon_printf("%u\n", val);
     } else {
+        struct { const char *nm; ULONG fr, tot, lg; } rows[3] = {
+            { "chip",  c_fr, c_tot, c_lg },
+            { "fast",  f_fr, f_tot, f_lg },
+            { "total", t_fr, t_tot, t_lg },
+        };
         kcon_puts("Type  Available    In-Use   Maximum   Largest\n");
-        if (human) {
-            char a[16], u[16], m[16], l[16];
-            fmt_human(fr / 4, a, sizeof(a)); fmt_human((tot - fr) / 4, u, sizeof(u)); fmt_human(tot / 4, m, sizeof(m)); fmt_human(lg / 4, l, sizeof(l));
-            kcon_printf("chip  %9s %9s %9s %9s\n", a, u, m, l);
-            fmt_human(f_fr, a, sizeof(a)); fmt_human(f_tot - f_fr, u, sizeof(u)); fmt_human(f_tot, m, sizeof(m)); fmt_human(f_lg, l, sizeof(l));
-            kcon_printf("fast  %9s %9s %9s %9s\n", a, u, m, l);
-            kcon_printf("total %9s %9s %9s %9s\n", a, u, m, l);
-        } else {
-            kcon_printf("chip  %9u %9u %9u %9u\n", fr / 4, (tot - fr) / 4, tot / 4, lg / 4);
-            kcon_printf("fast  %9u %9u %9u %9u\n", f_fr, f_tot - f_fr, f_tot, f_lg);
-            kcon_printf("total %9u %9u %9u %9u\n", f_fr ? f_fr : fr / 4, f_tot - f_fr, f_tot ? f_tot : tot / 4, f_lg ? f_lg : lg / 4);
+        for (int r = 0; r < 3; r++) {
+            if (human) {
+                char a[16], u[16], m[16], l[16];
+                fmt_human(rows[r].fr, a, sizeof(a));
+                fmt_human(rows[r].tot - rows[r].fr, u, sizeof(u));
+                fmt_human(rows[r].tot, m, sizeof(m));
+                fmt_human(rows[r].lg, l, sizeof(l));
+                kcon_printf("%-5s %9s %9s %9s %9s\n", rows[r].nm, a, u, m, l);
+            } else {
+                kcon_printf("%-5s %9u %9u %9u %9u\n", rows[r].nm, rows[r].fr, rows[r].tot - rows[r].fr, rows[r].tot, rows[r].lg);
+            }
         }
         {
             extern bool k68_hmem_present(void);
@@ -2192,11 +2961,20 @@ int dcmd_avail(const char *args) {
     return 0;
 }
 
+static void info_fmt_sz(uint64_t bytes, int blocks, char *out, size_t osz) {
+    if (blocks) k68_snprintf(out, osz, "%u", (unsigned)(bytes / 512ULL));
+    else if (bytes >= 1024ULL * 1024ULL) k68_snprintf(out, osz, "%uM", (unsigned)(bytes / (1024ULL * 1024ULL)));
+    else k68_snprintf(out, osz, "%uK", (unsigned)(bytes / 1024ULL));
+}
+
 int dcmd_info(const char *args) {
-    LONG arr[1];
-    APTR ra = parse_cmd_args("DEVICE", arr, 1, args);
+    LONG arr[3];
+    APTR ra = parse_cmd_named("INFO", arr, 3, args);
+    if (!ra) return 10;
     char filter[32]; filter[0] = '\0';
-    if (ra && arr[0]) {
+    int blocks = arr[1] ? 1 : 0;
+    int vols_only = arr[2] ? 1 : 0;
+    if (arr[0]) {
         k68_strncpy(filter, (const char *)(uintptr_t)arr[0], sizeof(filter) - 1);
         size_t l = k68_strlen(filter);
         if (l > 0 && filter[l - 1] == ':') filter[l - 1] = '\0';
@@ -2209,21 +2987,26 @@ int dcmd_info(const char *args) {
         matched = 1;
         uint64_t tot = 0, fr = 0; char lbl[36] = "";
         if (mt->mnt->drv->statfs) mt->mnt->drv->statfs(mt->mnt, &tot, &fr, lbl);
-        uint32_t tmb = (uint32_t)(tot / (1024ULL * 1024ULL));
-        uint32_t fmb = (uint32_t)(fr / (1024ULL * 1024ULL));
+        uint64_t used = (tot >= fr) ? (tot - fr) : 0ULL;
+        char sb[16], ub[16], fb[16];
+        info_fmt_sz(tot, blocks, sb, sizeof(sb));
+        info_fmt_sz(used, blocks, ub, sizeof(ub));
+        info_fmt_sz(fr, blocks, fb, sizeof(fb));
         const char *st_s = mt->write_locked ? "Locked  " : (mt->mnt->drv->read_only ? "ReadOnly" : "Read/Wri");
-        kcon_printf("%-6s:  %4uM   %4uM   %4uM  %2u%%   0  %s %4u %s (%s)\n",
-                    mt->dev_name, tmb, tmb - fmb, fmb,
-                    tmb ? ((tmb - fmb) * 100 / tmb) : 0,
+        const char *nm = vols_only ? mt->mnt->label : mt->dev_name;
+        kcon_printf("%-6s: %6s  %6s  %6s  %2u%%   0  %s %4u %s (%s)\n",
+                    nm, sb, ub, fb,
+                    tot ? (unsigned)((used * 100ULL) / tot) : 0U,
                     st_s, (unsigned)(mt->buffers ? mt->buffers : 30),
                     mt->mnt->label, mt->mnt->drv->name);
     }
     if (!filter[0] || k68_stricmp(filter, "RAM") == 0) {
         matched = 1;
-        kcon_puts("RAM:       16M      0M     16M   0%   0  Read/Wri   -- Ram Disk\n");
+        if (blocks) kcon_puts("RAM:     32768       0   32768   0%   0  Read/Wri   -- Ram Disk\n");
+        else kcon_puts("RAM:       16M      0M     16M   0%   0  Read/Wri   -- Ram Disk\n");
     }
-    if (ra) dos_free_args(ra);
-    if (filter[0] && !matched) { kcon_printf("Info: device '%s:' not found\n", filter); return 10; }
+    dos_free_args(ra);
+    if (filter[0] && !matched) { kcon_printf("Info: device '%s:' not found\n", filter); g_ioerr = 205; return 10; }
     return 0;
 }
 
@@ -2248,7 +3031,7 @@ int dcmd_set(const char *args) {
         return 0;
     }
     LONG arr[2];
-    APTR ra = parse_cmd_args("NAME,STRING/F", arr, 2, args);
+    APTR ra = parse_cmd_named("SET", arr, 2, args);
     if (!ra || !arr[0]) { if (ra) dos_free_args(ra); return 10; }
     const char *n = (const char *)(uintptr_t)arr[0];
     if (!arr[1]) {
@@ -2264,14 +3047,23 @@ int dcmd_set(const char *args) {
 }
 
 int dcmd_get(const char *args) {
-    char n[32], v[160]; const char *p = args; dos_tok(&p, n, sizeof(n));
-    if (dos_get_var(n, v, sizeof(v), 0) == 0) { kcon_printf("%s\n", v); return 0; }
-    return 5;
+    LONG arr[1];
+    APTR ra = parse_cmd_named("GET", arr, 1, args);
+    if (!ra) return 10;
+    char v[160];
+    int rc = (dos_get_local_var((const char *)(uintptr_t)arr[0], v, sizeof(v)) == 0) ? 0 : 5;
+    if (rc == 0) kcon_printf("%s\n", v);
+    dos_free_args(ra);
+    return rc;
 }
 
 int dcmd_unset(const char *args) {
-    char n[32]; const char *p = args; dos_tok(&p, n, sizeof(n));
-    return dos_unset_var(n, 0) == 0 ? 0 : 5;
+    LONG arr[1];
+    APTR ra = parse_cmd_named("UNSET", arr, 1, args);
+    if (!ra) return 10;
+    int rc = (dos_unset_var((const char *)(uintptr_t)arr[0], 0) == 0) ? 0 : 5;
+    dos_free_args(ra);
+    return rc;
 }
 
 int dcmd_setenv(const char *args) {
@@ -2317,20 +3109,12 @@ int dcmd_setenv(const char *args) {
     strip_outer_quotes(vraw, vbuf, sizeof(vbuf));
     if (k68_strchr(n, '/')) {
         char ep_dir[96]; k68_snprintf(ep_dir, sizeof(ep_dir), "ENV:%s", n);
-        char *sl = (char *)k68_strchr(ep_dir, ':');
-        for (char *s = sl ? sl + 1 : ep_dir; *s; s++) {
-            if (*s == '/') { *s = '\0'; (void)vfs_mkdir(ep_dir); *s = '/'; }
-        }
+        ensure_parent_dirs(ep_dir);
     }
     int rc = dos_set_var(n, vbuf, 1) == 0 ? 0 : 10;
     if (rc == 0 && save) {
         char ep[96]; k68_snprintf(ep, sizeof(ep), "ENVARC:%s", n);
-        if (k68_strchr(n, '/')) {
-            char *sl = (char *)k68_strchr(ep, ':');
-            for (char *s = sl ? sl + 1 : ep; *s; s++) {
-                if (*s == '/') { *s = '\0'; (void)vfs_mkdir(ep); *s = '/'; }
-            }
-        }
+        if (k68_strchr(n, '/')) ensure_parent_dirs(ep);
         (void)vfs_write_all(ep, vbuf, (uint32_t)k68_strlen(vbuf));
     }
     dos_free_args(ra);
@@ -2343,15 +3127,58 @@ int dcmd_getenv(const char *args) {
     return 5;
 }
 
+static const char *cmd_strrchr(const char *s, char c) {
+    const char *r = NULL;
+    for (; s && *s; s++) if (*s == c) r = s;
+    return r;
+}
+
+static int unsetenv_wild_dir(const char *vol, const char *sub, const char *pbuf) {
+    char dir[160];
+    if (sub[0]) k68_snprintf(dir, sizeof(dir), "%s%s", vol, sub);
+    else k68_snprintf(dir, sizeof(dir), "%s", vol);
+    fs_dirent_t ents[128];
+    int n = vfs_readdir(dir, ents, 128);
+    int removed = 0;
+    for (int i = 0; i < n; i++) {
+        if (!ents[i].is_dir && dos_match_pattern(pbuf, ents[i].name, TRUE)) {
+            char fp[256];
+            dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
+            if (vfs_unlink(fp) == 0) removed++;
+        }
+    }
+    return removed;
+}
+
 int dcmd_unsetenv(const char *args) {
     LONG arr[2];
-    APTR ra = parse_cmd_args("NAME/A,SAVE/S", arr, 2, args);
+    APTR ra = parse_cmd_named("UNSETENV", arr, 2, args);
     if (!ra) return 10;
     const char *n = (const char *)(uintptr_t)arr[0];
-    int rc = dos_unset_var(n, 1) == 0 ? 0 : 5;
-    if (arr[1]) {
-        char ep[96]; k68_snprintf(ep, sizeof(ep), "ENVARC:%s", n);
-        (void)vfs_unlink(ep);
+    int save = arr[1] ? 1 : 0;
+    int rc = 5;
+    if (dos_has_wildcard(n)) {
+        char sub[128], pat[128], pbuf[256];
+        sub[0] = '\0';
+        const char *sl = cmd_strrchr(n, '/');
+        if (sl) {
+            size_t dl = (size_t)(sl - n);
+            if (dl >= sizeof(sub)) dl = sizeof(sub) - 1;
+            k68_memcpy(sub, n, dl); sub[dl] = '\0';
+            k68_strncpy(pat, sl + 1, sizeof(pat) - 1); pat[sizeof(pat) - 1] = '\0';
+        } else {
+            k68_strncpy(pat, n, sizeof(pat) - 1); pat[sizeof(pat) - 1] = '\0';
+        }
+        dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
+        int cnt = unsetenv_wild_dir("ENV:", sub, pbuf);
+        if (save) cnt += unsetenv_wild_dir("ENVARC:", sub, pbuf);
+        rc = (cnt > 0) ? 0 : 5;
+    } else {
+        rc = (dos_unset_var(n, 1) == 0) ? 0 : 5;
+        if (save) {
+            char ep[96]; k68_snprintf(ep, sizeof(ep), "ENVARC:%s", n);
+            if (vfs_unlink(ep) == 0) rc = 0;
+        }
     }
     dos_free_args(ra);
     return rc;
@@ -2359,45 +3186,56 @@ int dcmd_unsetenv(const char *args) {
 
 int dcmd_path(const char *args) {
     LONG arr[6];
-    APTR ra = parse_cmd_args("PATH/M,ADD/S,SHOW/S,RESET/S,REMOVE/S,QUIET/S", arr, 6, args);
+    APTR ra = parse_cmd_named("PATH", arr, 6, args);
     if (!ra) return 10;
+    int rc = 0;
+    int quiet = arr[5] ? 1 : 0;
     if (arr[3]) { /* RESET */
         g_dos_path_cnt = 0;
         k68_strcpy(g_dos_paths[g_dos_path_cnt++], "SYS:C");
-        dos_free_args(ra); return 0;
     }
-    if (!arr[0] || arr[2]) { /* SHOW */
-        kcon_puts("Current directory\n");
-        for (int i = 0; i < g_dos_path_cnt; i++) kcon_printf("%s\n", g_dos_paths[i]);
-        dos_free_args(ra); return 0;
-    }
-    char **ps = (char **)(uintptr_t)arr[0];
-    if (arr[4]) { /* REMOVE */
-        for (int i = 0; ps && ps[i]; i++) {
-            for (int j = 0; j < g_dos_path_cnt; j++) {
-                if (k68_stricmp(g_dos_paths[j], ps[i]) == 0) {
-                    for (int k = j; k + 1 < g_dos_path_cnt; k++) k68_strcpy(g_dos_paths[k], g_dos_paths[k + 1]);
-                    g_dos_path_cnt--; break;
+    if (arr[0]) {
+        char **ps = (char **)(uintptr_t)arr[0];
+        if (arr[4]) { /* REMOVE */
+            for (int i = 0; ps && ps[i]; i++) {
+                for (int j = 0; j < g_dos_path_cnt; j++) {
+                    if (k68_stricmp(g_dos_paths[j], ps[i]) == 0) {
+                        for (int k = j; k + 1 < g_dos_path_cnt; k++) k68_strcpy(g_dos_paths[k], g_dos_paths[k + 1]);
+                        g_dos_path_cnt--; break;
+                    }
+                }
+            }
+        } else {
+            if (!arr[1] && !arr[3]) g_dos_path_cnt = 0;
+            for (int i = 0; ps && ps[i] && g_dos_path_cnt < DOS_MAX_PATHS; i++) {
+                char rp[256]; dos_resolve_rel(ps[i], rp, sizeof(rp));
+                fs_stat_t st;
+                if (!quiet && (vfs_stat(rp, &st) != 0 || !(st.mode & FS_MODE_IFDIR))) {
+                    kcon_printf("Path: can't find '%s'\n", ps[i]);
+                    g_ioerr = 205; rc = 10; continue;
+                }
+                int dup = 0;
+                for (int j = 0; j < g_dos_path_cnt; j++) {
+                    if (k68_stricmp(g_dos_paths[j], ps[i]) == 0) { dup = 1; break; }
+                }
+                if (!dup) {
+                    k68_strncpy(g_dos_paths[g_dos_path_cnt++], ps[i], 95);
+                    g_dos_paths[g_dos_path_cnt - 1][95] = '\0';
                 }
             }
         }
-    } else {
-        if (!arr[1]) g_dos_path_cnt = 0;
-        for (int i = 0; ps && ps[i] && g_dos_path_cnt < DOS_MAX_PATHS; i++) {
-            int dup = 0;
-            for (int j = 0; j < g_dos_path_cnt; j++) {
-                if (k68_stricmp(g_dos_paths[j], ps[i]) == 0) { dup = 1; break; }
-            }
-            if (!dup) k68_strncpy(g_dos_paths[g_dos_path_cnt++], ps[i], 95);
-        }
+    }
+    if ((!arr[0] && !arr[3]) || arr[2]) { /* SHOW */
+        kcon_puts("Current directory\n");
+        for (int i = 0; i < g_dos_path_cnt; i++) kcon_printf("%s\n", g_dos_paths[i]);
     }
     dos_free_args(ra);
-    return 0;
+    return rc;
 }
 
 int dcmd_resident(const char *args) {
     LONG arr[7];
-    APTR ra = parse_cmd_args("NAME,FILE,REMOVE/S,ADD/S,REPLACE/S,PURE/S,SYSTEM/S", arr, 7, args);
+    APTR ra = parse_cmd_named("RESIDENT", arr, 7, args);
     if (!ra) return 10;
     const char *nm = arr[0] ? (const char *)(uintptr_t)arr[0] : NULL;
     const char *fl = arr[1] ? (const char *)(uintptr_t)arr[1] : NULL;
@@ -2425,16 +3263,42 @@ int dcmd_resident(const char *args) {
         }
         dos_free_args(ra); return 5;
     }
+    if (!fl && (k68_strchr(nm, ':') || k68_strchr(nm, '/'))) {
+        fl = nm;
+        const char *sl = cmd_strrchr(nm, '/');
+        const char *co = cmd_strrchr(nm, ':');
+        const char *base = (sl && (!co || sl > co)) ? (sl + 1) : (co ? (co + 1) : nm);
+        if (base[0]) nm = base;
+    }
     int slot = -1;
     for (int i = 0; i < g_dos_res_cnt; i++) {
         if (k68_stricmp(g_dos_residents[i], nm) == 0) {
-            if (!arr[4]) { dos_free_args(ra); return 0; } /* not REPLACE */
+            if (!arr[4]) { dos_free_args(ra); return arr[3] ? 5 : 0; }
             slot = i;
             break;
         }
     }
+    BPTR seg = 0;
+    char rp[256]; rp[0] = '\0';
+    if (fl && fl[0]) {
+        dos_resolve_rel(fl, rp, sizeof(rp));
+        seg = dos_LoadSeg(rp);
+        if (!seg) {
+            uint8_t hdr[16]; uint32_t got = 0;
+            int is_script = (vfs_read_at(rp, 0, hdr, 10, &got) == 0 && got >= 10 && k68_memcmp(hdr, "#!AMIGACMD", 10) == 0);
+            if (!is_script) {
+                kcon_printf("Resident: cannot load '%s'\n", fl);
+                g_ioerr = 205;
+                dos_free_args(ra);
+                return 10;
+            }
+        }
+    }
     if (slot < 0) {
-        if (g_dos_res_cnt >= DOS_MAX_RESIDENTS) { dos_free_args(ra); return 10; }
+        if (g_dos_res_cnt >= DOS_MAX_RESIDENTS) {
+            if (seg) dos_UnLoadSeg(seg);
+            dos_free_args(ra); return 10;
+        }
         slot = g_dos_res_cnt++;
     } else if (g_dos_res_segs[slot]) {
         dos_UnLoadSeg(g_dos_res_segs[slot]);
@@ -2442,25 +3306,16 @@ int dcmd_resident(const char *args) {
     }
     k68_strncpy(g_dos_residents[slot], nm, 31);
     g_dos_residents[slot][31] = '\0';
-    g_dos_res_segs[slot] = 0;
-    g_dos_res_paths[slot][0] = '\0';
-    if (fl && fl[0]) {
-        char rp[256];
-        dos_resolve_rel(fl, rp, sizeof(rp));
-        BPTR seg = dos_LoadSeg(rp);
-        if (seg) {
-            g_dos_res_segs[slot] = seg;
-            k68_strncpy(g_dos_res_paths[slot], rp, sizeof(g_dos_res_paths[slot]) - 1);
-            g_dos_res_paths[slot][sizeof(g_dos_res_paths[slot]) - 1] = '\0';
-        }
-    }
+    g_dos_res_segs[slot] = seg;
+    k68_strncpy(g_dos_res_paths[slot], rp, sizeof(g_dos_res_paths[slot]) - 1);
+    g_dos_res_paths[slot][sizeof(g_dos_res_paths[slot]) - 1] = '\0';
     dos_free_args(ra);
     return 0;
 }
 
 int dcmd_which(const char *args) {
     LONG arr[4];
-    APTR ra = parse_cmd_args("FILE/A,NORES/S,RES/S,ALL/S", arr, 4, args);
+    APTR ra = parse_cmd_named("WHICH", arr, 4, args);
     if (!ra) return 10;
     const char *nm = (const char *)(uintptr_t)arr[0];
     int found = 0;
@@ -2468,20 +3323,44 @@ int dcmd_which(const char *args) {
         for (int i = 0; i < g_dos_res_cnt; i++) {
             if (k68_stricmp(g_dos_residents[i], nm) == 0) { kcon_printf("RES %s\n", g_dos_residents[i]); found = 1; }
         }
+        for (int i = 0; i < g_dos_alias_cnt; i++) {
+            if (k68_stricmp(g_dos_aliases[i].name, nm) == 0) {
+                kcon_printf("ALIAS %s -> %s\n", g_dos_aliases[i].name, g_dos_aliases[i].val);
+                found = 1;
+                if (!arr[3]) { dos_free_args(ra); return 0; }
+            }
+        }
     }
     /* Search disk paths (CWD, Path, C:, S:, /usr/bin, /bin) FIRST before (internal) fallback! */
     if ((!found || arr[3]) && !arr[2]) {
-        char cands[24][160]; int nc = 0;
+        char cands[24][160], seen[16][160]; int nc = 0, ns = 0;
+        char nm_lc[64];
+        size_t li = 0;
+        for (; nm[li] && li + 1 < sizeof(nm_lc); li++) {
+            char c = nm[li];
+            nm_lc[li] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+        }
+        nm_lc[li] = '\0';
         char rel[160]; dos_resolve_rel(nm, rel, sizeof(rel));
         k68_strncpy(cands[nc++], rel, 159);
         for (int i = 0; i < g_dos_path_cnt && nc < 24; i++) dos_join_amiga(g_dos_paths[i], nm, cands[nc++], 159);
         if (nc < 24) k68_snprintf(cands[nc++], 159, "C:%s", nm);
         if (nc < 24) k68_snprintf(cands[nc++], 159, "S:%s", nm);
-        if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", nm);
-        if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", nm);
+        if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", nm_lc);
+        if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", nm_lc);
+        if (k68_strcmp(nm_lc, nm) != 0) {
+            if (nc < 24) k68_snprintf(cands[nc++], 159, "/usr/bin/%s", nm);
+            if (nc < 24) k68_snprintf(cands[nc++], 159, "/bin/%s", nm);
+        }
         for (int i = 0; i < nc; i++) {
             fs_stat_t st;
             if (vfs_stat(cands[i], &st) == 0 && (st.mode & FS_MODE_IFREG)) {
+                char posix[160];
+                vfs_translate_path(cands[i], g_cwd, posix, sizeof(posix));
+                int dup = 0;
+                for (int j = 0; j < ns; j++) if (k68_stricmp(seen[j], posix) == 0) { dup = 1; break; }
+                if (dup) continue;
+                if (ns < 16) k68_strncpy(seen[ns++], posix, 159);
                 kcon_printf("%s\n", cands[i]);
                 found = 1;
                 if (!arr[3]) break;
@@ -2499,13 +3378,17 @@ int dcmd_which(const char *args) {
 
 int dcmd_fault(const char *args) {
     char buf[128];
-    const char *p = args;
-    int any = 0;
+    const char *p = args ? args : "";
+    int any = 0, rc = 0;
     while (*p) {
         char t[24]; dos_tok(&p, t, sizeof(t));
         if (!t[0]) break;
-        LONG code = k68_atoi(t);
-        dos_Fault(code, NULL, buf, sizeof(buf));
+        long code = 0;
+        if (!parse_strict_num(t, &code)) {
+            kcon_printf("Fault: bad number '%s'\n", t);
+            g_ioerr = 115; rc = 10; any = 1; continue;
+        }
+        dos_Fault((LONG)code, NULL, buf, sizeof(buf));
         kcon_printf("Fault %d: %s\n", (int)code, buf);
         any = 1;
     }
@@ -2513,7 +3396,7 @@ int dcmd_fault(const char *args) {
         dos_Fault(g_ioerr, NULL, buf, sizeof(buf));
         kcon_printf("Fault %d: %s\n", g_ioerr, buf);
     }
-    return 0;
+    return rc;
 }
 
 int dcmd_why(const char *args) {
@@ -2526,10 +3409,12 @@ int dcmd_why(const char *args) {
 
 int dcmd_status(const char *args) {
     LONG arr[5];
-    APTR ra = parse_cmd_args("PROCESS/N,FULL/S,TCB/S,CLI=ALL/S,COM=COMMAND/K", arr, 5, args);
-    int want_pid = (ra && arr[0]) ? (int)(*(LONG *)(uintptr_t)arr[0]) : 0;
-    int show_tcb = (ra && (arr[1] || arr[2])) ? 1 : 0;
-    const char *want_cmd = (ra && arr[4]) ? (const char *)(uintptr_t)arr[4] : NULL;
+    APTR ra = parse_cmd_named("STATUS", arr, 5, args);
+    if (!ra) return 10;
+    int want_pid = arr[0] ? (int)(*(LONG *)(uintptr_t)arr[0]) : 0;
+    int full = arr[1] ? 1 : 0;
+    int show_tcb = (full || arr[2]) ? 1 : 0;
+    const char *want_cmd = arr[4] ? (const char *)(uintptr_t)arr[4] : NULL;
 
     int idx = 1;
     int found = 0;
@@ -2548,7 +3433,11 @@ int dcmd_status(const char *args) {
                 }
             } else if (want_pid == 0 || want_pid == idx) {
                 if (show_tcb) {
-                    kcon_printf("%7d  %s  %3d  %s  TCB=0x%08X\n", idx, states[li], (int)n->ln_Pri, nm, (unsigned)(uintptr_t)n);
+                    struct Task *tk = (struct Task *)n;
+                    uint32_t stk = (tk->tc_SPUpper && tk->tc_SPLower && (uintptr_t)tk->tc_SPUpper > (uintptr_t)tk->tc_SPLower)
+                                   ? (uint32_t)((uintptr_t)tk->tc_SPUpper - (uintptr_t)tk->tc_SPLower) : (uint32_t)g_dos_stack_sz;
+                    if (full) kcon_printf("%7d  %s  %3d  %s  TCB=0x%08X  Stack=%u  Dir=%s\n", idx, states[li], (int)n->ln_Pri, nm, (unsigned)(uintptr_t)n, (unsigned)stk, g_cwd);
+                    else kcon_printf("%7d  %s  %3d  %s  TCB=0x%08X\n", idx, states[li], (int)n->ln_Pri, nm, (unsigned)(uintptr_t)n);
                 } else {
                     kcon_printf("%7d  %s  %3d  %s\n", idx, states[li], (int)n->ln_Pri, nm);
                 }
@@ -2568,46 +3457,45 @@ int dcmd_status(const char *args) {
                     found = 1;
                 }
             } else if (want_pid == 0 || want_pid == idx) {
-                if (show_tcb) {
-                    kcon_printf("%7d  PORT   %3d  %s  TCB=0x%08X\n", idx, 4, rnm, (unsigned)(uintptr_t)rp);
-                } else {
-                    kcon_printf("%7d  PORT   %3d  %s\n", idx, 4, rnm);
-                }
+                if (show_tcb) kcon_printf("%7d  PORT   %3d  %s  TCB=0x%08X\n", idx, 4, rnm, (unsigned)(uintptr_t)rp);
+                else kcon_printf("%7d  PORT   %3d  %s\n", idx, 4, rnm);
                 found = 1;
             }
         }
     }
-    if (ra) dos_free_args(ra);
+    dos_free_args(ra);
     if ((want_cmd || want_pid > 0) && !found) return 5;
     return 0;
 }
 
 int dcmd_wait(const char *args) {
     LONG arr[4];
-    APTR ra = parse_cmd_args("TIME/N,SEC/S,MIN/S,UNTIL/K", arr, 4, args);
+    APTR ra = parse_cmd_named("WAIT", arr, 4, args);
+    if (!ra) return 10;
     uint32_t secs = 1;
-    if (ra) {
-        if (arr[3]) {
-            const char *u = (const char *)(uintptr_t)arr[3];
-            uint64_t tgt = 0;
-            if (parse_amiga_datetime(NULL, u, &tgt) == 0) {
-                uint32_t now = k68_rtc_now_sec();
-                if (tgt > now) secs = (uint32_t)(tgt - now);
-                else secs = 0;
-            }
-        } else if (arr[0]) {
-            uint32_t v = (uint32_t)(*(LONG *)(uintptr_t)arr[0]);
-            secs = arr[2] ? (v * 60U) : v;
+    if (arr[3]) {
+        const char *u = (const char *)(uintptr_t)arr[3];
+        uint64_t tgt = 0;
+        if (parse_amiga_datetime(NULL, u, &tgt, 0) == 0) {
+            uint32_t now = k68_rtc_now_sec();
+            secs = (tgt > now) ? (uint32_t)(tgt - now) : 0U;
+        } else {
+            kcon_printf("Wait: invalid time '%s'\n", u);
+            dos_free_args(ra);
+            g_ioerr = 115;
+            return 10;
         }
-        dos_free_args(ra);
-    } else if (args && args[0]) {
-        secs = (uint32_t)k68_atoi(args);
+    } else if (arr[0]) {
+        LONG v = *(LONG *)(uintptr_t)arr[0];
+        if (v < 0) v = 0;
+        secs = arr[2] ? ((uint32_t)v * 60U) : (uint32_t)v;
     }
+    dos_free_args(ra);
     uint32_t ms = secs * 1000U;
     uint32_t st = pv_r32(KPV_RTC_BASE + 0x08);
     while ((pv_r32(KPV_RTC_BASE + 0x08) - st) < ms) {
         int ch = kcon_try_getc();
-        if (ch == 0x03) { kcon_puts("***Break\n"); return 5; }
+        if (ch == 0x03 || dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); return 5; }
     }
     return 0;
 }
@@ -2615,14 +3503,14 @@ int dcmd_wait(const char *args) {
 /* ==================== Completed Former Stubs & OS 3.1/3.2 Commands ==================== */
 int dcmd_addbuffers(const char *args) {
     LONG arr[2];
-    APTR ra = parse_cmd_args("DRIVE/A,BUFFERS/N", arr, 2, args);
-    if (!ra) { kcon_puts("ADDBUFFERS: bad arguments\n"); return 10; }
+    APTR ra = parse_cmd_named("ADDBUFFERS", arr, 2, args);
+    if (!ra) return 10;
     const char *drv = (const char *)(uintptr_t)arr[0];
     int delta = arr[1] ? (int)(*(LONG *)(uintptr_t)arr[1]) : 0;
     uint32_t out_bufs = 0;
     int rc = vfs_set_buffers(drv, delta, &out_bufs);
     dos_free_args(ra);
-    if (rc != 0) { kcon_printf("AddBuffers: device '%s' not found\n", drv); return 10; }
+    if (rc != 0) { kcon_printf("AddBuffers: device '%s' not found\n", drv); g_ioerr = 205; return 10; }
     kcon_printf("%s has %u buffers\n", drv, (unsigned)out_bufs);
     return 0;
 }
@@ -2643,19 +3531,18 @@ int dcmd_binddrivers(const char *args) {
 }
 
 int dcmd_break(const char *args) {
-    LONG arr[6];
-    APTR ra = parse_cmd_args("PROCESS/A,C/S,D/S,E/S,F/S,ALL/S", arr, 6, args);
-    if (!ra) { kcon_puts("BREAK: usage: Break <task|pid> [C|D|E|F|ALL]\n"); return 10; }
-    const char *tgt = (const char *)(uintptr_t)arr[0];
+    LONG arr[7];
+    APTR ra = parse_cmd_named("BREAK", arr, 7, args);
+    if (!ra) return 10;
+    const char *tgt = arr[6] ? (const char *)(uintptr_t)arr[6] : (const char *)(uintptr_t)arr[0];
     ULONG sigs = 0;
-    if (arr[1]) sigs |= (1UL << 12); /* SIGBREAKF_CTRL_C */
-    if (arr[2]) sigs |= (1UL << 13); /* SIGBREAKF_CTRL_D */
-    if (arr[3]) sigs |= (1UL << 14); /* SIGBREAKF_CTRL_E */
-    if (arr[4]) sigs |= (1UL << 15); /* SIGBREAKF_CTRL_F */
-    if (arr[5] || sigs == 0) sigs = 0x00001000UL;
+    if (arr[1]) sigs |= (1UL << 12);
+    if (arr[2]) sigs |= (1UL << 13);
+    if (arr[3]) sigs |= (1UL << 14);
+    if (arr[4]) sigs |= (1UL << 15);
+    if (sigs == 0) sigs = 0x00001000UL;
     if (arr[5]) sigs = 0x0000F000UL;
-    struct Task *t = exec_find_task(tgt);
-    if (!t && k68_atoi(tgt) == 1) t = exec_find_task(NULL);
+    struct Task *t = find_task_by_id_or_name(tgt);
     dos_free_args(ra);
     if (!t) { kcon_printf("Break: process '%s' not found\n", tgt); return 5; }
     exec_signal_task(t, sigs);
@@ -2665,32 +3552,51 @@ int dcmd_break(const char *args) {
 
 int dcmd_changetaskpri(const char *args) {
     LONG arr[2];
-    APTR ra = parse_cmd_args("PRI/A/N,PROCESS", arr, 2, args);
-    if (!ra) { kcon_puts("CHANGETASKPRI: bad arguments\n"); return 10; }
+    APTR ra = parse_cmd_named("CHANGETASKPRI", arr, 2, args);
+    if (!ra) return 10;
     LONG pri = *(LONG *)(uintptr_t)arr[0];
-    if (pri < -128) pri = -128;
-    if (pri > 127) pri = 127;
+    if (pri < -128 || pri > 127) {
+        kcon_puts("ChangeTaskPri: priority must be -128..127\n");
+        g_ioerr = 115;
+        dos_free_args(ra);
+        return 10;
+    }
     const char *pname = arr[1] ? (const char *)(uintptr_t)arr[1] : NULL;
-    struct Task *t = exec_find_task(pname);
-    if (!t && pname && k68_atoi(pname) == 1) t = exec_find_task(NULL);
+    struct Task *t = find_task_by_id_or_name(pname);
     dos_free_args(ra);
-    if (!t) { kcon_printf("ChangeTaskPri: process not found\n"); return 5; }
+    if (!t) { kcon_puts("ChangeTaskPri: process not found\n"); return 5; }
     BYTE old = exec_set_task_pri(t, pri);
     kcon_printf("Task '%s' priority changed %d -> %d\n", t->tc_Node.ln_Name ? t->tc_Node.ln_Name : "Shell", (int)old, (int)pri);
     return 0;
 }
 
+static int g_conclip_unit = 0;
+static int g_conclip_on = 1;
+
 int dcmd_conclip(const char *args) {
+    LONG arr[2];
+    APTR ra = parse_cmd_named("CONCLIP", arr, 2, args);
+    if (!ra) return 10;
     (void)vfs_mkdir("CLIPS:");
-    if (args && (k68_strstr(args, "OFF") || k68_strstr(args, "off"))) {
+    if (arr[1]) {
+        g_conclip_on = 0;
         kcon_puts("ConClip disabled.\n");
+    } else {
+        if (arr[0]) g_conclip_unit = (int)(*(LONG *)(uintptr_t)arr[0]);
+        g_conclip_on = 1;
     }
+    dos_free_args(ra);
     return 0;
 }
 
 int dcmd_diskchange(const char *args) {
+    LONG arr[1];
+    APTR ra = parse_cmd_named("DISKCHANGE", arr, 1, args);
+    if (!ra) return 10;
+    const char *dev = (const char *)(uintptr_t)arr[0];
     vfs_rescan_and_mount();
-    if (args && args[0]) kcon_printf("DiskChange: rescanned '%s'\n", args);
+    kcon_printf("DiskChange: rescanned '%s'\n", dev);
+    dos_free_args(ra);
     return 0;
 }
 
@@ -2700,26 +3606,259 @@ int dcmd_ed(const char *args) {
     return dcmd_more_cli(args);
 }
 
+static __attribute__((noinline)) void *ed_grow(void *old, size_t old_sz, size_t new_sz) {
+    void *nb = k68_malloc(new_sz);
+    if (!nb) return NULL;
+    if (old && old_sz) k68_memcpy(nb, old, old_sz);
+    if (old) k68_free(old);
+    return nb;
+}
+
+static char *ed_dup(const char *s, size_t n) {
+    char *r = (char *)k68_malloc(n + 1);
+    if (r) { k68_memcpy(r, s, n); r[n] = '\0'; }
+    return r;
+}
+
+static __attribute__((noinline)) char *ed_replace(const char *line, const char *old_s, const char *new_s, int all_hits, int *changed) {
+    size_t ol = k68_strlen(old_s), nl = k68_strlen(new_s);
+    if (!ol) return ed_dup(line, k68_strlen(line));
+    size_t cap = k68_strlen(line) + 64, o = 0;
+    char *out = (char *)k68_malloc(cap);
+    if (!out) return NULL;
+    const char *p = line;
+    int did = 0;
+    while (*p) {
+        int hit = ((!did || all_hits) && k68_strncmp(p, old_s, ol) == 0);
+        size_t need = hit ? nl : 1;
+        if (o + need + 1 >= cap) {
+            size_t ncap = (cap + need + 64) * 2;
+            char *nb = (char *)ed_grow(out, o, ncap);
+            if (!nb) { k68_free(out); return NULL; }
+            out = nb; cap = ncap;
+        }
+        if (hit) {
+            k68_memcpy(out + o, new_s, nl); o += nl; p += ol; did = 1;
+            if (changed) *changed = 1;
+        } else {
+            out[o++] = *p++;
+        }
+    }
+    out[o] = '\0';
+    return out;
+}
+
+static int ed_parse_delim(const char **pp, char *a, size_t asz, char *b, size_t bsz) {
+    const char *p = *pp;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p) return 0;
+    char d = *p++;
+    size_t i = 0;
+    while (*p && *p != d && i + 1 < asz) a[i++] = *p++;
+    a[i] = '\0';
+    if (*p != d) return 0;
+    p++;
+    if (b) {
+        i = 0;
+        while (*p && *p != d && i + 1 < bsz) b[i++] = *p++;
+        b[i] = '\0';
+        if (*p == d) p++;
+    }
+    *pp = p;
+    return 1;
+}
+
+static __attribute__((noinline)) void ed_free_lines(char **ls, int n) {
+    if (!ls) return;
+    for (int k = 0; k < n; k++) k68_free(ls[k]);
+    k68_free(ls);
+}
+
+static int ed_split_lines(const char *buf, uint32_t sz, char ***out_lines, int *out_n, int *out_cap) {
+    int cap = 32, n = 0;
+    char **ls = (char **)k68_malloc(sizeof(char *) * (size_t)cap);
+    if (!ls) return -1;
+    uint32_t i = 0;
+    while (i < sz) {
+        uint32_t s = i;
+        while (i < sz && buf[i] != '\n') i++;
+        uint32_t len = i - s;
+        if (len > 0 && buf[s + len - 1] == '\r') len--;
+        if (n >= cap) {
+            char **nl = (char **)ed_grow(ls, sizeof(char *) * (size_t)n, sizeof(char *) * (size_t)(cap * 2));
+            if (!nl) { ed_free_lines(ls, n); return -1; }
+            ls = nl; cap *= 2;
+        }
+        ls[n++] = ed_dup(buf + s, len);
+        if (i < sz && buf[i] == '\n') i++;
+    }
+    *out_lines = ls; *out_n = n; *out_cap = cap;
+    return 0;
+}
+
 int dcmd_edit(const char *args) {
-    return dcmd_ed(args);
+    LONG arr[5];
+    APTR ra = parse_cmd_named("EDIT", arr, 5, args);
+    if (!ra) return 10;
+    const char *from = (const char *)(uintptr_t)arr[0];
+    const char *to   = arr[1] ? (const char *)(uintptr_t)arr[1] : from;
+    const char *with = arr[2] ? (const char *)(uintptr_t)arr[2] : NULL;
+    if (!with && !arr[1] && wb_desktop_is_running()) {
+        dos_free_args(ra);
+        wb_launch_named_app("TextEdit", args);
+        return 0;
+    }
+    char rfrom[256], rto[256];
+    dos_resolve_rel(from, rfrom, sizeof(rfrom));
+    dos_resolve_rel(to, rto, sizeof(rto));
+    uint8_t *fbuf = NULL; uint32_t fsz = 0;
+    if (dos_read_file_dyn(rfrom, &fbuf, &fsz) != 0) {
+        kcon_printf("Edit: cannot open '%s'\n", from);
+        g_ioerr = 205; dos_free_args(ra); return 10;
+    }
+    char **lines = NULL; int nlines = 0, cap = 0;
+    if (ed_split_lines((const char *)fbuf, fsz, &lines, &nlines, &cap) != 0) {
+        k68_free(fbuf); dos_free_args(ra); return 20;
+    }
+    k68_free(fbuf);
+    char **cmds = NULL; int ncmds = 0, ccap = 0;
+    if (with) {
+        char rwith[256]; dos_resolve_rel(with, rwith, sizeof(rwith));
+        uint8_t *wbuf = NULL; uint32_t wsz = 0;
+        if (dos_read_file_dyn(rwith, &wbuf, &wsz) != 0) {
+            kcon_printf("Edit: cannot open WITH '%s'\n", with);
+            ed_free_lines(lines, nlines); g_ioerr = 205; dos_free_args(ra); return 10;
+        }
+        ed_split_lines((const char *)wbuf, wsz, &cmds, &ncmds, &ccap);
+        k68_free(wbuf);
+    }
+    int cur = 0, write_out = 1, ci = 0;
+    char lbuf[256], a[256], b[128];
+    for (;;) {
+        const char *cp = NULL;
+        if (with) {
+            if (ci >= ncmds) break;
+            cp = cmds[ci++];
+        } else {
+            kcon_puts("*"); lbuf[0] = '\0'; kcon_readline(lbuf, sizeof(lbuf));
+            if (!lbuf[0]) continue;
+            cp = lbuf;
+        }
+        while (*cp == ' ' || *cp == '\t') cp++;
+        if (!*cp || *cp == ';') continue;
+        char c0 = (*cp >= 'a' && *cp <= 'z') ? (char)(*cp - 32) : *cp;
+        char c1 = (cp[1] >= 'a' && cp[1] <= 'z') ? (char)(cp[1] - 32) : cp[1];
+        int one = (cp[1] == '\0'), done = 0;
+        switch (c0) {
+        case 'Q': if (one) { write_out = 0; done = 1; } break;
+        case 'W': if (one) { write_out = 1; done = 1; } break;
+        case 'T': if (one) cur = 0; break;
+        case 'B': if (one) cur = nlines; break;
+        case 'N': if (one && cur < nlines) cur++; break;
+        case 'P': if (one && cur < nlines) kcon_printf("%s\n", lines[cur]); break;
+        case 'Z': if (one) { for (int k = cur; k < nlines; k++) k68_free(lines[k]); nlines = cur; } break;
+        case 'D':
+            if (one && cur < nlines) {
+                k68_free(lines[cur]);
+                for (int k = cur; k + 1 < nlines; k++) lines[k] = lines[k + 1];
+                nlines--;
+            }
+            break;
+        case 'M': {
+            long ln = k68_atoi(cp + 1);
+            cur = (ln < 1) ? 0 : ((ln - 1 > nlines) ? nlines : (int)(ln - 1));
+            break;
+        }
+        case 'F': {
+            const char *q = cp + 1;
+            if (ed_parse_delim(&q, a, sizeof(a), NULL, 0)) {
+                for (int k = cur; k < nlines; k++) if (k68_strstr(lines[k], a)) { cur = k; break; }
+            }
+            break;
+        }
+        case 'G':
+            if (c1 != 'E') break;
+            /* fallthrough */
+        case 'E': {
+            int all_h = (c0 == 'G');
+            const char *q = cp + (all_h ? 2 : 1);
+            if (ed_parse_delim(&q, a, sizeof(a), b, sizeof(b))) {
+                int end = all_h ? nlines : ((cur < nlines) ? cur + 1 : cur);
+                for (int k = cur; k < end; k++) {
+                    int ch = 0;
+                    char *nl = ed_replace(lines[k], a, b, all_h, &ch);
+                    if (nl) { k68_free(lines[k]); lines[k] = nl; }
+                }
+            }
+            break;
+        }
+        case 'I':
+        case 'A': {
+            const char *q = cp + 1;
+            if (ed_parse_delim(&q, a, sizeof(a), NULL, 0)) {
+                int pos = (c0 == 'A' && cur < nlines) ? (cur + 1) : cur;
+                if (nlines >= cap) {
+                    char **nl = (char **)ed_grow(lines, sizeof(char *) * (size_t)nlines, sizeof(char *) * (size_t)(cap * 2));
+                    if (nl) { lines = nl; cap *= 2; }
+                }
+                if (nlines < cap) {
+                    for (int k = nlines; k > pos; k--) lines[k] = lines[k - 1];
+                    lines[pos] = ed_dup(a, k68_strlen(a));
+                    nlines++; cur = pos;
+                }
+            }
+            break;
+        }
+        default: break;
+        }
+        if (done) break;
+    }
+    int rc = 0;
+    if (write_out) {
+        uint32_t tot = 0;
+        for (int k = 0; k < nlines; k++) tot += (uint32_t)k68_strlen(lines[k]) + 1U;
+        char *ob = (char *)k68_malloc(tot + 1U);
+        if (!ob) rc = 20;
+        else {
+            uint32_t off = 0;
+            for (int k = 0; k < nlines; k++) {
+                size_t l = k68_strlen(lines[k]);
+                k68_memcpy(ob + off, lines[k], l); off += (uint32_t)l;
+                ob[off++] = '\n';
+            }
+            if (vfs_write_all(rto, ob, off) != 0) rc = 10;
+            k68_free(ob);
+        }
+    }
+    ed_free_lines(cmds, ncmds);
+    ed_free_lines(lines, nlines);
+    dos_free_args(ra);
+    return rc;
 }
 
 int dcmd_install(const char *args) {
-    LONG arr[3];
-    APTR ra = parse_cmd_args("DRIVE/A,NOBOOT/S,CHECK/S", arr, 3, args);
-    if (!ra) { kcon_puts("INSTALL: usage: Install <drive:> [CHECK|NOBOOT]\n"); return 10; }
+    LONG arr[4];
+    APTR ra = parse_cmd_named("INSTALL", arr, 4, args);
+    if (!ra) return 10;
     const char *drv = (const char *)(uintptr_t)arr[0];
-    if (arr[2]) kcon_printf("Install: %s bootblock appears valid (Ai X Rom v.07 PFS3/FFS).\n", drv);
+    fs_stat_t st;
+    if (vfs_stat(drv, &st) != 0) {
+        kcon_printf("Install: device '%s' not found\n", drv);
+        g_ioerr = 205;
+        dos_free_args(ra);
+        return 10;
+    }
+    if (arr[2]) kcon_printf("Install: %s bootblock appears valid (Ai X Rom v.07 %s).\n", drv, arr[3] ? "FFS" : "PFS3/FFS");
     else if (arr[1]) kcon_printf("Install: %s bootblock marked non-bootable.\n", drv);
-    else kcon_printf("Install: %s bootblock verified/ready.\n", drv);
+    else kcon_printf("Install: %s bootblock verified/ready (%s).\n", drv, arr[3] ? "FFS" : "PFS3/FFS");
     dos_free_args(ra);
     return 0;
 }
 
 int dcmd_lock(const char *args) {
     LONG arr[4];
-    APTR ra = parse_cmd_args("DRIVE/A,ON/S,OFF/S,PASSKEY", arr, 4, args);
-    if (!ra) { kcon_puts("LOCK: usage: Lock <drive:> ON|OFF [passkey]\n"); return 10; }
+    APTR ra = parse_cmd_named("LOCK", arr, 4, args);
+    if (!ra) return 10;
     const char *drv = (const char *)(uintptr_t)arr[0];
     bool lock_on = arr[2] ? false : true;
     const char *pk = arr[3] ? (const char *)(uintptr_t)arr[3] : NULL;
@@ -2732,24 +3871,43 @@ int dcmd_lock(const char *args) {
 }
 
 int dcmd_magtape(const char *args) {
-    (void)args;
+    LONG arr[5];
+    APTR ra = parse_cmd_named("MAGTAPE", arr, 5, args);
+    if (!ra) return 10;
+    dos_free_args(ra);
     kcon_puts("MagTape: no SCSI tape device attached.\n");
     return 5;
 }
 
 int dcmd_newcli(const char *args) {
-    (void)args;
-    if (wb_desktop_is_running()) { wb_shell_open(); return 0; }
-    kcon_puts("NewShell: interactive Ai X Shell already active (use LoadWB for multi-window Ai X Shell).\n");
-    return 0;
+    LONG arr[2];
+    APTR ra = parse_cmd_named("NEWCLI", arr, 2, args);
+    if (!ra) return 10;
+    const char *from = arr[1] ? (const char *)(uintptr_t)arr[1] : NULL;
+    int rc = 0;
+    if (from && from[0]) {
+        rc = dos_exec_script_file(from, "");
+    } else if (wb_desktop_is_running()) {
+        wb_shell_open();
+    } else {
+        kcon_puts("NewShell: interactive Ai X Shell already active (use LoadWB for multi-window Ai X Shell).\n");
+    }
+    dos_free_args(ra);
+    return rc;
 }
 
 int dcmd_relabel(const char *args) {
     LONG arr[2];
-    APTR ra = parse_cmd_args("DRIVE/A,NAME/A", arr, 2, args);
-    if (!ra) { kcon_puts("RELABEL: usage: Relabel <drive:> <name>\n"); return 10; }
+    APTR ra = parse_cmd_named("RELABEL", arr, 2, args);
+    if (!ra) return 10;
     const char *drv = (const char *)(uintptr_t)arr[0];
     const char *nm  = (const char *)(uintptr_t)arr[1];
+    if (!nm[0] || k68_strlen(nm) > 30 || k68_strchr(nm, ':') || k68_strchr(nm, '/')) {
+        kcon_printf("Relabel: invalid volume name '%s'\n", nm);
+        g_ioerr = 210;
+        dos_free_args(ra);
+        return 10;
+    }
     int rc = vfs_relabel(drv, nm);
     dos_free_args(ra);
     if (rc != 0) { kcon_printf("Relabel: failed on '%s'\n", drv); return 10; }
@@ -2758,20 +3916,21 @@ int dcmd_relabel(const char *args) {
 }
 
 int dcmd_setclock(const char *args) {
-    LONG arr[3];
-    APTR ra = parse_cmd_args("OPT,LOAD/S,SAVE/S", arr, 3, args);
-    const char *opt = (ra && arr[0]) ? (const char *)(uintptr_t)arr[0] : "";
-    if (k68_stricmp(opt, "RESET") == 0) {
+    LONG arr[4];
+    APTR ra = parse_cmd_named("SETCLOCK", arr, 4, args);
+    if (!ra) return 10;
+    const char *opt = arr[0] ? (const char *)(uintptr_t)arr[0] : "";
+    if (arr[3] || k68_stricmp(opt, "RESET") == 0) {
         k68_rtc_set_offset(0);
         kcon_puts("SetClock: battery clock offset reset to hardware RTC.\n");
-    } else if ((ra && arr[1]) || k68_stricmp(opt, "LOAD") == 0) {
+    } else if (arr[1] || k68_stricmp(opt, "LOAD") == 0) {
         char buf[32]; uint32_t got = 0;
         if (vfs_read_all("ENVARC:Sys/rtc_offset", buf, sizeof(buf) - 1, &got) == 0) {
             buf[got] = '\0';
             k68_rtc_set_offset((int64_t)k68_strtol(buf, NULL, 10));
         }
         kcon_puts("SetClock: system time loaded from battery-backed clock.\n");
-    } else if ((ra && arr[2]) || k68_stricmp(opt, "SAVE") == 0) {
+    } else if (arr[2] || k68_stricmp(opt, "SAVE") == 0) {
         char buf[32];
         k68_snprintf(buf, sizeof(buf), "%d", (int)k68_rtc_get_offset());
         (void)vfs_mkdir("ENVARC:Sys");
@@ -2782,17 +3941,21 @@ int dcmd_setclock(const char *args) {
         dos_format_amiga_date(k68_rtc_now_sec(), dstr, sizeof(dstr), tstr, sizeof(tstr), 1);
         kcon_printf("%s %s (offset %ds)\n", dstr, tstr, (int)k68_rtc_get_offset());
     }
-    if (ra) dos_free_args(ra);
+    dos_free_args(ra);
     return 0;
 }
 
 int dcmd_setfont(const char *args) {
-    LONG arr[3];
-    APTR ra = parse_cmd_args("NAME/A,SIZE/A/N,SCALE/S", arr, 3, args);
-    if (!ra) { kcon_puts("SETFONT: usage: SetFont <name> <size> [SCALE]\n"); return 10; }
+    LONG arr[7];
+    APTR ra = parse_cmd_named("SETFONT", arr, 7, args);
+    if (!ra) return 10;
     const char *nm = (const char *)(uintptr_t)arr[0];
     UWORD sz = (UWORD)(*(LONG *)(uintptr_t)arr[1]);
-    struct TextAttr ta; ta.ta_Name = (STRPTR)nm; ta.ta_YSize = sz; ta.ta_Style = 0; ta.ta_Flags = 0;
+    struct TextAttr ta;
+    ta.ta_Name = (STRPTR)nm;
+    ta.ta_YSize = sz;
+    ta.ta_Style = (UBYTE)((arr[4] ? FSF_ITALIC : 0) | (arr[5] ? FSF_BOLD : 0) | (arr[6] ? FSF_UNDERLINED : 0));
+    ta.ta_Flags = (UBYTE)(arr[3] ? FPF_PROPORTIONAL : 0);
     struct TextFont *tf = OpenDiskFont(&ta);
     if (!tf) {
         kcon_printf("SetFont: could not open '%s/%u'\n", nm, (unsigned)sz);
@@ -2821,34 +3984,49 @@ int dcmd_setkeyboard(const char *args) {
 }
 
 int dcmd_setpatch(const char *args) {
-    if (!k68_strstr(args, "QUIET") && !k68_strstr(args, "quiet")) {
+    LONG arr[6];
+    APTR ra = parse_cmd_named("SETPATCH", arr, 6, args);
+    if (!ra) return 10;
+    if (arr[1]) {
+        uint32_t cacr = pv_r32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR) & ~0x80008000U;
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_CACR, cacr);
+        pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_FLUSH, 3U);
+        g_cpu_flags &= ~0x03U;
+    }
+    if (!arr[0]) {
         kcon_puts("SetPatch 47.1 installed 68060 & Ai X Rom v.07 patches (KS 40.68 compat).\n");
     }
+    dos_free_args(ra);
     return 0;
 }
 
-int dcmd_group(const char *args) {
-    LONG arr[3];
-    APTR ra = parse_cmd_args("FILE/A,GROUP/A,ALL/S", arr, 3, args);
-    if (!ra) { kcon_puts("GROUP: usage: Group <file> <gid> [ALL]\n"); return 10; }
-    char rp[256]; dos_resolve_rel((const char *)(uintptr_t)arr[0], rp, sizeof(rp));
+typedef struct { uint32_t id; int is_group, quiet; } owner_ctx_t;
+static int owner_cb(const char *path, const void *ctx) {
+    const owner_ctx_t *c = (const owner_ctx_t *)ctx;
     fs_stat_t st;
-    if (vfs_stat(rp, &st) != 0) { dos_free_args(ra); g_ioerr = 205; return 10; }
-    uint32_t gid = (uint32_t)k68_atoi((const char *)(uintptr_t)arr[1]);
-    int rc = vfs_set_owner(rp, st.uid, gid) == 0 ? 0 : 10;
+    if (vfs_stat(path, &st) != 0) {
+        if (!c->quiet) kcon_printf("%s: cannot find '%s'\n", c->is_group ? "Group" : "Owner", path);
+        g_ioerr = 205; return 10;
+    }
+    return vfs_set_owner(path, c->is_group ? st.uid : c->id, c->is_group ? c->id : st.gid) == 0 ? 0 : 10;
+}
+
+int dcmd_group(const char *args) {
+    LONG arr[4];
+    APTR ra = parse_cmd_named("GROUP", arr, 4, args);
+    if (!ra) return 10;
+    owner_ctx_t ctx = { (uint32_t)k68_atoi((const char *)(uintptr_t)arr[1]), 1, arr[3] ? 1 : 0 };
+    int rc = walk_meta((const char *)(uintptr_t)arr[0], arr[2] ? 1 : 0, ctx.quiet, "Group", owner_cb, &ctx);
     dos_free_args(ra);
     return rc;
 }
 
 int dcmd_owner(const char *args) {
-    LONG arr[3];
-    APTR ra = parse_cmd_args("FILE/A,OWNER/A,ALL/S", arr, 3, args);
-    if (!ra) { kcon_puts("OWNER: usage: Owner <file> <uid> [ALL]\n"); return 10; }
-    char rp[256]; dos_resolve_rel((const char *)(uintptr_t)arr[0], rp, sizeof(rp));
-    fs_stat_t st;
-    if (vfs_stat(rp, &st) != 0) { dos_free_args(ra); g_ioerr = 205; return 10; }
-    uint32_t uid = (uint32_t)k68_atoi((const char *)(uintptr_t)arr[1]);
-    int rc = vfs_set_owner(rp, uid, st.gid) == 0 ? 0 : 10;
+    LONG arr[4];
+    APTR ra = parse_cmd_named("OWNER", arr, 4, args);
+    if (!ra) return 10;
+    owner_ctx_t ctx = { (uint32_t)k68_atoi((const char *)(uintptr_t)arr[1]), 0, arr[3] ? 1 : 0 };
+    int rc = walk_meta((const char *)(uintptr_t)arr[0], arr[2] ? 1 : 0, ctx.quiet, "Owner", owner_cb, &ctx);
     dos_free_args(ra);
     return rc;
 }
@@ -2882,11 +4060,11 @@ int dcmd_loadmondrvs(const char *args) {
 
 int dcmd_remrad(const char *args) {
     extern int hmem_rad_remove(const char *dev_or_label);
-    extern int hmem_rad_count(void);
-    extern int hmem_rad_get(int idx, void *out);
-    char tok[48]; const char *p = args ? args : "";
-    dos_tok(&p, tok, sizeof(tok));
-    if (k68_stricmp(tok, "ALL") == 0) {
+    LONG arr[3];
+    APTR ra = parse_cmd_named("REMRAD", arr, 3, args);
+    if (!ra) return 10;
+    const char *dev = arr[0] ? (const char *)(uintptr_t)arr[0] : NULL;
+    if (arr[2] || (dev && k68_stricmp(dev, "ALL") == 0)) {
         int removed = 0;
         for (int i = 0; i < 4; i++) {
             char dn[8];
@@ -2894,11 +4072,13 @@ int dcmd_remrad(const char *args) {
             else k68_snprintf(dn, sizeof(dn), "RAD%d", i);
             if (hmem_rad_remove(dn) == 0) { kcon_printf("RemRAD: removed %s:\n", dn); removed++; }
         }
+        dos_free_args(ra);
         if (!removed) { kcon_puts("RemRAD: no extended RAD: drives mounted.\n"); return 5; }
         return 0;
     }
-    const char *target = tok[0] ? tok : "RAD";
+    const char *target = dev ? dev : "RAD";
     int rc = hmem_rad_remove(target);
+    dos_free_args(ra);
     if (rc == 0) {
         kcon_printf("RemRAD: removed %s and returned memory to PC high-memory pool.\n", target);
         return 0;
@@ -3027,21 +4207,31 @@ int dcmd_rad(const char *args) {
 
 int dcmd_requestchoice(const char *args) {
     LONG arr[4];
-    APTR ra = parse_cmd_args("TITLE/A,BODY/A,GADGETS/A,PUBSCREEN/K", arr, 4, args);
-    if (!ra) { kcon_puts("REQUESTCHOICE: usage: RequestChoice <title> <body> <gads>\n"); return 10; }
+    APTR ra = parse_cmd_named("REQUESTCHOICE", arr, 4, args);
+    if (!ra) return 10;
+    char gads[256]; gads[0] = '\0';
+    size_t go = 0;
+    char **gm = (char **)(uintptr_t)arr[2];
+    for (int i = 0; gm && gm[i]; i++) {
+        if (i > 0 && go + 1 < sizeof(gads)) gads[go++] = '|';
+        size_t l = k68_strlen(gm[i]);
+        if (go + l >= sizeof(gads)) l = sizeof(gads) - 1 - go;
+        k68_memcpy(gads + go, gm[i], l); go += l;
+    }
+    gads[go] = '\0';
     if (intuition_get_wb_screen() != NULL) {
         struct EasyStruct es;
         es.es_StructSize = sizeof(es);
         es.es_Flags = 0;
         es.es_Title = (STRPTR)(uintptr_t)arr[0];
         es.es_TextFormat = (STRPTR)(uintptr_t)arr[1];
-        es.es_GadgetFormat = (STRPTR)(uintptr_t)arr[2];
+        es.es_GadgetFormat = (STRPTR)gads;
         LONG rc = EasyRequestArgs(NULL, &es, NULL, NULL);
         kcon_printf("%ld\n", (long)rc);
         dos_free_args(ra);
         return 0;
     }
-    kcon_printf("[%s] %s (%s): ", (const char *)(uintptr_t)arr[0], (const char *)(uintptr_t)arr[1], (const char *)(uintptr_t)arr[2]);
+    kcon_printf("[%s] %s (%s): ", (const char *)(uintptr_t)arr[0], (const char *)(uintptr_t)arr[1], gads);
     char line[32]; line[0] = '\0';
     kcon_readline(line, sizeof(line));
     int rc = line[0] ? k68_atoi(line) : 0;
@@ -3051,36 +4241,54 @@ int dcmd_requestchoice(const char *args) {
 }
 
 int dcmd_requestfile(const char *args) {
-    LONG arr[3];
-    APTR ra = parse_cmd_args("DRAWER,FILE,TITLE/K", arr, 3, args);
-    const char *dr = (ra && arr[0]) ? (const char *)(uintptr_t)arr[0] : g_cwd;
-    const char *fl = (ra && arr[1]) ? (const char *)(uintptr_t)arr[1] : "";
+    LONG arr[9];
+    APTR ra = parse_cmd_named("REQUESTFILE", arr, 9, args);
+    if (!ra) return 10;
+    const char *dr  = arr[0] ? (const char *)(uintptr_t)arr[0] : g_cwd;
+    const char *fl  = arr[1] ? (const char *)(uintptr_t)arr[1] : "";
+    const char *pat = arr[2] ? (const char *)(uintptr_t)arr[2] : "#?";
+    const char *ttl = arr[3] ? (const char *)(uintptr_t)arr[3] : "Select File";
     if (intuition_get_wb_screen() != NULL) {
-        APTR ar = AllocAslRequest(0U /* ASL_FileRequest */, NULL);
+        struct TagItem tags[7];
+        int ti = 0;
+        tags[ti].ti_Tag = ASLFR_InitialDrawer;  tags[ti].ti_Data = (ULONG)(uintptr_t)dr; ti++;
+        tags[ti].ti_Tag = ASLFR_InitialFile;    tags[ti].ti_Data = (ULONG)(uintptr_t)fl; ti++;
+        tags[ti].ti_Tag = ASLFR_InitialPattern; tags[ti].ti_Data = (ULONG)(uintptr_t)pat; ti++;
+        tags[ti].ti_Tag = ASLFR_TitleText;      tags[ti].ti_Data = (ULONG)(uintptr_t)ttl; ti++;
+        tags[ti].ti_Tag = ASLFR_DoSaveMode;     tags[ti].ti_Data = arr[4] ? 1UL : 0UL; ti++;
+        tags[ti].ti_Tag = ASLFR_DoMultiSelect;  tags[ti].ti_Data = arr[6] ? 1UL : 0UL; ti++;
+        tags[ti].ti_Tag = TAG_DONE;             tags[ti].ti_Data = 0UL;
+        APTR ar = AllocAslRequest(0U /* ASL_FileRequest */, tags);
         if (ar) {
             BOOL ok = AslRequest(ar, NULL);
             if (ok) {
                 char *fr_file = *(char **)((uint8_t *)ar + 4);
                 char *fr_dir  = *(char **)((uint8_t *)ar + 8);
                 char out[256];
-                dos_join_amiga(fr_dir ? fr_dir : dr, fr_file ? fr_file : fl, out, sizeof(out));
+                if (arr[5]) {
+                    k68_strncpy(out, fr_dir ? fr_dir : dr, sizeof(out) - 1);
+                    out[sizeof(out) - 1] = '\0';
+                } else {
+                    dos_join_amiga(fr_dir ? fr_dir : dr, fr_file ? fr_file : fl, out, sizeof(out));
+                }
                 kcon_printf("\"%s\"\n", out);
             }
             FreeAslRequest(ar);
-            if (ra) dos_free_args(ra);
+            dos_free_args(ra);
             return ok ? 0 : 5;
         }
     }
     char out[256];
-    dos_join_amiga(dr, fl, out, sizeof(out));
+    if (arr[5]) { k68_strncpy(out, dr, sizeof(out) - 1); out[sizeof(out) - 1] = '\0'; }
+    else dos_join_amiga(dr, fl, out, sizeof(out));
     kcon_printf("\"%s\"\n", out);
-    if (ra) dos_free_args(ra);
+    dos_free_args(ra);
     return 0;
 }
 
 int dcmd_requeststring(const char *args) {
     LONG arr[3];
-    APTR ra = parse_cmd_args("TITLE/A,BODY/A,DEFAULT/K", arr, 3, args);
+    APTR ra = parse_cmd_named("REQUESTSTRING", arr, 3, args);
     if (!ra) return 10;
     const char *title = (const char *)(uintptr_t)arr[0];
     const char *body  = (const char *)(uintptr_t)arr[1];
@@ -3258,7 +4466,7 @@ extern LONG TFEjectMediaTagList(LONG which_unit, const struct TagItem *tags);
 
 int dcmd_dacontrol(const char *args) {
     LONG arr[7] = { 0, 0, 0, 0, 0, 0, 0 };
-    APTR ra = parse_cmd_args("UNIT/N,INSERT/K,EJECT/S,START/S,STOP/S,WRITEPROTECT/S,INFO/S", arr, 7, args);
+    APTR ra = parse_cmd_named("DACONTROL", arr, 7, args);
     if (!ra) return 10;
     int has_action = (arr[1] || arr[2] || arr[3] || arr[4]);
     int unit = (arr[0]) ? (int)(*(LONG *)(uintptr_t)arr[0]) : 0;
@@ -3321,33 +4529,48 @@ int dcmd_dacontrol(const char *args) {
     return 0;
 }
 
-static int find_walk(const char *dir, const char *pbuf, int depth) {
-    if (depth > 8) return 0;
-    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 128);
+static int find_walk(const char *dir, const char *pbuf, int depth, int files_only, int dirs_only, int nocase, int *broke) {
+    if (depth > 8 || *broke) return 0;
+    if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); *broke = 1; return 0; }
+    fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 256);
     if (!ents) return 0;
-    int n = vfs_readdir(dir, ents, 128);
+    int n = vfs_readdir(dir, ents, 256);
     int hits = 0;
     for (int i = 0; i < n; i++) {
+        if (dos_CheckSignal(0x1000UL)) { kcon_puts("***Break\n"); *broke = 1; break; }
         char fp[256]; dos_join_amiga(dir, ents[i].name, fp, sizeof(fp));
-        if (dos_match_pattern(pbuf, ents[i].name, TRUE)) { kcon_printf("%s\n", fp); hits++; }
-        if (ents[i].is_dir) hits += find_walk(fp, pbuf, depth + 1);
+        int type_ok = (!files_only && !dirs_only) || (files_only && !ents[i].is_dir) || (dirs_only && ents[i].is_dir);
+        if (type_ok && dos_match_pattern(pbuf, ents[i].name, nocase ? TRUE : FALSE)) { kcon_printf("%s\n", fp); hits++; }
+        if (ents[i].is_dir) hits += find_walk(fp, pbuf, depth + 1, files_only, dirs_only, nocase, broke);
+        if (*broke) break;
     }
     k68_free(ents);
     return hits;
 }
 
 int dcmd_find(const char *args) {
-    LONG arr[2];
-    APTR ra = parse_cmd_args("PATH,PATTERN", arr, 2, args);
+    LONG arr[6];
+    APTR ra = parse_cmd_named("FIND", arr, 6, args);
     if (!ra) return 10;
-    const char *base = (arr[0] && arr[1]) ? (const char *)(uintptr_t)arr[0] : g_cwd;
-    const char *pat  = (arr[0] && arr[1]) ? (const char *)(uintptr_t)arr[1] : (arr[0] ? (const char *)(uintptr_t)arr[0] : "#?");
+    const char *base = g_cwd;
+    const char *pat = "#?";
+    if (arr[2]) {
+        base = arr[0] ? (const char *)(uintptr_t)arr[0] : g_cwd;
+        pat  = (const char *)(uintptr_t)arr[2];
+    } else if (arr[0] && arr[1]) {
+        base = (const char *)(uintptr_t)arr[0];
+        pat  = (const char *)(uintptr_t)arr[1];
+    } else if (arr[0]) {
+        pat = (const char *)(uintptr_t)arr[0];
+    }
+    int nocase = arr[5] ? 0 : 1;
+    int broke = 0;
     char rbase[256], pbuf[256];
     dos_resolve_rel(base, rbase, sizeof(rbase));
-    dos_parse_pattern(pat, pbuf, sizeof(pbuf), TRUE);
-    int hits = find_walk(rbase, pbuf, 0);
+    dos_parse_pattern(pat, pbuf, sizeof(pbuf), nocase ? TRUE : FALSE);
+    int hits = find_walk(rbase, pbuf, 0, arr[3] ? 1 : 0, arr[4] ? 1 : 0, nocase, &broke);
     dos_free_args(ra);
-    return hits > 0 ? 0 : 5;
+    return broke ? 5 : (hits > 0 ? 0 : 5);
 }
 
 int dcmd_help(const char *args) {
@@ -3380,12 +4603,18 @@ int dcmd_help(const char *args) {
 }
 
 int dcmd_diskcopy(const char *args) {
-    LONG arr[2];
-    APTR ra = parse_cmd_args("FROM/A,TO/A", arr, 2, args);
-    if (!ra) { kcon_puts("DISKCOPY: usage: DiskCopy <from:> <to:>\n"); return 10; }
+    LONG arr[5];
+    APTR ra = parse_cmd_named("DISKCOPY", arr, 5, args);
+    if (!ra) return 10;
+    const char *from = (const char *)(uintptr_t)arr[0];
+    const char *to   = (const char *)(uintptr_t)arr[1];
     char cmd[256];
-    k68_snprintf(cmd, sizeof(cmd), "%s %s ALL CLONE QUIET", (const char *)(uintptr_t)arr[0], (const char *)(uintptr_t)arr[1]);
+    k68_snprintf(cmd, sizeof(cmd), "%s %s ALL CLONE QUIET", from, to);
     int rc = dcmd_copy(cmd);
+    if (rc == 0 && arr[2]) {
+        const char *nm = (const char *)(uintptr_t)arr[2];
+        if (vfs_relabel(to, nm) != 0) rc = 10;
+    }
     dos_free_args(ra);
     if (rc == 0) kcon_puts("DiskCopy completed.\n");
     return rc;
@@ -3451,8 +4680,8 @@ int dcmd_more_cli(const char *args) {
 
 int dcmd_screenmode_cli(const char *args) {
     LONG arr[6];
-    APTR ra = parse_cmd_args("LIST/S,MODE/K,DEPTH/K/N,SCANLINES/S,NOSCANLINES/S,OVERSCAN/K/N", arr, 6, args);
-    if (!ra) { kcon_puts("SCREENMODE: usage: ScreenMode [LIST] [MODE=name_or_hex] [DEPTH=n] [SCANLINES|NOSCANLINES] [OVERSCAN=px]\n"); return 10; }
+    APTR ra = parse_cmd_named("SCREENMODE", arr, 6, args);
+    if (!ra) return 10;
     if (arr[0] || (!arr[1] && !arr[2] && !arr[3] && !arr[4] && !arr[5])) {
         ULONG cur_id = 0, cw = 0, ch = 0, cf = 0; UBYTE cd = 32; WORD ox = 0, oy = 0;
         gfx_get_active_mode(&cur_id, &cw, &ch, &cd, &cf, &ox, &oy);
@@ -4042,32 +5271,42 @@ static uint32_t crc32_ieee_calc(const uint8_t *buf, uint32_t len) {
     return ~crc;
 }
 
-int dcmd_crc32(const char *args) {
-    char path[160] = "";
-    const char *p = args ? args : "";
-    dos_tok(&p, path, sizeof(path));
-    if (!path[0]) {
-        kcon_puts("CRC32: usage: CRC32 <filename>\n");
-        return 10;
+static int crc32_one_cb(const char *rp, const void *ctx) {
+    (void)ctx;
+    fs_stat_t st;
+    if (vfs_stat(rp, &st) != 0 || !(st.mode & FS_MODE_IFREG)) {
+        kcon_printf("CRC32: cannot open '%s'\n", rp);
+        g_ioerr = 205; return 10;
     }
-    char rp[256];
-    dos_resolve_rel(path, rp, sizeof(rp));
-    uint8_t *buf = NULL;
-    uint32_t sz = 0;
+    uint8_t *buf = NULL; uint32_t sz = 0;
     if (dos_read_file_dyn(rp, &buf, &sz) != 0) {
-        kcon_printf("CRC32: cannot open '%s'\n", path);
-        return 10;
+        kcon_printf("CRC32: cannot open '%s'\n", rp);
+        g_ioerr = 205; return 10;
     }
     uint32_t crc = crc32_ieee_calc(buf, sz);
     if (buf) k68_free(buf);
-    kcon_printf("0x%08X  %u  %s\n", (unsigned)crc, (unsigned)sz, path);
+    kcon_printf("0x%08X  %u  %s\n", (unsigned)crc, (unsigned)sz, rp);
     return 0;
+}
+
+int dcmd_crc32(const char *args) {
+    LONG arr[1];
+    APTR ra = parse_cmd_named("CRC32", arr, 1, args);
+    if (!ra) return 10;
+    char **files = (char **)(uintptr_t)arr[0];
+    int rc = 0;
+    for (int i = 0; files && files[i]; i++) {
+        int r = walk_meta(files[i], 0, 0, "CRC32", crc32_one_cb, NULL);
+        if (r > rc) rc = r;
+    }
+    dos_free_args(ra);
+    return rc;
 }
 
 int dcmd_makepath(const char *args) {
     LONG arr[1];
-    APTR ra = parse_cmd_args("PATH/M/A", arr, 1, args);
-    if (!ra) { kcon_puts("MAKEPATH: usage: MakePath <dir/sub/...>\n"); return 10; }
+    APTR ra = parse_cmd_named("MAKEPATH", arr, 1, args);
+    if (!ra) return 10;
     char **paths = (char **)(uintptr_t)arr[0];
     int rc = 0;
     for (int i = 0; paths && paths[i]; i++) {
@@ -4075,16 +5314,7 @@ int dcmd_makepath(const char *args) {
         dos_resolve_rel(paths[i], rp, sizeof(rp));
         size_t l = k68_strlen(rp);
         while (l > 0 && rp[l - 1] == '/') rp[--l] = '\0';
-        char *start = (char *)k68_strchr(rp, ':');
-        start = start ? (start + 1) : (rp[0] == '/' ? rp + 1 : rp);
-        for (char *s = start; *s; s++) {
-            if (*s == '/') {
-                *s = '\0';
-                fs_stat_t st;
-                if (vfs_stat(rp, &st) != 0) (void)vfs_mkdir(rp);
-                *s = '/';
-            }
-        }
+        ensure_parent_dirs(rp);
         fs_stat_t st;
         if (vfs_stat(rp, &st) != 0) {
             if (vfs_mkdir(rp) != 0) {
@@ -4100,22 +5330,37 @@ int dcmd_makepath(const char *args) {
     return rc;
 }
 
+typedef struct { uint64_t ts; int nocreate; } touch_ctx_t;
+static int touch_one_cb(const char *rp, const void *ctx) {
+    const touch_ctx_t *c = (const touch_ctx_t *)ctx;
+    fs_stat_t st;
+    if (vfs_stat(rp, &st) == 0) {
+        if (vfs_set_mtime(rp, c->ts) != 0) { kcon_printf("Touch: failed '%s'\n", rp); return 10; }
+    } else if (!c->nocreate) {
+        if (vfs_write_all(rp, "", 0) != 0) { kcon_printf("Touch: cannot create '%s'\n", rp); return 10; }
+        (void)vfs_set_mtime(rp, c->ts);
+    }
+    return 0;
+}
+
 int dcmd_touch(const char *args) {
-    LONG arr[1];
-    APTR ra = parse_cmd_args("FILE/M/A", arr, 1, args);
-    if (!ra) { kcon_puts("TOUCH: usage: Touch <file>...\n"); return 10; }
+    LONG arr[4];
+    APTR ra = parse_cmd_named("TOUCH", arr, 4, args);
+    if (!ra) return 10;
+    touch_ctx_t ctx = { (uint64_t)k68_rtc_now_sec(), arr[3] ? 1 : 0 };
+    if (arr[1] || arr[2]) {
+        const char *ds = arr[1] ? (const char *)(uintptr_t)arr[1] : NULL;
+        const char *ts = arr[2] ? (const char *)(uintptr_t)arr[2] : NULL;
+        if (parse_amiga_datetime(ds, ts, &ctx.ts, 0) != 0) {
+            kcon_puts("Touch: invalid date/time\n");
+            g_ioerr = 115; dos_free_args(ra); return 10;
+        }
+    }
     char **files = (char **)(uintptr_t)arr[0];
     int rc = 0;
-    uint64_t now = (uint64_t)k68_rtc_now_sec();
     for (int i = 0; files && files[i]; i++) {
-        char rp[256];
-        dos_resolve_rel(files[i], rp, sizeof(rp));
-        fs_stat_t st;
-        if (vfs_stat(rp, &st) == 0) {
-            if (vfs_set_mtime(rp, now) != 0) { kcon_printf("Touch: failed '%s'\n", files[i]); rc = 10; }
-        } else {
-            if (vfs_write_all(rp, "", 0) != 0) { kcon_printf("Touch: cannot create '%s'\n", files[i]); rc = 10; }
-        }
+        int r = walk_meta(files[i], 0, 0, "Touch", touch_one_cb, &ctx);
+        if (r > rc) rc = r;
     }
     dos_free_args(ra);
     return rc;
@@ -4123,8 +5368,8 @@ int dcmd_touch(const char *args) {
 
 int dcmd_compare(const char *args) {
     LONG arr[3];
-    APTR ra = parse_cmd_args("FILE1/A,FILE2/A,QUIET/S", arr, 3, args);
-    if (!ra) { kcon_puts("COMPARE: usage: Compare <file1> <file2> [QUIET]\n"); return 10; }
+    APTR ra = parse_cmd_named("COMPARE", arr, 3, args);
+    if (!ra) return 10;
     char p1[256], p2[256];
     dos_resolve_rel((const char *)(uintptr_t)arr[0], p1, sizeof(p1));
     dos_resolve_rel((const char *)(uintptr_t)arr[1], p2, sizeof(p2));
@@ -4278,42 +5523,46 @@ static void md5_final(md5_ctx_t *ctx, uint8_t digest[16]) {
     }
 }
 
+static int md5_one_cb(const char *rp, const void *ctx) {
+    uint8_t *buf = (uint8_t *)ctx;
+    static const char hex[] = "0123456789abcdef";
+    fs_stat_t st;
+    if (vfs_stat(rp, &st) != 0 || !(st.mode & FS_MODE_IFREG)) {
+        kcon_printf("MD5Sum: cannot open '%s'\n", rp);
+        g_ioerr = 205; return 10;
+    }
+    md5_ctx_t mc;
+    md5_init(&mc);
+    uint64_t off = 0;
+    while (off < st.size) {
+        uint32_t ch = (st.size - off > 4096ULL) ? 4096U : (uint32_t)(st.size - off);
+        uint32_t got = 0;
+        if (vfs_read_at(rp, off, buf, ch, &got) != 0 || got == 0) break;
+        md5_update(&mc, buf, got);
+        off += got;
+    }
+    uint8_t dig[16]; char hs[33];
+    md5_final(&mc, dig);
+    for (int b = 0; b < 16; b++) {
+        hs[b * 2]     = hex[(dig[b] >> 4) & 0x0F];
+        hs[b * 2 + 1] = hex[dig[b] & 0x0F];
+    }
+    hs[32] = '\0';
+    kcon_printf("%s  %s\n", hs, rp);
+    return 0;
+}
+
 int dcmd_md5sum(const char *args) {
     LONG arr[1];
-    APTR ra = parse_cmd_args("FILE/M/A", arr, 1, args);
-    if (!ra) { kcon_puts("MD5SUM: usage: MD5Sum <file>...\n"); return 10; }
+    APTR ra = parse_cmd_named("MD5SUM", arr, 1, args);
+    if (!ra) return 10;
     char **files = (char **)(uintptr_t)arr[0];
     uint8_t *buf = (uint8_t *)k68_malloc(4096);
     if (!buf) { dos_free_args(ra); return 20; }
     int rc = 0;
-    static const char hex[] = "0123456789abcdef";
     for (int i = 0; files && files[i]; i++) {
-        char rp[256];
-        dos_resolve_rel(files[i], rp, sizeof(rp));
-        fs_stat_t st;
-        if (vfs_stat(rp, &st) != 0 || !(st.mode & FS_MODE_IFREG)) {
-            kcon_printf("MD5Sum: cannot open '%s'\n", files[i]);
-            g_ioerr = 205; rc = 10; continue;
-        }
-        md5_ctx_t ctx;
-        md5_init(&ctx);
-        uint64_t off = 0;
-        while (off < st.size) {
-            uint32_t ch = (st.size - off > 4096ULL) ? 4096U : (uint32_t)(st.size - off);
-            uint32_t got = 0;
-            if (vfs_read_at(rp, off, buf, ch, &got) != 0 || got == 0) break;
-            md5_update(&ctx, buf, got);
-            off += got;
-        }
-        uint8_t dig[16];
-        char hs[33];
-        md5_final(&ctx, dig);
-        for (int b = 0; b < 16; b++) {
-            hs[b * 2]     = hex[(dig[b] >> 4) & 0x0F];
-            hs[b * 2 + 1] = hex[dig[b] & 0x0F];
-        }
-        hs[32] = '\0';
-        kcon_printf("%s  %s\n", hs, files[i]);
+        int r = walk_meta(files[i], 0, 0, "MD5Sum", md5_one_cb, buf);
+        if (r > rc) rc = r;
     }
     k68_free(buf);
     dos_free_args(ra);
@@ -4398,4 +5647,55 @@ int dcmd_theme(const char *args) {
     }
     kcon_puts("Usage: THEME [LIST | SHOW | SET <name|slug|id> [SAVE]]\n");
     return 5;
+}
+
+int dcmd_adddatatypes(const char *args) {
+    LONG arr[4];
+    APTR ra = parse_cmd_named("ADDDATATYPES", arr, 4, args);
+    if (!ra) return 10;
+    int n = 0;
+    if (arr[0]) {
+        char **files = (char **)(uintptr_t)arr[0];
+        for (int i = 0; files && files[i]; i++) {
+            char rp[256];
+            dos_resolve_rel(files[i], rp, sizeof(rp));
+            n = datatypes_refresh(rp);
+        }
+    } else {
+        n = datatypes_refresh("SYS:Devs/DataTypes");
+    }
+    if (arr[3]) {
+        kcon_printf("AddDataTypes: %d datatype descriptor(s) loaded:\n", n);
+        for (int i = 0; i < n; i++) {
+            const struct DataType *dt = datatypes_get(i);
+            if (dt) kcon_printf("  %-12s %-20s %s\n",
+                                dt->dtn_Header.dth_BaseName,
+                                dt->dtn_Header.dth_Name,
+                                dt->dtn_Header.dth_Pattern);
+        }
+    } else if (!arr[1]) {
+        kcon_printf("AddDataTypes: %d datatype descriptor(s) loaded.\n", n);
+    }
+    dos_free_args(ra);
+    return 0;
+}
+
+int dcmd_format_wrap(const char *args) {
+    if (!args || !args[0]) return cmd_format("");
+    if (k68_strnicmp(args, "DISK", 4) == 0 || k68_strstr(args, " DISK ") || k68_strstr(args, " PART ")) {
+        return cmd_format(args);
+    }
+    LONG arr[11];
+    APTR ra = parse_cmd_named("FORMAT", arr, 11, args);
+    if (!ra) {
+        /* Fallback passthrough for bare "Format DH1: NAME Work ..." */
+        return cmd_format(args);
+    }
+    char out[256];
+    const char *drv = (const char *)(uintptr_t)arr[0];
+    const char *nm  = (const char *)(uintptr_t)arr[1];
+    const char *fs  = arr[10] ? "PFS3" : (arr[3] ? "FFS" : (arr[2] ? "OFS" : "PFS3"));
+    k68_snprintf(out, sizeof(out), "DRIVE %s NAME \"%s\" %s%s", drv, nm, fs, arr[9] ? " QUICK" : "");
+    dos_free_args(ra);
+    return cmd_format(out);
 }

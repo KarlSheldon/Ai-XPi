@@ -97,21 +97,34 @@ def main():
           f"NSD query (NSCMD_DEVICEQUERY): {nsd_in_dev} in sys_libs_devices.c + ahi/midi/scanner (all 23 devices)",
           f"NSD query gaps: dev_c={nsd_in_dev} ahi={nsd_ahi} midi={nsd_midi} scanner={nsd_scan}")
 
-    # 4. Exact NDK 3.2R4 ABI offsets
+    # 4. Exact NDK 3.2R4 & SANA-II Rev 2/5 ABI invariants
+    amiga_dev_h = read("kickstart/include/devices/amiga_devices.h")
+    dev_common_h = read("devs/amiga_dev_common.h")
     abi_ok = (
-        "raw[80] = 0; raw[81] = 0;" in dev_c
-        and "((uint8_t *)ior)[52] = 0;" in dev_c
-        and "fs_rd32be(raw + 34)" in dev_c
-        and "fs_rd32be(raw + 38)" in dev_c
+        all(tok in amiga_dev_h for tok in [
+            "struct PrinterData", "struct ConUnit", "struct TDU_PublicUnit",
+            "struct ClipboardUnitPartial", "struct IOSana2Req", "struct Sana2DeviceQuery",
+            "struct SCSICmd", "struct IOExtSer", "struct IOExtPar", "struct IOAudio",
+            "struct mouth_rb",
+        ])
+        and amiga_dev_h.count("_Static_assert") >= 20
+        and all(tok in dev_c for tok in [
+            "sys_dev_unit_num", "S2_GETGLOBALSTATS", "S2_GETEXTENDEDGLOBALSTATS",
+            "SerErr_BaudMismatch", "SERF_PARTY_ON", "SCSIF_AUTOSENSE",
+        ])
+        and "ahi_unit_from_ior" in ahi_c
+        and "NSDEVTYPE_AUDIOARD" in ahi_c
+        and "0xA4100000" not in ahi_c
+        and "NSDEVTYPE_SERIAL   11U" in dev_common_h
+        and "NSDEVTYPE_PARALLEL 12U" in dev_common_h
+        and "SerErr_BaudMismatch  2" in dev_common_h
         and "wb_zalloc(106U)" in os32_c
         and "tf_wr32be(b + 88," in os32_c
         and "tf_wr16be(b + 96," in os32_c
-        and "NSDEVTYPE_AUDIOARD" in ahi_c
-        and "q[9]=11;" not in ahi_c
     )
     check(abi_ok,
-          "NDK 3.2R4 ABI offsets: IOExtSer@80, IOExtPar@52, IOAudio@34/38, TrackFileUnitData=106, AHI NSDEVTYPE=8",
-          "ABI offset mismatch detected in sys_libs_devices.c / os32_libs_ext.c / ahi_device.c")
+          "NDK 3.2R4 & SANA-II ABI: static asserts, real Unit*, PrinterData/ConUnit/TDU/Clip, SANA-II Rev2/5, Hunk NSDEVTYPE/SerErr",
+          "ABI offset/struct invariant mismatch detected across amiga_devices.h / sys_libs_devices.c / ahi_device.c / devs/amiga_dev_common.h")
 
     # 5. Block commands (TD64, NSD64, ETD_*, IOERR_NOCMD)
     blk_ok = all(tok in dev_c for tok in [

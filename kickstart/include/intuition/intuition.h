@@ -194,6 +194,42 @@
 #define SA_Font          (SA_Dummy + 0x0AU)
 #define SA_Type          (SA_Dummy + 0x0DU)
 #define SA_DisplayID     (SA_Dummy + 0x12U)
+#define SA_Colors        (SA_Dummy + 0x09U)
+#define SA_BitMap        (SA_Dummy + 0x0CU)
+#define SA_Draggable     (SA_Dummy + 0x16U)
+#define SA_Behind        (SA_Dummy + 0x17U)
+#define SA_BackFill      (SA_Dummy + 0x1AU)
+#define SA_Exclusive     (SA_Dummy + 0x1BU)
+#define SA_Parent        (SA_Dummy + 0x1DU)
+#define SA_Colors32      (SA_Dummy + 0x23U)
+
+/* ScreenDepth flags (AmigaOS 3.x NDK exact values) */
+#define SDEPTH_TOFRONT   0U
+#define SDEPTH_TOBACK    1U
+#define SDEPTH_CHILDONLY 1U
+#define SDEPTH_INFAMILY  2U
+
+/* ScreenPosition flags (AmigaOS 3.x NDK exact values) */
+#define SPOS_RELATIVE    0U
+#define SPOS_ABSOLUTE    1U
+#define SPOS_MAKEVISIBLE 2U
+#define SPOS_FORCEDRAG   4U
+
+/* AllocScreenBuffer flags */
+#define SB_SCREEN_BITMAP 1U
+#define SB_COPY_BITMAP   2U
+
+/* Clean-room Screen mode flags (sc_ModeFlags) */
+#define SCR_MF_OWN_BITMAP    (1U << 0)
+#define SCR_MF_OWN_COLORMAP  (1U << 1)
+#define SCR_MF_HAM6          (1U << 2)
+#define SCR_MF_HAM8          (1U << 3)
+#define SCR_MF_EHB           (1U << 4)
+#define SCR_MF_LORES         (1U << 5)
+#define SCR_MF_HIRES         (1U << 6)
+#define SCR_MF_SUPERHIRES    (1U << 7)
+#define SCR_MF_LACE          (1U << 8)
+#define SCR_MF_RTG           (1U << 9)
 
 /* System Image IDs (sysiclass) */
 #define SYSIA_Close   1
@@ -387,6 +423,13 @@ struct Screen {
     int    WinPatternID;
     BOOL   TitleVisible;
     BOOL   OpaqueDrag;
+    ULONG  sc_DisplayID;
+    ULONG  sc_ModeFlags;
+    UWORD  sc_ScaleXNum;
+    UWORD  sc_ScaleXDen;
+    UWORD  sc_ScaleYNum;
+    UWORD  sc_ScaleYDen;
+    WORD   sc_ZOrder;
 };
 
 struct Window {
@@ -631,6 +674,7 @@ void intuition_set_desktop_drag(void (*on_move)(LONG mx, LONG my), void (*on_up)
 void intuition_set_screen_bar_info(const char *right_text);
 void intuition_set_default_menu(struct Menu *menu, void (*on_pick)(UWORD code));
 BOOL intuition_menu_is_open(void);
+void intuition_open_menu_preview(struct Menu *strip, int menu_idx);
 void intuition_set_font_fx(BOOL icon_aa, BOOL icon_sh, BOOL sys_aa, BOOL sys_sh, BOOL menu_aa, BOOL menu_sh);
 void intuition_set_magicmenu_opts(BOOL enabled, BOOL sticky, UBYTE style, BOOL drop_shadow,
                                   BOOL remember_last, BOOL keyboard_nav, UBYTE hi_style, UBYTE opacity_pct);

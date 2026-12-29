@@ -23,6 +23,8 @@ static ULONG g_rng = 0x12345678U;
 struct Library *rxt_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 38;
+    lib->lib_Revision = 6;
     g_dos = am_OpenLibrary("dos.library", 36);
     g_rxs = am_OpenLibrary("rexxsyslib.library", 36);
     return lib;

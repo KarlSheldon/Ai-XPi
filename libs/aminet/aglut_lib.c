@@ -16,8 +16,8 @@
 #define WA_Title       (WA_Dummy + 11U)
 #define WA_IDCMP       (WA_Dummy + 7U)
 #define WA_Flags       (WA_Dummy + 8U)
-#define WA_InnerWidth  (WA_Dummy + 34U)
-#define WA_InnerHeight (WA_Dummy + 35U)
+#define WA_InnerWidth  (WA_Dummy + 0x13U)
+#define WA_InnerHeight (WA_Dummy + 0x14U)
 
 #define WFLG_SIZEGADGET   0x0001UL
 #define WFLG_DRAGBAR      0x0002UL
@@ -64,6 +64,23 @@ static ULONG g_disp_mode = 0;
 static APTR g_win = NULL;
 static BOOL g_dirty = TRUE;
 static BOOL g_quit = FALSE;
+#define MAX_GLUT_MENUS   8
+#define MAX_GLUT_ENTRIES 16
+
+typedef struct {
+    char label[32];
+    LONG val;
+} glut_menu_entry_t;
+
+typedef struct {
+    glut_menu_fn cb;
+    glut_menu_entry_t entries[MAX_GLUT_ENTRIES];
+    LONG count;
+    LONG attached_btn;
+} glut_menu_t;
+
+static glut_menu_t g_menus[MAX_GLUT_MENUS];
+static LONG g_cur_menu = 0;
 static glut_disp_fn g_fn_disp = NULL;
 static glut_resh_fn g_fn_resh = NULL;
 static glut_key_fn  g_fn_key  = NULL;
@@ -107,11 +124,16 @@ static ULONG exec_SetSignal(ULONG new_sig, ULONG mask) {
 struct Library *aglut_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 3;
+    lib->lib_Revision = 1;
     g_agl_base = g_aglu_base = g_int_base = g_cgx_base = g_dos_base = NULL;
     g_sm = NULL;
     g_win = NULL;
     g_dirty = TRUE;
     g_quit = FALSE;
+    memset(g_menus, 0, sizeof(g_menus));
+    g_cur_menu = 0;
+    g_menu_id = 1;
     return lib;
 }
 
@@ -165,6 +187,19 @@ LONG c_glutCreateWindow(CONST_STRPTR title) {
     return 1;
 }
 
+void c_glutDestroyWindow(LONG win_id) {
+    (void)win_id;
+    if (g_win && g_int_base) {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)(uintptr_t)g_win;
+        (void)__amiga_lvo_call(g_int_base, -72 /* CloseWindow */, &r);
+        g_win = NULL;
+    }
+    sm_ctx_t *sm = get_sm();
+    if (sm) sm->win = NULL;
+    g_quit = TRUE;
+}
+
 void c_glutPostRedisplay(void) { g_dirty = TRUE; }
 
 void c_glutSwapBuffers(void) {
@@ -199,9 +234,27 @@ void c_glutSwapBuffers(void) {
     (void)__amiga_lvo_call(g_cgx_base, -126 /* WritePixelArray */, &r);
 }
 
-LONG c_glutCreateMenu(glut_menu_fn fn) { g_fn_menu = fn; return g_menu_id++; }
-void c_glutAddMenuEntry(CONST_STRPTR lbl, LONG val) { (void)lbl; (void)val; }
-void c_glutAttachMenu(LONG btn) { (void)btn; }
+LONG c_glutCreateMenu(glut_menu_fn fn) {
+    g_fn_menu = fn;
+    LONG id = g_menu_id++;
+    LONG idx = (id - 1) % MAX_GLUT_MENUS;
+    memset(&g_menus[idx], 0, sizeof(g_menus[idx]));
+    g_menus[idx].cb = fn;
+    g_menus[idx].attached_btn = -1;
+    g_cur_menu = idx;
+    return id;
+}
+void c_glutAddMenuEntry(CONST_STRPTR lbl, LONG val) {
+    glut_menu_t *m = &g_menus[g_cur_menu];
+    if (!m || m->count >= MAX_GLUT_ENTRIES) return;
+    if (lbl) am_strncpy(m->entries[m->count].label, lbl, sizeof(m->entries[0].label));
+    else m->entries[m->count].label[0] = '\0';
+    m->entries[m->count].val = val;
+    m->count++;
+}
+void c_glutAttachMenu(LONG btn) {
+    g_menus[g_cur_menu].attached_btn = btn;
+}
 void c_glutDisplayFunc(glut_disp_fn fn) { g_fn_disp = fn; }
 void c_glutReshapeFunc(glut_resh_fn fn) { g_fn_resh = fn; }
 void c_glutKeyboardFunc(glut_key_fn fn) { g_fn_key = fn; }
@@ -244,9 +297,41 @@ void c_glutWireCube(double size) {
     sm->fn_end();
 }
 
+static void glut_draw_sphere(double radius, LONG slices, LONG stacks, BOOL wire) {
+    sm_ctx_t *sm = get_sm();
+    if (!sm || !sm->fn_begin || !sm->fn_end || !sm->fn_vertex3f || !sm->fn_normal3f) return;
+    if (slices < 4) slices = 4;
+    if (slices > 24) slices = 24;
+    if (stacks < 2) stacks = 2;
+    if (stacks > 16) stacks = 16;
+    for (LONG st = 0; st < stacks; st++) {
+        float p0 = (float)(SM_PI * ((double)st / (double)stacks - 0.5));
+        float p1 = (float)(SM_PI * ((double)(st + 1) / (double)stacks - 0.5));
+        float cp0 = sm_cos(p0), sp0 = sm_sin(p0);
+        float cp1 = sm_cos(p1), sp1 = sm_sin(p1);
+        sm->fn_begin(wire ? GL_LINE_LOOP : GL_QUAD_STRIP);
+        for (LONG sl = 0; sl <= slices; sl++) {
+            float th = (float)(2.0 * SM_PI * (double)sl / (double)slices);
+            float ct = sm_cos(th), stn = sm_sin(th);
+            float x0 = cp0 * ct, y0 = sp0, z0 = cp0 * stn;
+            float x1 = cp1 * ct, y1 = sp1, z1 = cp1 * stn;
+            sm->fn_normal3f(x0, y0, z0);
+            sm->fn_vertex3f(radius * x0, radius * y0, radius * z0);
+            if (!wire) {
+                sm->fn_normal3f(x1, y1, z1);
+                sm->fn_vertex3f(radius * x1, radius * y1, radius * z1);
+            }
+        }
+        sm->fn_end();
+    }
+}
+
 void c_glutSolidSphere(double radius, LONG slices, LONG stacks) {
-    (void)radius; (void)slices; (void)stacks;
-    c_glutSolidCube(radius * 1.4);
+    glut_draw_sphere(radius, slices, stacks, FALSE);
+}
+
+void c_glutWireSphere(double radius, LONG slices, LONG stacks) {
+    glut_draw_sphere(radius, slices, stacks, TRUE);
 }
 
 void c_glutMainLoop(void) {
@@ -320,6 +405,7 @@ LVO_FN2(_aglut_pos,  c_glutInitWindowPosition, "%d0", "%d1")
 LVO_FN2(_aglut_sz,   c_glutInitWindowSize, "%d0", "%d1")
 LVO_FN0(_aglut_loop, c_glutMainLoop)
 LVO_FN1(_aglut_cw,   c_glutCreateWindow, "%a0")
+LVO_FN1(_aglut_dw,   c_glutDestroyWindow, "%d0")
 LVO_FN0(_aglut_post, c_glutPostRedisplay)
 LVO_FN0(_aglut_swap, c_glutSwapBuffers)
 LVO_FN1(_aglut_cm,   c_glutCreateMenu, "%a0")
@@ -333,6 +419,7 @@ LVO_FN1(_aglut_spec, c_glutSpecialFunc, "%a0")
 LVO_FP1(_aglut_scub, c_glutSolidCube)
 LVO_FP1(_aglut_wcub, c_glutWireCube)
 LVO_FP1_D0_D1(_aglut_ssph, c_glutSolidSphere)
+LVO_FP1_D0_D1(_aglut_wsph, c_glutWireSphere)
 
 #define TN4 (ULONG)_aglut_noop, (ULONG)_aglut_noop, (ULONG)_aglut_noop, (ULONG)_aglut_noop
 #define TN10 TN4, TN4, (ULONG)_aglut_noop, (ULONG)_aglut_noop
@@ -348,7 +435,7 @@ static const ULONG g_aglut_functable[] __attribute__((used, section(".text.romta
     (ULONG)_aglut_sz,   /* idx 5:  -60 glutInitWindowSize */
     (ULONG)_aglut_loop, /* idx 6:  -66 glutMainLoop */
     (ULONG)_aglut_cw,   /* idx 7:  -72 glutCreateWindow */
-    (ULONG)_aglut_noop, /* idx 8:  -78 */
+    (ULONG)_aglut_dw,   /* idx 8:  -78 glutDestroyWindow */
     (ULONG)_aglut_noop, /* idx 9:  -84 */
     (ULONG)_aglut_post, /* idx 10: -90 glutPostRedisplay */
     (ULONG)_aglut_swap, /* idx 11: -96 glutSwapBuffers */
@@ -368,7 +455,8 @@ static const ULONG g_aglut_functable[] __attribute__((used, section(".text.romta
     (ULONG)_aglut_spec, /* idx 54: -354 glutSpecialFunc */
     TN25,               /* idx 55..79: -360..-504 (25 slots) */
     (ULONG)_aglut_ssph, /* idx 80: -510 glutSolidSphere */
-    (ULONG)_aglut_noop, (ULONG)_aglut_noop, /* idx 81..82: -516..-522 */
+    (ULONG)_aglut_wsph, /* idx 81: -516 glutWireSphere */
+    (ULONG)_aglut_noop, /* idx 82: -522 */
     (ULONG)_aglut_wcub, /* idx 83: -528 glutWireCube */
     (ULONG)_aglut_scub, /* idx 84: -534 glutSolidCube */
     TN25, TN4, (ULONG)_aglut_noop, /* idx 85..114: -540..-714 (30 slots) */

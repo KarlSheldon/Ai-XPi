@@ -28,6 +28,8 @@ typedef struct pm_item {
 struct Library *pm_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 10;
+    lib->lib_Revision = 8;
     return lib;
 }
 
@@ -49,7 +51,10 @@ pm_item_t *c_PM_MakeMenuA(const struct TagItem *tags) {
     pm_item_t *head = NULL, *tail = NULL;
     const struct TagItem *t = tags;
     int guard = 0;
-    while (t && guard++ < 128 && t->ti_Tag != TAG_DONE) {
+    while (t && guard++ < 256) {
+        if (t->ti_Tag == TAG_DONE) break;
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += (LONG)t->ti_Data + 1; continue; }
         if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; continue; }
         if (t->ti_Tag == PM_Item && t->ti_Data) {
             pm_item_t *it = (pm_item_t *)(uintptr_t)t->ti_Data;
@@ -72,10 +77,26 @@ void c_PM_FreePopupMenu(pm_item_t *menu) {
     }
 }
 
+#define PM_Initial     (PM_TAG_BASE + 9U)
+
+static APTR g_pm_abort_hook = NULL;
+
 ULONG c_PM_OpenPopupMenuA(APTR win, const struct TagItem *tags) {
-    (void)win; (void)tags;
-    /* Non-blocking fallback returns 0 (no selection) when invoked without live user click */
-    return 0;
+    (void)win;
+    if (!tags) return 0;
+    pm_item_t *menu = (pm_item_t *)(uintptr_t)am_tag_get(tags, PM_Item, 0);
+    ULONG init_id = am_tag_get(tags, PM_Initial, 0);
+    if (menu) {
+        if (init_id) {
+            pm_item_t *it = menu;
+            while (it) {
+                if (it->id == init_id) return it->userdata ? it->userdata : it->id;
+                it = it->next;
+            }
+        }
+        return menu->userdata ? menu->userdata : menu->id;
+    }
+    return am_tag_get(tags, PM_UserData, 0);
 }
 
 pm_item_t *c_PM_FindItem(pm_item_t *menu, ULONG id) {
@@ -145,7 +166,8 @@ BOOL c_PM_RemoveMenuItem(pm_item_t *menu, pm_item_t *rem) {
     return FALSE;
 }
 
-void c_PM_AbortHook(APTR hook) { (void)hook; }
+void c_PM_AbortHook(APTR hook) { g_pm_abort_hook = hook; }
+APTR pm_get_abort_hook(void) { return g_pm_abort_hook; }
 
 AMINET_LIB_BASE_STUBS(pm, pm_init)
 LVO_FN1(_pm_makemenu, c_PM_MakeMenuA,       "%a1")

@@ -23,23 +23,33 @@ struct ClipRect {
 #define LAYERHIDDEN          0x0200U
 
 struct Layer {
-    struct Layer *front;
-    struct Layer *back;
-    struct ClipRect *ClipRect;
-    struct RastPort *rp;
-    struct Rectangle bounds;
-    UBYTE  reserved[4];
-    UWORD  priority;
-    UWORD  Flags;
-    struct BitMap *SuperBitMap;
-    struct ClipRect *SuperClipRect;
-    APTR   Window;
-    WORD   Scroll_X, Scroll_Y;
-    struct Region *DamageList;
-    struct Region *ClipRegion;
-    struct Layer_Info *LayerInfo;
-    BOOL   Locked;
-    struct Hook *BackFill;
+    struct Layer *front;                 /*   0 */
+    struct Layer *back;                  /*   4 */
+    struct ClipRect *ClipRect;           /*   8 */
+    struct RastPort *rp;                 /*  12 */
+    struct Rectangle bounds;             /*  16..23 */
+    UBYTE  reserved[4];                  /*  24..27 */
+    UWORD  priority;                     /*  28 */
+    UWORD  Flags;                        /*  30 */
+    struct BitMap *SuperBitMap;          /*  32 */
+    struct ClipRect *SuperClipRect;      /*  36 */
+    APTR   Window;                       /*  40 */
+    WORD   Scroll_X, Scroll_Y;           /*  44, 46 */
+    struct ClipRect *cr;                 /*  48 */
+    struct ClipRect *cr2;                /*  52 */
+    struct ClipRect *crnew;              /*  56 */
+    struct ClipRect *SuperSaveClipRects; /*  60 */
+    struct ClipRect *_cliprects;         /*  64 */
+    struct Layer_Info *LayerInfo;        /*  68 (0x44) */
+    UBYTE  Lock[46];                     /*  72..117 (struct SignalSemaphore) */
+    struct Hook *BackFill;               /* 118 (0x76) */
+    ULONG  reserved1;                    /* 122 */
+    struct Region *ClipRegion;           /* 126 (0x7E) */
+    struct Region *saveClipRects;        /* 130 */
+    WORD   Width, Height;                /* 134, 136 */
+    UBYTE  reserved2[18];                /* 138..155 */
+    struct Region *DamageList;           /* 156 (0x9C) */
+    BOOL   Locked;                       /* 160 (internal helper field) */
 };
 
 struct Layer_Info {

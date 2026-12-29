@@ -72,6 +72,11 @@ static size_t aw_hdr_cb(char *buf, size_t size, size_t nmemb, void *ud) {
     aw_mem_t *m = (aw_mem_t *)ud;
     size_t n = size * nmemb;
     const char *end = buf + n;
+    if (n >= 5 && strncasecmp(buf, "HTTP/", 5) == 0) {
+        m->content_type[0] = 0;
+        m->content_enc[0] = 0;
+        return n;
+    }
     if (n > 17 && strncasecmp(buf, "Content-Encoding:", 17) == 0) {
         const char *p = buf + 17;
         while (p < end && (*p == ' ' || *p == '\t')) p++;
@@ -101,6 +106,7 @@ int aw_net_init(void) {
     g_aw_share = curl_share_init();
     if (g_aw_share) {
         curl_share_setopt(g_aw_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+        curl_share_setopt(g_aw_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
     }
     g_aw_curl = curl_easy_init();
     g_aw_multi = curl_multi_init();
@@ -500,11 +506,12 @@ static int aw_net_fetch_impl(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 65536L);
     curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 12L);
     curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 600L);
+    if (g_aw_share) curl_easy_setopt(c, CURLOPT_SHARE, g_aw_share);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, is_sub ? 10L : (is_ftp ? 25L : 45L));
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_sub ? 5L : (is_ftp ? 10L : 15L));
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, is_sub ? 6L : 25L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/2.0 (Ai XBench 64 v0.7; MC68060)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/2.1 (Ai XBench 64 v0.7; MC68060)");
     if (is_ftp) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
@@ -701,8 +708,8 @@ void aw_net_prefetch_batch(aw_app_t *app, const char **urls, int count) {
     /* A single cross-origin URL is cheaper on g_aw_curl's keep-alive pool */
     if (todo_cnt < 2) return;
 
-    const int max_conc = 2;
-    aw_pf_slot_t slots[2];
+    const int max_conc = (app && app->low_mem) ? 2 : 4;
+    aw_pf_slot_t slots[4];
     memset(slots, 0, sizeof(slots));
     size_t max_item = app->http_item_cap ? app->http_item_cap : AW_HTTP_CACHE_ITEM_DEF;
     const char *ca = aw_select_ca_bundle(app);
@@ -735,7 +742,7 @@ void aw_net_prefetch_batch(aw_app_t *app, const char **urls, int count) {
             curl_easy_setopt(e, CURLOPT_TIMEOUT, 7L);
             curl_easy_setopt(e, CURLOPT_CONNECTTIMEOUT, 4L);
             curl_easy_setopt(e, CURLOPT_ACCEPT_ENCODING, "br, gzip, deflate");
-            curl_easy_setopt(e, CURLOPT_USERAGENT, "AmigaWeb/2.0 (Ai XBench 64 v0.7; MC68060)");
+            curl_easy_setopt(e, CURLOPT_USERAGENT, "AmigaWeb/2.1 (Ai XBench 64 v0.7; MC68060)");
             curl_easy_setopt(e, CURLOPT_HTTP_VERSION,
                              app->use_http2 ? CURL_HTTP_VERSION_2TLS : CURL_HTTP_VERSION_1_1);
             if (app->insecure_tls) {
@@ -868,9 +875,10 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
     curl_easy_setopt(c, CURLOPT_TCP_NODELAY, 1L);
     curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 65536L);
     curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 12L);
+    if (g_aw_share) curl_easy_setopt(c, CURLOPT_SHARE, g_aw_share);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/2.0 (Ai XBench 64 v0.7; MC68060)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AmigaWeb/2.1 (Ai XBench 64 v0.7; MC68060)");
     if (strncasecmp(url, "ftp://", 6) == 0) {
         curl_easy_setopt(c, CURLOPT_FTP_USE_EPSV, 0L);
         curl_easy_setopt(c, CURLOPT_FTP_SKIP_PASV_IP, 1L);
@@ -916,13 +924,9 @@ int aw_net_download(aw_app_t *app, const char *url, char *saved_path, size_t cap
 
     if (saved_path && cap) snprintf(saved_path, cap, "%s", dest);
     if (out_bytes) *out_bytes = (size_t)sz;
-    if (app && app->download_count < AW_MAX_DOWNLOADS) {
-        aw_download_entry_t *de = &app->downloads[app->download_count++];
-        snprintf(de->filename, sizeof(de->filename), "%.*s", (int)sizeof(de->filename) - 1, fname);
-        snprintf(de->full_path, sizeof(de->full_path), "%.*s", (int)sizeof(de->full_path) - 1, dest);
-        de->bytes = (size_t)sz;
-        de->ok = (rc == CURLE_OK && (strncasecmp(url, "ftp://", 6) == 0 ? sz >= 0 : (status >= 200 && status < 400)));
-        snprintf(de->status, sizeof(de->status), de->ok ? "Saved" : "Failed");
+    {
+        bool dl_ok = (rc == CURLE_OK && (strncasecmp(url, "ftp://", 6) == 0 ? sz >= 0 : (status >= 200 && status < 400)));
+        aw_record_download(app, fname, dest, (size_t)sz, dl_ok, dl_ok ? "Saved" : "Failed");
     }
     aw_log_net(app, "DL", url, status, strncasecmp(url, "ftp://", 6) == 0 ? "FTP" : "HTTP",
                "stream", (size_t)sz, aw_now_ms() - t0);

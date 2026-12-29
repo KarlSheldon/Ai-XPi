@@ -30,13 +30,21 @@ typedef struct {
     UBYTE pat_pos;
     UBYTE chan_mask;
     BYTE  pri;
+    APTR  sig_task;
+    BYTE  sig_restart;
+    BYTE  sig_continue;
+    BYTE  sig_pause;
+    BYTE  sig_end;
 } pt_mod_t;
 
 static struct Library *g_dos = NULL;
+static LONG g_pt_pri = 0;
 
 struct Library *pt_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 6;
+    lib->lib_Revision = 6;
     g_dos = am_OpenLibrary("dos.library", 36);
     return lib;
 }
@@ -114,7 +122,18 @@ APTR c_PTPatternData(pt_mod_t *m, ULONG pat, ULONG row) {
     if (1084U + off + 16U > m->raw_len) return NULL;
     return m->pat_data + off;
 }
-void c_PTInstallBits(pt_mod_t *m, LONG r, LONG c, LONG p, LONG d) { (void)m; (void)r; (void)c; (void)p; (void)d; }
+void c_PTInstallBits(pt_mod_t *m, LONG r, LONG c, LONG p, LONG d) {
+    if (!m) return;
+    if (g_sysbase) {
+        am_regs_t rg; memset(&rg, 0, sizeof(rg));
+        rg.a[1] = 0;
+        m->sig_task = (APTR)(uintptr_t)__amiga_lvo_call(g_sysbase, -294 /* FindTask */, &rg);
+    }
+    m->sig_restart  = (BYTE)r;
+    m->sig_continue = (BYTE)c;
+    m->sig_pause    = (BYTE)p;
+    m->sig_end      = (BYTE)d;
+}
 pt_mod_t *c_PTSetupMod(UBYTE *buf) {
     if (!buf) return NULL;
     UBYTE maxp = 0;
@@ -130,8 +149,12 @@ void c_PTStartFade(pt_mod_t *m, LONG speed) { c_PTFade(m, speed); }
 void c_PTOnChannel(pt_mod_t *m, LONG ch) { if (m && ch >= 0 && ch < 4) m->chan_mask |= (UBYTE)(1U << ch); }
 void c_PTOffChannel(pt_mod_t *m, LONG ch) { if (m && ch >= 0 && ch < 4) m->chan_mask &= (UBYTE)~(1U << ch); }
 void c_PTSetPos(pt_mod_t *m, LONG pos) { if (m && pos >= 0 && pos < (LONG)m->song_len) m->song_pos = (UBYTE)pos; }
-void c_PTSetPri(LONG pri) { (void)pri; }
-LONG c_PTGetPri(void) { return 0; }
+void c_PTSetPri(LONG pri) {
+    if (pri < -128) pri = -128;
+    if (pri > 127) pri = 127;
+    g_pt_pri = pri;
+}
+LONG c_PTGetPri(void) { return g_pt_pri; }
 LONG c_PTGetChan(pt_mod_t *m) { return m ? (LONG)m->chan_mask : 0; }
 APTR c_PTGetSample(pt_mod_t *m, LONG num) { return (m && num >= 1 && num <= 31) ? &m->samples[num - 1] : NULL; }
 

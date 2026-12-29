@@ -168,7 +168,7 @@ def main():
         with open(os.path.join(sys_dir, "S", "User-Startup"), "w") as f:
             f.write("; User-Startup\n")
         with open(os.path.join(sys_dir, "S", "Shell-Startup"), "w") as f:
-            f.write("; Ai X Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ls List\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
+            f.write("; Ai X Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
         with open(os.path.join(sys_dir, "S", "Ed-Startup"), "w") as f:
             f.write("; AmigaOS68k Ed Startup\n")
         for sname, sbody in [
@@ -356,7 +356,7 @@ def main():
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
-        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test", "wave3_dev_test"]:
+        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test", "wave3_dev_test", "port_redir_test"]:
             tp = os.path.join(build_dir, extra_t)
             if os.path.exists(tp):
                 shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))
@@ -377,8 +377,25 @@ def main():
                     os.chmod(dp, 0o644)
                     copied_al += 1
             print(f"[mkusbimg] Staged {copied_al} on-disk Aminet Hunk .library files in SYS:Libs/")
+        # Stage custom 68k Hunk redirection .device drivers (0 B ROM cost)
+        rd_dir = os.path.join(build_dir, "redir_devs")
+        if os.path.isdir(rd_dir):
+            os.makedirs(os.path.join(sys_dir, "Devs"), exist_ok=True)
+            copied_rd = 0
+            for fn in sorted(os.listdir(rd_dir)):
+                if not fn.endswith(".device"):
+                    continue
+                sp = os.path.join(rd_dir, fn)
+                dp = os.path.join(sys_dir, "Devs", fn)
+                shutil.copy2(sp, dp)
+                os.chmod(dp, 0o644)
+                copied_rd += 1
+            print(f"[mkusbimg] Staged {copied_rd} on-disk 68k Hunk .device driver(s) in SYS:Devs/")
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
-        for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so"]:
+        for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so",
+                   "test_libstdcxx", "test_libcxx", "test_compression",
+                   "test_openssl", "test_libressl", "test_gnutls", "test_libxml2", "test_ncurses",
+                   "test_mesa3d"]:
             gp = os.path.join(build_dir, gt)
             if os.path.exists(gp):
                 shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))
@@ -392,7 +409,8 @@ def main():
         for aw_app in ("amigawebirc", "amitelnet", "amigaftp60", "amijs", "amiwork",
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv", "aixasm",
-                       "boingball", "bobsdemo", "pascalsprites"):
+                       "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
+                       "amigithub", "mesa3ddemo"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)
@@ -414,6 +432,41 @@ def main():
                 if os.path.lexists(sp):
                     os.unlink(sp)
                 os.symlink("aixasm", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "memacs")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("MEmacs", "emacs", "uemacs"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("memacs", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "wbmenuedit")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("WBMenuPrefs", "MenuEditor"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("wbmenuedit", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "amigithub")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("GitHub", "AiXGitHub", "AmiGitHub", "ghgui"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("amigithub", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "mesa3ddemo")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("Mesa3DDemo", "gldemo", "vkdemo"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("mesa3ddemo", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "git")):
+            c_dir = os.path.join(sys_dir, "C")
+            os.makedirs(c_dir, exist_ok=True)
+            git_c = os.path.join(c_dir, "git")
+            if os.path.lexists(git_c):
+                os.unlink(git_c)
+            os.symlink("/usr/bin/git", git_c)
         # Stage 68060 assembly system includes (.i) and example sources
         _repo_root_asm = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         asm_inc_src = os.path.join(_repo_root_asm, "ndk", "include_asm")

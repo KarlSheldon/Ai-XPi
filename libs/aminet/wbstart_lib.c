@@ -30,6 +30,8 @@ struct WBArg {
 struct Library *wbs_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 2;
+    lib->lib_Revision = 2;
     return lib;
 }
 

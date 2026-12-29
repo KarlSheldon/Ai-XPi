@@ -9,7 +9,7 @@
 #define AW_MAX_HISTORY      16
 #define AW_MAX_URL         512
 #define AW_MAX_TITLE       128
-#define AW_MAX_CONSOLE      64
+#define AW_MAX_CONSOLE      48
 #define AW_MAX_NETLOG       48
 #define AW_MAX_DOWNLOADS    16
 #define AW_MAX_BOOKMARKS    16
@@ -45,14 +45,15 @@
 #define AW_JS_ENGINE_OFF    2
 
 #define AW_DEFAULT_W       900
-#define AW_DEFAULT_H       600
-#define AW_MENUBAR_H        24
-#define AW_TABBAR_H         30
-#define AW_NAVBAR_H         40
-#define AW_CHROME_TOP       (AW_MENUBAR_H + AW_TABBAR_H + AW_NAVBAR_H) /* 94 */
+#define AW_DEFAULT_H       620
+#define AW_TABBAR_H         28
+#define AW_NAVBAR_H         36
+#define AW_FINDBAR_H        30
+#define AW_CHROME_TOP       (AW_TABBAR_H + AW_NAVBAR_H) /* 64 */
 #define AW_STATUS_H         22
 #define AW_SHELF_H          34
 #define AW_DEVTOOLS_H      170
+#define AW_BOX_CHUNK        64
 
 #define AW_SEARCH_GOOGLE     0
 #define AW_SEARCH_DUCKDUCKGO 1
@@ -61,21 +62,33 @@
 #define AW_SEARCH_COUNT      4
 
 #define AW_MENU_COUNT        6
-#define AW_MENU_W_DROP     232
-#define AW_MENU_ROW_H       24
-static const int AW_MENU_X[AW_MENU_COUNT] = { 8, 56, 104, 158, 250, 306 };
-static const int AW_MENU_W[AW_MENU_COUNT] = { 44, 44, 50, 88, 52, 48 };
 
-#define AW_TB_BTN_Y         (AW_MENUBAR_H + AW_TABBAR_H + 6)
-#define AW_TB_BTN_S         28
-#define AW_NAV_BTN_X(i)     (8 + (i) * 32)
-#define AW_OMNI_X           140
-#define AW_OMNI_W(win_w)    (((win_w) - 140 - 178) < 160 ? 160 : ((win_w) - 140 - 178))
+/* toolbar.library v47.1 docked top icon toolbar tile IDs */
+#define AW_TB_BACK           1
+#define AW_TB_FWD            2
+#define AW_TB_RELOAD         3
+#define AW_TB_HOME           4
+#define AW_TB_NEWTAB         5
+#define AW_TB_FIND           6
+#define AW_TB_ZOOMOUT        7
+#define AW_TB_ZOOMIN         8
+#define AW_TB_FAVS           9
+#define AW_TB_SAVE          10
+#define AW_TB_PRINT         11
+#define AW_TB_DL            12
+#define AW_TB_DEVTOOLS      13
+#define AW_TB_ABOUT         14
+
+/* Full-width Omnibox inside y = AW_TABBAR_H .. AW_CHROME_TOP */
+#define AW_OMNI_X            8
+#define AW_OMNI_Y           (AW_TABBAR_H + 4)
+#define AW_OMNI_H           28
+#define AW_OMNI_W(win_w)    (((win_w) - 16) < 200 ? 200 : ((win_w) - 16))
 #define AW_OMNI_PROTO_W     48
 #define AW_OMNI_ENG_OFF     56
 #define AW_OMNI_ENG_W       34
+#define AW_OMNI_GO_W        34
 #define AW_OMNI_STAR_W      24
-#define AW_ACT_BTN_X(w, i)  ((w) - 170 + (i) * 33)
 
 #define AW_FAV_PANEL_W      330
 #define AW_FAV_PANEL_MAX_H  360
@@ -410,6 +423,7 @@ typedef struct aw_img_entry {
     int       w, h;
     size_t    bytes;
     uint32_t  last_tick;
+    bool      opaque;
 } aw_img_entry_t;
 
 /* Shared bounded LRU HTTP response cache entry on aw_app_t */
@@ -433,6 +447,7 @@ typedef struct aw_tab {
     char     url[AW_MAX_URL];
     char     title[AW_MAX_TITLE];
     char   **history;
+    int      hist_scroll[AW_MAX_HISTORY];
     int      hist_len;
     int      hist_pos;
     int      hist_cap;
@@ -467,6 +482,9 @@ typedef struct aw_tab {
     aw_layout_box_t *boxes;
     int              box_count;
     int              box_cap;
+    int32_t         *chunk_min_y;
+    int32_t         *chunk_max_y;
+    int              chunk_count;
 } aw_tab_t;
 
 typedef struct aw_mem_stats {
@@ -549,9 +567,18 @@ typedef struct aw_app {
     bool show_devtools;
     int  devtools_tab; /* 0 = Console, 1 = Network, 2 = Memory */
     bool show_bookmarks;
-    int  open_menu;      /* -1 none, 0=File 1=Edit 2=View 3=Favourites 4=Tools 5=Help */
     bool show_downloads; /* Floating Downloads List panel */
-    bool show_about;     /* About AmigaWeb 2.0 modal card */
+    bool show_about;     /* About AmigaWeb 2.1 modal card */
+    bool show_find;      /* Find-in-Page bar */
+    bool find_focused;
+    char find_query[96];
+    int  find_matches;
+    int  find_cur;
+    int  find_box_idx;
+    char hover_url[192];
+    bool sb_dragging;
+    int  sb_drag_off;
+    uint32_t tb_state_mask;
     int  search_engine;  /* AW_SEARCH_* (default 0 = Google) */
     int  zoom_pct;       /* 80..150, default 100 */
     char     toast_msg[128];
@@ -584,6 +611,10 @@ typedef struct aw_app {
     char downloads_dir_posix[192];
 } aw_app_t;
 
+static inline int aw_viewport_top(const aw_app_t *app) {
+    return AW_CHROME_TOP + ((app && app->show_find) ? AW_FINDBAR_H : 0);
+}
+
 /* Logging, memory & helpers (aw_main.c) */
 void aw_log_console(aw_app_t *app, char level, const char *msg);
 void aw_log_net(aw_app_t *app, const char *method, const char *url,
@@ -596,8 +627,10 @@ void aw_print_mem_stats(aw_app_t *app);
 const char *aw_search_engine_name(int idx);
 const char *aw_search_engine_tag(int idx);
 bool        aw_is_favourite(const aw_app_t *app, const char *url);
-int         aw_menu_item_count(const aw_app_t *app, int m);
-const char *aw_menu_item_label(const aw_app_t *app, int m, int item, char *buf, size_t cap);
+void        aw_record_download(aw_app_t *app, const char *fname, const char *full_path,
+                               size_t bytes, bool ok, const char *status);
+void        aw_find_update(aw_app_t *app, bool jump_first);
+void        aw_find_step(aw_app_t *app, int delta);
 int         aw_save_current_page(aw_app_t *app, char *out_path, size_t cap, size_t *out_bytes);
 int         aw_print_current_page(aw_app_t *app);
 

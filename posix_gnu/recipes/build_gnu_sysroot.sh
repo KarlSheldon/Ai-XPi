@@ -565,28 +565,61 @@ for base in libgcc_s libstdc++ libgfortran libgomp libatomic; do
     done
 done
 
-# Retain only essential gconv modules (UTF-16, UTF-32, ISO8859-1, ISO8859-15, CP1252)
+# Retain essential gconv modules (Unicode, Western/Eastern EU, Cyrillic, DOS, Mac) and prune module configs to match
 if [ -d "${BLD_DIR}/glibc-2.39/iconvdata" ]; then
     mkdir -p "${SYSROOT}/usr/lib/gconv/gconv-modules.d"
     rm -f "${SYSROOT}/usr/lib/gconv/"*.so 2>/dev/null || true
-    for m in UTF-16.so UTF-32.so ISO8859-1.so ISO8859-15.so CP1252.so; do
+    for m in UTF-16.so UTF-32.so UNICODE.so UTF-7.so ANSI_X3.110.so \
+             ISO8859-1.so ISO8859-15.so ISO8859-2.so ISO8859-5.so ISO8859-7.so ISO8859-9.so \
+             CP1250.so CP1251.so CP1252.so KOI8-R.so IBM437.so IBM850.so MACINTOSH.so; do
         [ -f "${BLD_DIR}/glibc-2.39/iconvdata/${m}" ] && cp -f "${BLD_DIR}/glibc-2.39/iconvdata/${m}" "${SYSROOT}/usr/lib/gconv/"
     done
     [ -f "${BLD_DIR}/glibc-2.39/iconvdata/gconv-modules" ] && cp -f "${BLD_DIR}/glibc-2.39/iconvdata/gconv-modules" "${SYSROOT}/usr/lib/gconv/"
     [ -f "${BLD_DIR}/glibc-2.39/iconvdata/gconv-modules.d/gconv-modules-extra.conf" ] && \
         cp -f "${BLD_DIR}/glibc-2.39/iconvdata/gconv-modules.d/gconv-modules-extra.conf" "${SYSROOT}/usr/lib/gconv/gconv-modules.d/"
+    python3 - "${SYSROOT}/usr/lib/gconv" <<'PY'
+import os, sys
+gdir = sys.argv[1]
+have = {os.path.splitext(f)[0] for f in os.listdir(gdir) if f.endswith(".so")}
+def filter_file(path, keep_extra=None):
+    if not os.path.isfile(path): return set()
+    kept_targets, kept_mods, aliases = set(), [], []
+    for ln in open(path, encoding="utf-8", errors="replace").read().splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"): kept_mods.append(ln); continue
+        parts = s.split()
+        if parts[0] == "module" and len(parts) >= 4:
+            if parts[3] in have:
+                kept_mods.append(ln)
+                if parts[1] != "INTERNAL": kept_targets.add(parts[1])
+                if parts[2] != "INTERNAL": kept_targets.add(parts[2])
+        elif parts[0] == "alias" and len(parts) >= 3:
+            aliases.append((ln, parts[2]))
+    if keep_extra: kept_targets |= keep_extra
+    for ln, tgt in aliases:
+        if tgt in kept_targets or tgt in ("UTF-8//", "UTF-8", "ASCII//", "UCS-4//", "UCS-4LE//", "UCS-4BE//", "WCHAR_T//"):
+            kept_mods.append(ln)
+    open(path, "w", encoding="utf-8").write("\n".join(kept_mods) + "\n")
+    return kept_targets
+t1 = filter_file(os.path.join(gdir, "gconv-modules"))
+filter_file(os.path.join(gdir, "gconv-modules.d", "gconv-modules-extra.conf"), t1)
+PY
 fi
 
-# Generate big-endian C.utf8 locale for m68k glibc
+# Generate big-endian C.utf8, en_US.utf8, en_GB.utf8 locales for m68k glibc
 if command -v localedef >/dev/null 2>&1 && \
    [ -f "${SRC_DIR}/glibc-2.39/localedata/locales/C" ] && \
    [ -f "${SRC_DIR}/glibc-2.39/localedata/charmaps/UTF-8" ]; then
     mkdir -p "${SYSROOT}/usr/lib/locale"
-    rm -rf "${SYSROOT}/usr/lib/locale/C.utf8"
-    localedef --big-endian --no-archive \
-        -i "${SRC_DIR}/glibc-2.39/localedata/locales/C" \
-        -f "${SRC_DIR}/glibc-2.39/localedata/charmaps/UTF-8" \
-        "${SYSROOT}/usr/lib/locale/C.utf8"
+    for loc in C en_US en_GB; do
+        if [ -f "${SRC_DIR}/glibc-2.39/localedata/locales/${loc}" ]; then
+            rm -rf "${SYSROOT}/usr/lib/locale/${loc}.utf8"
+            I18NPATH="${SRC_DIR}/glibc-2.39/localedata" localedef --big-endian --no-archive \
+                -i "${SRC_DIR}/glibc-2.39/localedata/locales/${loc}" \
+                -f "${SRC_DIR}/glibc-2.39/localedata/charmaps/UTF-8" \
+                "${SYSROOT}/usr/lib/locale/${loc}.utf8"
+        fi
+    done
 fi
 
 find "${SYSROOT}" -type f \( -perm -0100 -o -name '*.so*' \) | while read -r f; do
@@ -595,10 +628,23 @@ find "${SYSROOT}" -type f \( -perm -0100 -o -name '*.so*' \) | while read -r f; 
     fi
 done
 
-mkdir -p "${SYSROOT}/etc" "${SYSROOT}/tmp" "${SYSROOT}/root" "${SYSROOT}/usr/src/hello"
+mkdir -p "${SYSROOT}/etc" "${SYSROOT}/tmp" "${SYSROOT}/root" "${SYSROOT}/usr/src/hello" "${SYSROOT}/var/run" "${SYSROOT}/var/log" "${SYSROOT}/var/tmp"
+touch "${SYSROOT}/var/run/utmp" "${SYSROOT}/var/log/wtmp"
+chmod 0664 "${SYSROOT}/var/run/utmp" "${SYSROOT}/var/log/wtmp"
+ln -sfn /proc/mounts "${SYSROOT}/etc/mtab"
 cat > "${SYSROOT}/etc/ld.so.conf" <<'EOF'
 /lib
 /usr/lib
+EOF
+cat > "${SYSROOT}/etc/fstab" <<'EOF'
+DH0: / pfs3 rw 0 0
+tmpfs /ram tmpfs rw 0 0
+tmpfs /dev/shm tmpfs rw 0 0
+proc /proc proc ro 0 0
+EOF
+cat > "${SYSROOT}/etc/shells" <<'EOF'
+/bin/sh
+/bin/bash
 EOF
 cat > "${SYSROOT}/etc/passwd" <<'EOF'
 root:x:0:0:root:/root:/bin/bash
@@ -606,41 +652,128 @@ EOF
 cat > "${SYSROOT}/etc/group" <<'EOF'
 root:x:0:
 EOF
+cat > "${SYSROOT}/etc/shadow" <<'EOF'
+root:*:19000:0:99999:7:::
+EOF
+chmod 0640 "${SYSROOT}/etc/shadow"
+cat > "${SYSROOT}/etc/gshadow" <<'EOF'
+root:*::
+EOF
+chmod 0640 "${SYSROOT}/etc/gshadow"
 cat > "${SYSROOT}/etc/hosts" <<'EOF'
 127.0.0.1 localhost amiga060
 ::1 localhost
 EOF
+cat > "${SYSROOT}/etc/host.conf" <<'EOF'
+order hosts,bind
+multi on
+EOF
+cat > "${SYSROOT}/etc/resolv.conf" <<'EOF'
+nameserver 10.0.2.3
+nameserver 1.1.1.1
+EOF
+cat > "${SYSROOT}/etc/networks" <<'EOF'
+default		0.0.0.0
+loopback	127.0.0.0
+localnet	10.0.2.0
+EOF
 cat > "${SYSROOT}/etc/nsswitch.conf" <<'EOF'
 passwd: files
 group: files
+shadow: files
+gshadow: files
 hosts: files dns
+networks: files
 services: files
 protocols: files
+rpc: files
+ethers: files
 EOF
 cat > "${SYSROOT}/etc/services" <<'EOF'
 echo		7/tcp
 echo		7/udp
+discard		9/tcp
+discard		9/udp
+daytime		13/tcp
+daytime		13/udp
 ftp-data	20/tcp
 ftp		21/tcp
 ssh		22/tcp
 telnet		23/tcp
 smtp		25/tcp
+time		37/tcp
+time		37/udp
+whois		43/tcp
 domain		53/tcp
 domain		53/udp
+bootps		67/udp
+bootpc		68/udp
+tftp		69/udp
+gopher		70/tcp
+finger		79/tcp
 http		80/tcp
+kerberos	88/tcp
+kerberos	88/udp
 pop3		110/tcp
+sunrpc		111/tcp
+sunrpc		111/udp
+ident		113/tcp
+nntp		119/tcp
 ntp		123/udp
 imap		143/tcp
+snmp		161/udp
+snmptrap	162/udp
+irc		194/tcp
+ldap		389/tcp
 https		443/tcp
+smtps		465/tcp
+syslog		514/udp
+printer		515/tcp
+submission	587/tcp
+ldaps		636/tcp
+imaps		993/tcp
+pop3s		995/tcp
+socks		1080/tcp
+nfs		2049/tcp
+nfs		2049/udp
+mysql		3306/tcp
+postgresql	5432/tcp
+redis		6379/tcp
+ircs		6697/tcp
+http-alt	8080/tcp
 EOF
 cat > "${SYSROOT}/etc/protocols" <<'EOF'
 ip	0	IP
 icmp	1	ICMP
+igmp	2	IGMP
 tcp	6	TCP
+egp	8	EGP
+pup	12	PUP
 udp	17	UDP
 ipv6	41	IPv6
+gre	47	GRE
+esp	50	ESP
+ah	51	AH
 icmpv6	58	IPv6-ICMP
+sctp	132	SCTP
 EOF
+if [ -d /usr/share/zoneinfo ]; then
+    mkdir -p "${SYSROOT}/usr/share/zoneinfo"
+    for tz in \
+      UTC GMT EST EST5EDT CST6CDT MST MST7MDT PST8PDT CET EET MET \
+      Etc/UTC Etc/GMT Etc/GMT+0 Etc/GMT-0 \
+      Europe/London Europe/Paris Europe/Berlin Europe/Madrid Europe/Rome Europe/Dublin Europe/Amsterdam Europe/Stockholm Europe/Warsaw Europe/Athens Europe/Zurich \
+      America/New_York America/Chicago America/Denver America/Los_Angeles America/Toronto America/Vancouver America/Sao_Paulo America/Mexico_City \
+      Asia/Tokyo Asia/Shanghai Asia/Hong_Kong Asia/Singapore Asia/Seoul Asia/Kolkata Asia/Dubai \
+      Australia/Sydney Australia/Melbourne Australia/Perth \
+      Pacific/Auckland Pacific/Honolulu \
+      Africa/Cairo Africa/Johannesburg; do
+        if [ -e "/usr/share/zoneinfo/${tz}" ]; then
+            mkdir -p "${SYSROOT}/usr/share/zoneinfo/$(dirname "${tz}")"
+            cp -fL "/usr/share/zoneinfo/${tz}" "${SYSROOT}/usr/share/zoneinfo/${tz}"
+        fi
+    done
+fi
 if [ -f /usr/share/zoneinfo/UTC ]; then
     cp -fL /usr/share/zoneinfo/UTC "${SYSROOT}/etc/localtime"
 fi

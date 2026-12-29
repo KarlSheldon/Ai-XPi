@@ -121,6 +121,9 @@ void aw_tab_shed_layout(aw_tab_t *tab) {
     tab->boxes = NULL;
     tab->box_count = 0;
     tab->box_cap = 0;
+    tab->chunk_min_y = NULL;
+    tab->chunk_max_y = NULL;
+    tab->chunk_count = 0;
     aw_arena_free(&tab->layout_arena);
     tab->layout_valid = false;
 }
@@ -2717,8 +2720,15 @@ static void aw_layout_inline_control(aw_layout_ctx_t *lc, int node_idx, const aw
         int ci = aw_load_node_image(lc, dn, &iw, &ih);
         if (ci >= 0 && iw > 0 && ih > 0) {
             int max_w = aw_eff_right(lc) - aw_eff_left(lc);
-            if (st->width_px > 0 && st->width_px < max_w) {
-                ih = ih * st->width_px / iw; iw = st->width_px;
+            if (st->width_px > 0 && st->height_px > 0) {
+                iw = st->width_px;
+                ih = st->height_px;
+            } else if (st->width_px > 0) {
+                ih = ih * st->width_px / iw;
+                iw = st->width_px;
+            } else if (st->height_px > 0) {
+                iw = iw * st->height_px / ih;
+                ih = st->height_px;
             }
             if (iw > max_w && max_w > 24) { ih = ih * max_w / iw; iw = max_w; }
             if (iw < 1) iw = 1;
@@ -3506,6 +3516,32 @@ void aw_layout_tab(aw_app_t *app, aw_tab_t *tab, int view_w) {
         fflush(stderr);
     }
 
+    if (tab->box_count > 0) {
+        int nchunks = (tab->box_count + AW_BOX_CHUNK - 1) / AW_BOX_CHUNK;
+        int32_t *cmin = (int32_t *)aw_arena_alloc(&tab->layout_arena, (size_t)nchunks * sizeof(int32_t));
+        int32_t *cmax = (int32_t *)aw_arena_alloc(&tab->layout_arena, (size_t)nchunks * sizeof(int32_t));
+        if (cmin && cmax) {
+            for (int c = 0; c < nchunks; c++) {
+                int i0 = c * AW_BOX_CHUNK;
+                int i1 = i0 + AW_BOX_CHUNK;
+                if (i1 > tab->box_count) i1 = tab->box_count;
+                int32_t mny = tab->boxes[i0].y;
+                int32_t mxy = tab->boxes[i0].y + tab->boxes[i0].h;
+                for (int i = i0 + 1; i < i1; i++) {
+                    int32_t by0 = tab->boxes[i].y;
+                    int32_t by1 = by0 + tab->boxes[i].h;
+                    if (by0 < mny) mny = by0;
+                    if (by1 > mxy) mxy = by1;
+                }
+                cmin[c] = mny;
+                cmax[c] = mxy;
+            }
+            tab->chunk_min_y = cmin;
+            tab->chunk_max_y = cmax;
+            tab->chunk_count = nchunks;
+        }
+    }
+
     tab->content_h = lc.max_y + 24;
     tab->layout_valid = true;
 }
@@ -3514,9 +3550,9 @@ void aw_dom_dump(aw_tab_t *tab) {
     if (!tab) return;
     printf("[AMIGAWEB-DOM] title='%s' nodes=%d rules=%d boxes=%d vars=%d\n",
            tab->title, tab->node_count, tab->rule_count, tab->box_count, tab->var_count);
-    for (int i = 0; i < tab->box_count && i < 40; i++) {
+    for (int i = 0; i < tab->box_count && i < 64; i++) {
         aw_layout_box_t *b = &tab->boxes[i];
-        printf("  box[%d] (%d,%d %dx%d) fl=0x%x ff=0x%x fg=#%06x txt='%.48s'\n",
+        printf("  box[%d] (%d,%d %dx%d) fl=0x%x ff=0x%x fg=#%06x txt='%.96s'\n",
                i, b->x, b->y, b->w, b->h, b->flags, b->font_flags, b->fg & 0xFFFFFFU, b->text ? b->text : "");
     }
     fflush(stdout);

@@ -16,17 +16,43 @@ typedef struct {
     ULONG pixfmt;
     ULONG *pixels;
     ULONG pix_bytes;
+    ULONG lock_count;
 } ggfx_pic_t;
 
-typedef struct { ULONG colors; ULONG entries[256]; } ggfx_psm_t;
+typedef struct {
+    ULONG magic; /* 'GGCH' */
+    APTR  psm;
+    APTR  src;
+    ULONG kind;  /* 1=pic, 2=pal, 3=arr */
+} ggfx_ch_t;
+
+#define GGCH_MAGIC 0x47474348UL
+#define RECTFMT_ARGB 2UL
+
+typedef struct {
+    ULONG colors;
+    ULONG entries[256];
+    ULONG ref_count;
+} ggfx_psm_t;
+
 typedef struct { APTR rp; APTR psm; } ggfx_dh_t;
 
 static struct Library *g_rnd = NULL;
+static struct Library *g_gfx = NULL;
+static struct Library *g_cgx = NULL;
+
+static void ggfx_ensure_libs(void) {
+    if (!g_rnd) g_rnd = am_OpenLibrary("render.library", 0);
+    if (!g_gfx) g_gfx = am_OpenLibrary("graphics.library", 39);
+    if (!g_cgx) g_cgx = am_OpenLibrary("cybergraphics.library", 41);
+}
 
 struct Library *ggfx_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
-    g_rnd = am_OpenLibrary("render.library", 0);
+    lib->lib_Version  = 20;
+    lib->lib_Revision = 0;
+    ggfx_ensure_libs();
     return lib;
 }
 
@@ -43,7 +69,7 @@ APTR c_MakePictureA(const ULONG *array, UWORD width, UWORD height, const struct 
     return p;
 }
 APTR c_LoadPictureA(CONST_STRPTR name, const struct TagItem *tags) {
-    (void)name; (void)tags;
+    (void)name;
     return c_MakePictureA(NULL, 16, 16, tags);
 }
 APTR c_ReadPictureA(APTR rp, APTR cm, UWORD x, UWORD y, UWORD w, UWORD h) {
@@ -51,7 +77,6 @@ APTR c_ReadPictureA(APTR rp, APTR cm, UWORD x, UWORD y, UWORD w, UWORD h) {
     return c_MakePictureA(NULL, w ? w : 1, h ? h : 1, NULL);
 }
 APTR c_ClonePictureA(ggfx_pic_t *src, const struct TagItem *tags) {
-    (void)tags;
     if (!src) return NULL;
     return c_MakePictureA(src->pixels, (UWORD)src->width, (UWORD)src->height, tags);
 }
@@ -60,12 +85,39 @@ void c_DeletePicture(ggfx_pic_t *p) {
     if (p->pixels) am_FreeMem(p->pixels, p->pix_bytes);
     am_FreeMem(p, sizeof(*p));
 }
-APTR c_AddPictureA(APTR psm, ggfx_pic_t *pic, const struct TagItem *tags) { (void)psm; (void)pic; (void)tags; return pic; }
-APTR c_AddPaletteA(APTR psm, APTR pal, const struct TagItem *tags) { (void)psm; (void)pal; (void)tags; return pal; }
-APTR c_AddPixelArrayA(APTR psm, APTR arr, UWORD w, UWORD h, const struct TagItem *tags) {
-    (void)psm; (void)arr; (void)w; (void)h; (void)tags; return arr;
+static APTR ggfx_add_ch(APTR psm_ptr, APTR src, ULONG kind) {
+    if (!src) return NULL;
+    ggfx_ch_t *ch = (ggfx_ch_t *)am_AllocMem(sizeof(*ch), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!ch) return NULL;
+    ch->magic = GGCH_MAGIC;
+    ch->psm = psm_ptr;
+    ch->src = src;
+    ch->kind = kind;
+    if (psm_ptr) ((ggfx_psm_t *)psm_ptr)->ref_count++;
+    return ch;
 }
-void c_RemColorHandle(APTR ch) { (void)ch; }
+APTR c_AddPictureA(APTR psm, ggfx_pic_t *pic, const struct TagItem *tags) {
+    (void)tags;
+    return ggfx_add_ch(psm, pic, 1U);
+}
+APTR c_AddPaletteA(APTR psm, APTR pal, const struct TagItem *tags) {
+    (void)tags;
+    return ggfx_add_ch(psm, pal, 2U);
+}
+APTR c_AddPixelArrayA(APTR psm, APTR arr, UWORD w, UWORD h, const struct TagItem *tags) {
+    (void)w; (void)h; (void)tags;
+    return ggfx_add_ch(psm, arr, 3U);
+}
+void c_RemColorHandle(APTR ch_ptr) {
+    ggfx_ch_t *ch = (ggfx_ch_t *)ch_ptr;
+    if (!ch || ch->magic != GGCH_MAGIC) return;
+    if (ch->psm) {
+        ggfx_psm_t *psm = (ggfx_psm_t *)ch->psm;
+        if (psm->ref_count > 0) psm->ref_count--;
+    }
+    ch->magic = 0;
+    am_FreeMem(ch, sizeof(*ch));
+}
 APTR c_CreatePenShareMapA(const struct TagItem *tags) {
     (void)tags;
     ggfx_psm_t *p = (ggfx_psm_t *)am_AllocMem(sizeof(*p), MEMF_PUBLIC | MEMF_CLEAR);
@@ -80,13 +132,43 @@ APTR c_ObtainDrawHandleA(APTR psm, APTR rp, APTR cm, const struct TagItem *tags)
     return d;
 }
 void c_ReleaseDrawHandle(APTR dh) { if (dh) am_FreeMem(dh, sizeof(ggfx_dh_t)); }
-BOOL c_DrawPictureA(APTR dh, ggfx_pic_t *pic, UWORD x, UWORD y, const struct TagItem *tags) {
-    (void)dh; (void)x; (void)y; (void)tags;
-    return (pic != NULL) ? TRUE : FALSE;
+BOOL c_DrawPictureA(APTR dh_ptr, ggfx_pic_t *pic, UWORD x, UWORD y, const struct TagItem *tags) {
+    if (!pic || !pic->pixels) return FALSE;
+    ggfx_dh_t *dh = (ggfx_dh_t *)dh_ptr;
+    if (!dh || !dh->rp) return FALSE;
+    ggfx_ensure_libs();
+    if (!g_cgx) return FALSE;
+    ULONG dw = am_tag_get(tags, GGFX_DestWidth, pic->width);
+    ULONG dh_h = am_tag_get(tags, GGFX_DestHeight, pic->height);
+    if (dw > pic->width) dw = pic->width;
+    if (dh_h > pic->height) dh_h = pic->height;
+    if (!dw || !dh_h) return FALSE;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[0] = (ULONG)(uintptr_t)pic->pixels;
+    r.d[0] = 0;
+    r.d[1] = 0;
+    r.d[2] = pic->width * 4UL;
+    r.a[1] = (ULONG)(uintptr_t)dh->rp;
+    r.d[3] = (ULONG)x;
+    r.d[4] = (ULONG)y;
+    r.d[5] = dw;
+    r.d[6] = dh_h;
+    r.d[7] = RECTFMT_ARGB;
+    (void)__amiga_lvo_call(g_cgx, -126 /* WritePixelArray */, &r);
+    return TRUE;
 }
 APTR c_CreatePictureBitMapA(APTR dh, ggfx_pic_t *pic, const struct TagItem *tags) {
-    (void)dh; (void)pic; (void)tags;
-    return NULL;
+    (void)dh; (void)tags;
+    if (!pic || !pic->width || !pic->height) return NULL;
+    ggfx_ensure_libs();
+    if (!g_gfx) return NULL;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[0] = pic->width;
+    r.d[1] = pic->height;
+    r.d[2] = 8UL; /* 8-bit screen-compatible BitMap */
+    r.d[3] = 1UL; /* BMF_CLEAR */
+    r.a[0] = 0;
+    return (APTR)(uintptr_t)__amiga_lvo_call(g_gfx, -918 /* AllocBitMap */, &r);
 }
 ULONG c_DoPictureMethodA(ggfx_pic_t *pic, ULONG method, const struct TagItem *tags) {
     if (!pic) return 0;
@@ -123,8 +205,16 @@ ULONG c_GetPictureAttrsA(ggfx_pic_t *pic, const struct TagItem *tags) {
     }
     return cnt;
 }
-APTR c_LockPictureA(ggfx_pic_t *pic, ULONG mode, APTR args) { (void)mode; (void)args; return pic ? pic->pixels : NULL; }
-void c_UnLockPicture(ggfx_pic_t *pic, ULONG mode) { (void)pic; (void)mode; }
+APTR c_LockPictureA(ggfx_pic_t *pic, ULONG mode, APTR args) {
+    (void)mode; (void)args;
+    if (!pic) return NULL;
+    pic->lock_count++;
+    return pic->pixels;
+}
+void c_UnLockPicture(ggfx_pic_t *pic, ULONG mode) {
+    (void)mode;
+    if (pic && pic->lock_count > 0) pic->lock_count--;
+}
 
 AMINET_LIB_BASE_STUBS(ggfx, ggfx_init)
 LVO_FN4(_gg_makepic,  c_MakePictureA,        "%a0", "%d0", "%d1", "%a1")

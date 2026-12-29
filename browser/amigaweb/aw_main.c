@@ -153,16 +153,21 @@ void aw_print_mem_stats(aw_app_t *app) {
 
 static void aw_tab_push_hist(aw_tab_t *tab, const char *url) {
     if (!tab || !url || !url[0]) return;
+    if (tab->hist_pos > 0 && tab->hist_pos <= tab->hist_len) {
+        tab->hist_scroll[tab->hist_pos - 1] = tab->scroll_y;
+    }
     if (tab->hist_pos < tab->hist_len) {
         for (int i = tab->hist_pos; i < tab->hist_len; i++) {
             free(tab->history[i]);
             tab->history[i] = NULL;
+            tab->hist_scroll[i] = 0;
         }
         tab->hist_len = tab->hist_pos;
     }
     if (tab->hist_len >= AW_MAX_HISTORY) {
         free(tab->history[0]);
         memmove(tab->history, tab->history + 1, sizeof(char *) * (AW_MAX_HISTORY - 1));
+        memmove(tab->hist_scroll, tab->hist_scroll + 1, sizeof(int) * (AW_MAX_HISTORY - 1));
         tab->hist_len = AW_MAX_HISTORY - 1;
     }
     if (tab->hist_len >= tab->hist_cap) {
@@ -173,17 +178,25 @@ static void aw_tab_push_hist(aw_tab_t *tab, const char *url) {
         tab->history = nh;
         tab->hist_cap = nc;
     }
-    tab->history[tab->hist_len++] = strdup(url);
+    tab->history[tab->hist_len] = strdup(url);
+    tab->hist_scroll[tab->hist_len] = 0;
+    tab->hist_len++;
     tab->hist_pos = tab->hist_len;
 }
 
 void aw_tab_switch(aw_app_t *app, int idx) {
     if (!app || idx < 0 || idx >= app->tab_count || idx == app->active_tab) return;
-    aw_tab_shed_layout(&app->tabs[app->active_tab]);
+    if (app->low_mem) aw_tab_shed_layout(&app->tabs[app->active_tab]);
     app->active_tab = idx;
+    app->hover_url[0] = 0;
+    app->sb_dragging = false;
+    app->find_box_idx = -1;
     aw_tab_t *t = &app->tabs[idx];
-    if (!t->layout_valid && t->node_count > 0) aw_layout_tab(app, t, app->win_w);
-    malloc_trim(0);
+    if ((!t->layout_valid || t->layout_vw != app->win_w) && t->node_count > 0) {
+        aw_layout_tab(app, t, app->win_w);
+    }
+    if (app->show_find && app->find_query[0]) aw_find_update(app, false);
+    if (app->low_mem) malloc_trim(0);
     if (app->wb_win >= 0) {
         char wt[160];
         snprintf(wt, sizeof(wt), "AmigaWeb - %.140s", t->title[0] ? t->title : t->url);
@@ -194,13 +207,16 @@ void aw_tab_switch(aw_app_t *app, int idx) {
 
 int aw_tab_new(aw_app_t *app, const char *url) {
     if (app->tab_count >= AW_MAX_TABS) return app->active_tab;
-    if (app->tab_count > 0) aw_tab_shed_layout(&app->tabs[app->active_tab]);
+    if (app->tab_count > 0 && app->low_mem) aw_tab_shed_layout(&app->tabs[app->active_tab]);
     int idx = app->tab_count++;
     aw_tab_t *t = &app->tabs[idx];
     memset(t, 0, sizeof(*t));
     t->used = true;
     strcpy(t->title, "New Tab");
     app->active_tab = idx;
+    app->hover_url[0] = 0;
+    app->sb_dragging = false;
+    app->find_box_idx = -1;
     if (url && url[0]) aw_navigate(app, t, url, true);
     app->dirty = true;
     return idx;
@@ -213,8 +229,19 @@ void aw_tab_close(aw_app_t *app, int idx) {
     memset(&app->tabs[app->tab_count - 1], 0, sizeof(aw_tab_t));
     app->tab_count--;
     if (app->active_tab >= app->tab_count) app->active_tab = app->tab_count - 1;
+    app->hover_url[0] = 0;
+    app->sb_dragging = false;
+    app->find_box_idx = -1;
     aw_tab_t *cur = &app->tabs[app->active_tab];
-    if (!cur->layout_valid && cur->node_count > 0) aw_layout_tab(app, cur, app->win_w);
+    if ((!cur->layout_valid || cur->layout_vw != app->win_w) && cur->node_count > 0) {
+        aw_layout_tab(app, cur, app->win_w);
+    }
+    if (app->show_find && app->find_query[0]) aw_find_update(app, false);
+    if (app->wb_win >= 0) {
+        char wt[160];
+        snprintf(wt, sizeof(wt), "AmigaWeb - %.140s", cur->title[0] ? cur->title : cur->url);
+        amiga_wb_win_set_title(app->wb_win, wt);
+    }
     malloc_trim(0);
     app->dirty = true;
 }
@@ -436,9 +463,7 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
                  "<html><head><title>Image Viewer</title></head><body><img src=\"%.500s\"></body></html>",
                  tab->url);
         aw_dom_parse_html(app, tab, wrap, strlen(wrap));
-    } else if (strstr(resp.content_type, "html") ||
-               strcasestr((const char *)resp.body, "<html") ||
-               strcasestr((const char *)resp.body, "<!doctype")) {
+    } else if (strstr(resp.content_type, "html")) {
         uint32_t t_pa0 = g_monotonic_ms();
         aw_dom_parse_html_cs(app, tab, (const char *)resp.body, resp.body_len, resp.content_type);
         uint32_t t_pa1 = g_monotonic_ms();
@@ -454,17 +479,59 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
             fflush(stderr);
         }
     } else {
-        size_t wcap = resp.body_len + 256U;
-        char *wrap = (char *)malloc(wcap);
-        if (wrap) {
-            snprintf(wrap, wcap,
-                     "<html><head><title>%s</title></head><body><pre>%s</pre></body></html>",
-                     url, (const char *)resp.body);
-            aw_dom_parse_html(app, tab, wrap, strlen(wrap));
-            free(wrap);
+        char sniff[2049];
+        size_t slen = resp.body_len < 2048U ? resp.body_len : 2048U;
+        memcpy(sniff, resp.body, slen);
+        sniff[slen] = '\0';
+        if (strcasestr(sniff, "<html") != NULL || strcasestr(sniff, "<!doctype") != NULL) {
+            uint32_t t_pa0 = g_monotonic_ms();
+            aw_dom_parse_html_cs(app, tab, (const char *)resp.body, resp.body_len, resp.content_type);
+            uint32_t t_pa1 = g_monotonic_ms();
+            if (app->perf_stats) {
+                fprintf(stderr, "[AMIGAWEB-PHASE] parse_ms=%u nodes=%d rules=%d\n",
+                        (unsigned)(t_pa1 - t_pa0), tab->node_count, tab->rule_count);
+                fflush(stderr);
+            }
+            aw_run_page_scripts(app, tab);
+            uint32_t t_js1 = g_monotonic_ms();
+            if (app->perf_stats) {
+                fprintf(stderr, "[AMIGAWEB-PHASE] js_ms=%u\n", (unsigned)(t_js1 - t_pa1));
+                fflush(stderr);
+            }
+        } else {
+            size_t esc_extra = 0;
+            for (size_t i = 0; i < resp.body_len; i++) {
+                uint8_t ch = resp.body[i];
+                if (ch == '&') esc_extra += 4;
+                else if (ch == '<' || ch == '>') esc_extra += 3;
+            }
+            size_t wcap = resp.body_len + esc_extra + AW_MAX_URL + 256U;
+            char *wrap = (char *)malloc(wcap);
+            if (wrap) {
+                size_t pos = (size_t)snprintf(wrap, wcap,
+                    "<html><head><title>%.160s</title></head><body><pre>", url);
+                for (size_t i = 0; i < resp.body_len && pos + 8 < wcap; i++) {
+                    uint8_t ch = resp.body[i];
+                    if (ch == '&') { memcpy(wrap + pos, "&amp;", 5); pos += 5; }
+                    else if (ch == '<') { memcpy(wrap + pos, "&lt;", 4); pos += 4; }
+                    else if (ch == '>') { memcpy(wrap + pos, "&gt;", 4); pos += 4; }
+                    else if (ch == 0) continue;
+                    else wrap[pos++] = (char)ch;
+                }
+                if (pos + 24 < wcap) {
+                    memcpy(wrap + pos, "</pre></body></html>", 20);
+                    pos += 20;
+                }
+                wrap[pos] = '\0';
+                aw_dom_parse_html(app, tab, wrap, pos);
+                free(wrap);
+            }
         }
     }
     aw_net_resp_free(&resp);
+    app->hover_url[0] = 0;
+    app->find_box_idx = -1;
+    tab->scroll_y = 0;
     uint32_t t_lo0 = g_monotonic_ms();
     aw_layout_tab(app, tab, app->win_w);
     uint32_t t_lo1 = g_monotonic_ms();
@@ -473,6 +540,7 @@ static int aw_navigate_ex(aw_app_t *app, aw_tab_t *tab, const char *url, bool pu
                 (unsigned)(t_lo1 - t_lo0), tab->box_count);
         fflush(stderr);
     }
+    if (app->show_find && app->find_query[0]) aw_find_update(app, false);
     malloc_trim(0);
     if (app->wb_win >= 0) {
         char wt[160];
@@ -519,11 +587,14 @@ static void aw_submit_form(aw_app_t *app, aw_tab_t *tab, int field_idx) {
         aw_form_field_t *ff = &tab->forms[i];
         if (ff->form_node != form_node || !ff->name[0]) continue;
         if (ff->is_submit && i != field_idx) continue;
-        char ev[256];
+        char en[96], ev[256];
+        aw_url_encode(ff->name, en, sizeof(en));
         aw_url_encode(ff->value, ev, sizeof(ev));
         size_t ql = strlen(query);
-        snprintf(query + ql, sizeof(query) - ql, "%s%s=%s", first ? "" : "&", ff->name, ev);
-        first = false;
+        if (ql + 4 < sizeof(query)) {
+            snprintf(query + ql, sizeof(query) - ql, "%s%s=%s", first ? "" : "&", en, ev);
+            first = false;
+        }
     }
     tab->focused_field = -1;
     if (is_post) {
@@ -533,7 +604,7 @@ static void aw_submit_form(aw_app_t *app, aw_tab_t *tab, int field_idx) {
         return;
     }
     char target[AW_MAX_URL];
-    snprintf(target, sizeof(target), "%.250s%s%.250s", base_action,
+    snprintf(target, sizeof(target), "%s%s%s", base_action,
              strchr(base_action, '?') ? "&" : "?", query);
     aw_navigate(app, tab, target, true);
 }
@@ -927,7 +998,7 @@ static void aw_make_safe_filename(const char *title, char *out, size_t cap) {
     snprintf(out + o, cap - o, ".html");
 }
 
-static void aw_record_download(aw_app_t *app, const char *fname, const char *full_path,
+void aw_record_download(aw_app_t *app, const char *fname, const char *full_path,
                                size_t bytes, bool ok, const char *status) {
     if (!app) return;
     if (app->download_count >= AW_MAX_DOWNLOADS) {
@@ -1023,115 +1094,280 @@ int aw_print_current_page(aw_app_t *app) {
     if (!app || app->tab_count <= 0) return -1;
     aw_tab_t *tab = &app->tabs[app->active_tab];
     /* Close transient overlays so print captures a clean page frame */
-    app->open_menu = -1;
     app->show_bookmarks = false;
     app->show_downloads = false;
     app->show_about = false;
     app->url_focused = false;
+    app->find_focused = false;
     if (app->fb && app->wb_win >= 0) {
         aw_render_frame(app);
         amiga_wb_win_blit(app->wb_win, app->fb, (unsigned long)app->win_w, (unsigned long)app->win_h);
     }
+    int vy0 = aw_viewport_top(app);
     int dt_h = app->show_devtools ? AW_DEVTOOLS_H : 0;
     int sh_h = (app->download_count > 0) ? AW_SHELF_H : 0;
-    int vh = app->win_h - AW_CHROME_TOP - AW_STATUS_H - dt_h - sh_h;
+    int vh = app->win_h - vy0 - AW_STATUS_H - dt_h - sh_h;
     if (vh < 1) vh = app->win_h;
     const char *title = tab->title[0] ? tab->title : "AmigaWeb Page";
     int rc = -1;
 #ifdef __AMIGAOS68K_POSIX__
     if (app->wb_win >= 0) {
-        rc = amiga_wb_print_window(app->wb_win, title, (unsigned long)AW_CHROME_TOP, (unsigned long)vh);
+        rc = amiga_wb_print_window(app->wb_win, title, (unsigned long)vy0, (unsigned long)vh);
     }
 #else
     (void)vh;
     rc = 0;
 #endif
-    printf("[AMIGAWEB-PRINT] title='%s' y_off=%d crop_h=%d rc=%d\n", title, AW_CHROME_TOP, vh, rc);
+    printf("[AMIGAWEB-PRINT] title='%s' y_off=%d crop_h=%d rc=%d\n", title, vy0, vh, rc);
     fflush(stdout);
     aw_set_toast(app, rc == 0 ? "Print Preview & Output requester opened" : "Print request unavailable", 3500U);
     return rc;
 }
 
-int aw_menu_item_count(const aw_app_t *app, int m) {
-    switch (m) {
-        case 0: return 9; /* File */
-        case 1: return 4; /* Edit */
-        case 2: return 8; /* View */
-        case 3: return 3 + (app ? app->bookmark_count : 0); /* Favourites */
-        case 4: return 11; /* Tools */
-        case 5: return 4; /* Help */
-        default: return 0;
-    }
+static int aw_view_h(const aw_app_t *app) {
+    int vy0 = aw_viewport_top(app);
+    int dt_h = app->show_devtools ? AW_DEVTOOLS_H : 0;
+    int sh_h = (app->download_count > 0) ? AW_SHELF_H : 0;
+    int vh = app->win_h - vy0 - AW_STATUS_H - dt_h - sh_h;
+    return vh > 1 ? vh : 1;
 }
 
-const char *aw_menu_item_label(const aw_app_t *app, int m, int item, char *buf, size_t cap) {
-    if (!buf || cap == 0) return "";
-    buf[0] = 0;
-    switch (m) {
-        case 0: {
-            static const char *const f[] = {
-                "New Tab (Ctrl+T)",
-                "Close Tab (Ctrl+W)",
-                "-",
-                "Save Page As... (Ctrl+S)",
-                "Print Page... (Ctrl+P)",
-                "Open Downloads Folder",
-                "Downloads List (Ctrl+J)",
-                "-",
-                "Quit (Ctrl+Q)"
-            };
-            if (item >= 0 && item < 9) snprintf(buf, cap, "%s", f[item]);
-            break;
+static int aw_ensure_fb(aw_app_t *app, int w, int h) {
+    if (!app) return -1;
+    if (w < 360) w = 360;
+    if (w > 1280) w = 1280;
+    if (h < 240) h = 240;
+    if (h > 1024) h = 1024;
+    if (app->fb && app->win_w == w && app->win_h == h) return 0;
+    uint32_t *nfb = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    if (!nfb) return -1;
+    free(app->fb);
+    app->fb = nfb;
+    int old_w = app->win_w;
+    app->win_w = w;
+    app->win_h = h;
+    if (app->tab_count > 0 && app->active_tab >= 0 && app->active_tab < app->tab_count) {
+        aw_tab_t *t = &app->tabs[app->active_tab];
+        if (old_w != w && t->node_count > 0) {
+            aw_layout_tab(app, t, app->win_w);
+            if (app->show_find && app->find_query[0]) aw_find_update(app, false);
         }
-        case 1:
-            if (item == 0) snprintf(buf, cap, "Focus Address Bar (Ctrl+L)");
-            else if (item == 1) snprintf(buf, cap, "Search with %s", aw_search_engine_name(app ? app->search_engine : 0));
-            else if (item == 2) snprintf(buf, cap, "-");
-            else if (item == 3) snprintf(buf, cap, "Clear HTTP & Image Cache");
-            break;
-        case 2:
-            if (item == 0) snprintf(buf, cap, "Reload (Ctrl+R)");
-            else if (item == 1) snprintf(buf, cap, "-");
-            else if (item == 2) snprintf(buf, cap, "Zoom In (+)");
-            else if (item == 3) snprintf(buf, cap, "Zoom Out (-)");
-            else if (item == 4) snprintf(buf, cap, "Actual Size 100%% (0)");
-            else if (item == 5) snprintf(buf, cap, "-");
-            else if (item == 6) snprintf(buf, cap, (app && app->show_devtools) ? "Hide DevTools Drawer" : "Show DevTools Drawer");
-            else if (item == 7) snprintf(buf, cap, "Memory Profiler");
-            break;
-        case 3:
-            if (item == 0) snprintf(buf, cap, "Add Current Page (Ctrl+D)");
-            else if (item == 1) snprintf(buf, cap, "Manage Favourites...");
-            else if (item == 2) snprintf(buf, cap, "-");
-            else if (app && item >= 3 && item - 3 < app->bookmark_count) {
-                snprintf(buf, cap, "%s", app->bookmarks[item - 3][0]);
-            }
-            break;
-        case 4:
-            if (item >= 0 && item < AW_SEARCH_COUNT) {
-                bool sel = (app && app->search_engine == item);
-                snprintf(buf, cap, "%sSearch: %s", sel ? "* " : "  ", aw_search_engine_name(item));
-            } else if (item == 4) snprintf(buf, cap, "-");
-            else if (item == 5) snprintf(buf, cap, "About Plugins");
-            else if (item == 6) snprintf(buf, cap, "About Apps");
-            else if (item == 7) snprintf(buf, cap, "About Memory");
-            else if (item == 8) snprintf(buf, cap, "-");
-            else if (item == 9) snprintf(buf, cap, "Launch AmiTelnet");
-            else if (item == 10) snprintf(buf, cap, "Launch AmigaFTP60");
-            break;
-        case 5: {
-            static const char *const h[] = {
-                "Welcome Page",
-                "Google Drive (GDRIVE:)",
-                "-",
-                "About AmigaWeb 2.0"
-            };
-            if (item >= 0 && item < 4) snprintf(buf, cap, "%s", h[item]);
-            break;
-        }
-        default: break;
     }
-    return buf;
+    app->dirty = true;
+    return 0;
+}
+
+void aw_find_update(aw_app_t *app, bool jump_first) {
+    if (!app || app->tab_count <= 0) return;
+    aw_tab_t *tab = &app->tabs[app->active_tab];
+    app->find_matches = 0;
+    app->find_box_idx = -1;
+    if (!app->find_query[0]) {
+        app->find_cur = 0;
+        app->dirty = true;
+        return;
+    }
+    for (int i = 0; i < tab->box_count; i++) {
+        const aw_layout_box_t *b = &tab->boxes[i];
+        if (b->text && b->text[0] && strcasestr(b->text, app->find_query) != NULL) {
+            app->find_matches++;
+        }
+    }
+    if (app->find_matches == 0) {
+        app->find_cur = 0;
+        app->dirty = true;
+        return;
+    }
+    if (jump_first || app->find_cur < 1 || app->find_cur > app->find_matches) {
+        app->find_cur = 1;
+    }
+    int seen = 0;
+    for (int i = 0; i < tab->box_count; i++) {
+        const aw_layout_box_t *b = &tab->boxes[i];
+        if (b->text && b->text[0] && strcasestr(b->text, app->find_query) != NULL) {
+            seen++;
+            if (seen == app->find_cur) {
+                app->find_box_idx = i;
+                int vh = aw_view_h(app);
+                int max_s = (tab->content_h > vh) ? (tab->content_h - vh) : 0;
+                int target_y = b->y - vh / 3;
+                if (target_y < 0) target_y = 0;
+                if (target_y > max_s) target_y = max_s;
+                tab->scroll_y = target_y;
+                break;
+            }
+        }
+    }
+    app->dirty = true;
+}
+
+void aw_find_step(aw_app_t *app, int delta) {
+    if (!app || !app->find_query[0]) return;
+    if (app->find_matches <= 0) {
+        aw_find_update(app, true);
+        return;
+    }
+    app->find_cur += delta;
+    if (app->find_cur > app->find_matches) app->find_cur = 1;
+    if (app->find_cur < 1) app->find_cur = app->find_matches;
+    aw_find_update(app, false);
+}
+
+static void aw_add_menu_item(amiga_wb_menu_spec_t *ms, uint16_t menu_idx,
+                             uint16_t flags, uint8_t shortcut, const char *label) {
+    if (!ms || ms->item_count >= 48U) return;
+    amiga_wb_menu_item_spec_t *it = &ms->items[ms->item_count++];
+    it->menu_idx = menu_idx;
+    it->flags = flags;
+    it->shortcut = shortcut;
+    snprintf(it->label, sizeof(it->label), "%s", label ? label : "");
+}
+
+/* Native Window-Attached Menu Bar (toolbar.library v47.1) */
+static void aw_sync_win_menu(aw_app_t *app) {
+    if (!app || app->wb_win < 0) return;
+    amiga_wb_menu_spec_t ms;
+    memset(&ms, 0, sizeof(ms));
+    ms.attach_to_win = 1;
+    ms.menu_count = AW_MENU_COUNT;
+    strcpy(ms.menu_titles[0], "File");
+    strcpy(ms.menu_titles[1], "Edit");
+    strcpy(ms.menu_titles[2], "View");
+    strcpy(ms.menu_titles[3], "Favourites");
+    strcpy(ms.menu_titles[4], "Tools");
+    strcpy(ms.menu_titles[5], "Help");
+
+    /* Menu 0: File (9) */
+    aw_add_menu_item(&ms, 0, 0, 'T', "New Tab");
+    aw_add_menu_item(&ms, 0, 0, 'W', "Close Tab");
+    aw_add_menu_item(&ms, 0, 1, 0,   "-");
+    aw_add_menu_item(&ms, 0, 0, 'S', "Save Page As...");
+    aw_add_menu_item(&ms, 0, 0, 'P', "Print Page...");
+    aw_add_menu_item(&ms, 0, 0, 0,   "Open Downloads Folder");
+    aw_add_menu_item(&ms, 0, 0, 'J', "Downloads List");
+    aw_add_menu_item(&ms, 0, 1, 0,   "-");
+    aw_add_menu_item(&ms, 0, 0, 'Q', "Quit");
+
+    /* Menu 1: Edit (5) */
+    aw_add_menu_item(&ms, 1, 0, 'L', "Focus Address Bar");
+    aw_add_menu_item(&ms, 1, 0, 'F', "Find in Page...");
+    aw_add_menu_item(&ms, 1, 0, 0,   "Search Web...");
+    aw_add_menu_item(&ms, 1, 1, 0,   "-");
+    aw_add_menu_item(&ms, 1, 0, 0,   "Clear HTTP & Image Cache");
+
+    /* Menu 2: View (8) */
+    aw_add_menu_item(&ms, 2, 0, 'R', "Reload");
+    aw_add_menu_item(&ms, 2, 1, 0,   "-");
+    aw_add_menu_item(&ms, 2, 0, '+', "Zoom In");
+    aw_add_menu_item(&ms, 2, 0, '-', "Zoom Out");
+    aw_add_menu_item(&ms, 2, 0, '0', "Actual Size 100%");
+    aw_add_menu_item(&ms, 2, 1, 0,   "-");
+    aw_add_menu_item(&ms, 2, (uint16_t)(4U | 16U | (app->show_devtools ? 8U : 0U)), 0, "DevTools Drawer");
+    aw_add_menu_item(&ms, 2, 0, 0,   "Memory Profiler");
+
+    /* Menu 3: Favourites (3 + up to 7 = max 10) */
+    aw_add_menu_item(&ms, 3, 0, 'D', "Add/Remove Current Page");
+    aw_add_menu_item(&ms, 3, 0, 0,   "Manage Favourites...");
+    aw_add_menu_item(&ms, 3, 1, 0,   "-");
+    int fmax = app->bookmark_count < 7 ? app->bookmark_count : 7;
+    for (int i = 0; i < fmax; i++) {
+        aw_add_menu_item(&ms, 3, 0, 0, app->bookmarks[i][0]);
+    }
+
+    /* Menu 4: Tools (11) */
+    for (int i = 0; i < AW_SEARCH_COUNT; i++) {
+        char lbl[40];
+        snprintf(lbl, sizeof(lbl), "Search: %s", aw_search_engine_name(i));
+        aw_add_menu_item(&ms, 4, (uint16_t)(4U | (app->search_engine == i ? 8U : 0U)), 0, lbl);
+    }
+    aw_add_menu_item(&ms, 4, 1, 0, "-");
+    aw_add_menu_item(&ms, 4, 0, 0, "About Plugins");
+    aw_add_menu_item(&ms, 4, 0, 0, "About Apps");
+    aw_add_menu_item(&ms, 4, 0, 0, "About Memory");
+    aw_add_menu_item(&ms, 4, 1, 0, "-");
+    aw_add_menu_item(&ms, 4, 0, 0, "Launch AmiTelnet");
+    aw_add_menu_item(&ms, 4, 0, 0, "Launch AmigaFTP60");
+
+    /* Menu 5: Help (4) */
+    aw_add_menu_item(&ms, 5, 0, 0, "Welcome Page");
+    aw_add_menu_item(&ms, 5, 0, 0, "Google Drive (GDRIVE:)");
+    aw_add_menu_item(&ms, 5, 1, 0, "-");
+    aw_add_menu_item(&ms, 5, 0, 0, "About AmigaWeb 2.1");
+
+    (void)amiga_wb_win_chrome(app->wb_win, 0, &ms, 1);
+}
+
+/* Native Docked Top Icon Toolbar (toolbar.library v47.1: 14 tiles + 3 separators) */
+static void aw_setup_toolbar(aw_app_t *app) {
+    if (!app || app->wb_win < 0) return;
+    amiga_wb_tb_strip_spec_t tb;
+    memset(&tb, 0, sizeof(tb));
+    tb.dock_edge = 0; /* TB_DOCK_TOP */
+    tb.tile_w = 54;
+    tb.tile_h = 26;
+    tb.pad = 4;
+    tb.gap = 2;
+
+    static const struct {
+        uint16_t id;
+        uint16_t flags;
+        uint16_t icon;
+        const char *lbl;
+        const char *tip;
+    } k_defs[17] = {
+        { AW_TB_BACK,     0x0010, 17, "Back",   "Back (B)" },
+        { AW_TB_FWD,      0x0010, 18, "Fwd",    "Forward" },
+        { AW_TB_RELOAD,   0x0010, 15, "Reload", "Reload (Ctrl+R)" },
+        { AW_TB_HOME,     0x0010, 21, "Home",   "Home Page" },
+        { 0,              0x0001,  0, "",       "" },
+        { AW_TB_NEWTAB,   0x0010,  1, "New",    "New Tab (Ctrl+T)" },
+        { AW_TB_FIND,     0x0014, 10, "Find",   "Find in Page (Ctrl+F)" },
+        { AW_TB_ZOOMOUT,  0x0010, 12, "Zm-",    "Zoom Out (-)" },
+        { AW_TB_ZOOMIN,   0x0010, 11, "Zm+",    "Zoom In (+)" },
+        { 0,              0x0001,  0, "",       "" },
+        { AW_TB_FAVS,     0x0014, 24, "Favs",   "Favourites" },
+        { AW_TB_SAVE,     0x0010,  3, "Save",   "Save Page (Ctrl+S)" },
+        { AW_TB_PRINT,    0x0010,  4, "Print",  "Print Page (Ctrl+P)" },
+        { AW_TB_DL,       0x0014, 20, "DL",     "Downloads (Ctrl+J)" },
+        { 0,              0x0001,  0, "",       "" },
+        { AW_TB_DEVTOOLS, 0x0014, 14, "DevT",   "DevTools Drawer" },
+        { AW_TB_ABOUT,    0x0010, 13, "About",  "About AmigaWeb 2.1" },
+    };
+
+    tb.count = 17;
+    for (int i = 0; i < 17; i++) {
+        tb.tiles[i].tile_id = k_defs[i].id;
+        tb.tiles[i].menu_code = 0xFFFF;
+        tb.tiles[i].flags = k_defs[i].flags;
+        tb.tiles[i].gfx_type = k_defs[i].icon ? 3U : 0U;
+        tb.tiles[i].gfx_ptr = k_defs[i].icon;
+        if (k_defs[i].lbl[0]) snprintf(tb.tiles[i].label, sizeof(tb.tiles[i].label), "%s", k_defs[i].lbl);
+        if (k_defs[i].tip[0]) snprintf(tb.tiles[i].tooltip, sizeof(tb.tiles[i].tooltip), "%s", k_defs[i].tip);
+    }
+    (void)amiga_wb_win_chrome(app->wb_win, 1, &tb, 0);
+    app->tb_state_mask = 0xFFFFFFFFU;
+}
+
+static void aw_sync_toolbar_state(aw_app_t *app) {
+    if (!app || app->wb_win < 0 || app->tab_count <= 0) return;
+    aw_tab_t *tab = &app->tabs[app->active_tab];
+    int can_back = (tab->hist_pos > 1) ? 1 : 0;
+    int can_fwd  = (tab->hist_pos < tab->hist_len) ? 1 : 0;
+    uint32_t mask = (uint32_t)(can_back |
+                               (can_fwd << 1) |
+                               ((app->show_find ? 1 : 0) << 2) |
+                               ((app->show_bookmarks ? 1 : 0) << 3) |
+                               ((app->show_downloads ? 1 : 0) << 4) |
+                               ((app->show_devtools ? 1 : 0) << 5));
+    if (mask == app->tb_state_mask) return;
+    app->tb_state_mask = mask;
+    /* subop 4: arg1=(edge<<16)|tile_id, arg2=TBF_* flags (0x0002=DISABLED, 0x0004=TOGGLE, 0x0008=CHECKED, 0x0010=SHOWLABEL) */
+    (void)amiga_wb_win_chrome(app->wb_win, 4, (void *)(uintptr_t)AW_TB_BACK,     0x0010UL | (can_back ? 0UL : 0x0002UL));
+    (void)amiga_wb_win_chrome(app->wb_win, 4, (void *)(uintptr_t)AW_TB_FWD,      0x0010UL | (can_fwd  ? 0UL : 0x0002UL));
+    (void)amiga_wb_win_chrome(app->wb_win, 4, (void *)(uintptr_t)AW_TB_FIND,     0x0014UL | (app->show_find ? 0x0008UL : 0UL));
+    (void)amiga_wb_win_chrome(app->wb_win, 4, (void *)(uintptr_t)AW_TB_FAVS,     0x0014UL | (app->show_bookmarks ? 0x0008UL : 0UL));
+    (void)amiga_wb_win_chrome(app->wb_win, 4, (void *)(uintptr_t)AW_TB_DL,       0x0014UL | (app->show_downloads ? 0x0008UL : 0UL));
+    (void)amiga_wb_win_chrome(app->wb_win, 4, (void *)(uintptr_t)AW_TB_DEVTOOLS, 0x0014UL | (app->show_devtools ? 0x0008UL : 0UL));
 }
 
 static void aw_set_zoom(aw_app_t *app, int new_zoom) {
@@ -1141,15 +1377,81 @@ static void aw_set_zoom(aw_app_t *app, int new_zoom) {
     app->zoom_pct = new_zoom;
     aw_tab_t *tab = &app->tabs[app->active_tab];
     aw_layout_tab(app, tab, app->win_w);
+    if (app->show_find && app->find_query[0]) aw_find_update(app, false);
     aw_prefs_save(app);
     char msg[64];
     snprintf(msg, sizeof(msg), "Zoom: %d%%", app->zoom_pct);
     aw_set_toast(app, msg, 2000U);
 }
 
+static void aw_nav_back(aw_app_t *app, aw_tab_t *tab) {
+    if (!app || !tab || tab->hist_pos <= 1) return;
+    tab->hist_scroll[tab->hist_pos - 1] = tab->scroll_y;
+    tab->hist_pos--;
+    int saved_sy = tab->hist_scroll[tab->hist_pos - 1];
+    aw_navigate(app, tab, tab->history[tab->hist_pos - 1], false);
+    int vh = aw_view_h(app);
+    int max_s = (tab->content_h > vh) ? (tab->content_h - vh) : 0;
+    tab->scroll_y = (saved_sy > max_s) ? max_s : (saved_sy < 0 ? 0 : saved_sy);
+}
+
+static void aw_nav_fwd(aw_app_t *app, aw_tab_t *tab) {
+    if (!app || !tab || tab->hist_pos >= tab->hist_len) return;
+    tab->hist_scroll[tab->hist_pos - 1] = tab->scroll_y;
+    int saved_sy = tab->hist_scroll[tab->hist_pos];
+    aw_navigate(app, tab, tab->history[tab->hist_pos++], false);
+    int vh = aw_view_h(app);
+    int max_s = (tab->content_h > vh) ? (tab->content_h - vh) : 0;
+    tab->scroll_y = (saved_sy > max_s) ? max_s : (saved_sy < 0 ? 0 : saved_sy);
+}
+
+static void aw_handle_toolbar_tile(aw_app_t *app, int tile_id) {
+    if (!app || app->tab_count <= 0) return;
+    aw_tab_t *tab = &app->tabs[app->active_tab];
+    app->url_focused = false;
+    tab->focused_field = -1;
+    switch (tile_id) {
+        case AW_TB_BACK:     aw_nav_back(app, tab); break;
+        case AW_TB_FWD:      aw_nav_fwd(app, tab); break;
+        case AW_TB_RELOAD:   aw_navigate(app, tab, tab->url, false); break;
+        case AW_TB_HOME:     aw_navigate(app, tab, AW_HOME_URL, true); break;
+        case AW_TB_NEWTAB:   aw_tab_new(app, AW_HOME_URL); break;
+        case AW_TB_FIND:
+            app->show_find = !app->show_find;
+            app->find_focused = app->show_find;
+            if (app->show_find && app->find_query[0]) aw_find_update(app, true);
+            app->dirty = true;
+            break;
+        case AW_TB_ZOOMOUT:  aw_set_zoom(app, (app->zoom_pct ? app->zoom_pct : 100) - 10); break;
+        case AW_TB_ZOOMIN:   aw_set_zoom(app, (app->zoom_pct ? app->zoom_pct : 100) + 10); break;
+        case AW_TB_FAVS:
+            app->show_downloads = false;
+            app->show_bookmarks = !app->show_bookmarks;
+            app->dirty = true;
+            break;
+        case AW_TB_SAVE:     aw_save_current_page(app, NULL, 0, NULL); break;
+        case AW_TB_PRINT:    aw_print_current_page(app); break;
+        case AW_TB_DL:
+            app->show_bookmarks = false;
+            app->show_downloads = !app->show_downloads;
+            app->dirty = true;
+            break;
+        case AW_TB_DEVTOOLS:
+            app->show_devtools = !app->show_devtools;
+            aw_sync_win_menu(app);
+            app->dirty = true;
+            break;
+        case AW_TB_ABOUT:
+            app->show_about = !app->show_about;
+            app->dirty = true;
+            break;
+        default: break;
+    }
+    aw_sync_toolbar_state(app);
+}
+
 static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
     aw_tab_t *tab = &app->tabs[app->active_tab];
-    app->open_menu = -1;
     app->dirty = true;
     switch (m) {
         case 0: /* File */
@@ -1167,12 +1469,19 @@ static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
             break;
         case 1: /* Edit */
             if (item == 0) {
+                app->find_focused = false;
                 app->url_focused = true;
                 snprintf(app->url_edit, sizeof(app->url_edit), "%s", tab->url);
             } else if (item == 1) {
+                app->url_focused = false;
+                app->show_find = true;
+                app->find_focused = true;
+                if (app->find_query[0]) aw_find_update(app, true);
+            } else if (item == 2) {
+                app->find_focused = false;
                 app->url_focused = true;
                 app->url_edit[0] = 0;
-            } else if (item == 3) {
+            } else if (item == 4) {
                 aw_trim_memory(app, true);
                 aw_set_toast(app, "HTTP & Image cache cleared", 2500U);
             }
@@ -1182,12 +1491,20 @@ static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
             else if (item == 2) aw_set_zoom(app, (app->zoom_pct ? app->zoom_pct : 100) + 10);
             else if (item == 3) aw_set_zoom(app, (app->zoom_pct ? app->zoom_pct : 100) - 10);
             else if (item == 4) aw_set_zoom(app, 100);
-            else if (item == 6) app->show_devtools = !app->show_devtools;
-            else if (item == 7) { app->show_devtools = true; app->devtools_tab = 2; }
+            else if (item == 6) {
+                app->show_devtools = !app->show_devtools;
+                aw_sync_win_menu(app);
+            } else if (item == 7) {
+                app->show_devtools = true;
+                app->devtools_tab = 2;
+                aw_sync_win_menu(app);
+            }
             break;
         case 3: /* Favourites */
-            if (item == 0) aw_favourite_add(app, tab->title, tab->url);
-            else if (item == 1) {
+            if (item == 0) {
+                aw_favourite_toggle(app, tab->title, tab->url);
+                aw_sync_win_menu(app);
+            } else if (item == 1) {
                 app->show_downloads = false;
                 app->show_bookmarks = true;
             } else if (item >= 3 && item - 3 < app->bookmark_count) {
@@ -1198,6 +1515,7 @@ static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
             if (item >= 0 && item < AW_SEARCH_COUNT) {
                 app->search_engine = item;
                 aw_prefs_save(app);
+                aw_sync_win_menu(app);
                 char msg[64];
                 snprintf(msg, sizeof(msg), "Default search: %s", aw_search_engine_name(item));
                 aw_set_toast(app, msg, 2500U);
@@ -1214,14 +1532,38 @@ static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
             break;
         default: break;
     }
+    aw_sync_toolbar_state(app);
+}
+
+static void aw_scrollbar_geom(const aw_app_t *app, const aw_tab_t *tab,
+                              int *out_track_y, int *out_track_h, int *out_thumb_y, int *out_thumb_h) {
+    int vy0 = aw_viewport_top(app);
+    int vh = aw_view_h(app);
+    int track_y = vy0 + 2;
+    int track_h = vh - 4;
+    if (track_h < 20) track_h = 20;
+    int thumb_h = (tab->content_h > 0) ? (int)(((int64_t)track_h * (int64_t)vh) / (int64_t)tab->content_h) : track_h;
+    if (thumb_h < 22) thumb_h = 22;
+    if (thumb_h > track_h) thumb_h = track_h;
+    int max_s = (tab->content_h > vh) ? (tab->content_h - vh) : 0;
+    int sy = tab->scroll_y;
+    if (sy < 0) sy = 0;
+    if (sy > max_s) sy = max_s;
+    int thumb_y = track_y + (max_s > 0 ? (int)(((int64_t)(track_h - thumb_h) * (int64_t)sy) / (int64_t)max_s) : 0);
+    if (out_track_y) *out_track_y = track_y;
+    if (out_track_h) *out_track_h = track_h;
+    if (out_thumb_y) *out_thumb_y = thumb_y;
+    if (out_thumb_h) *out_thumb_h = thumb_h;
 }
 
 static void aw_handle_click(aw_app_t *app, int x, int y) {
     int W = app->win_w, H = app->win_h;
     aw_tab_t *tab = &app->tabs[app->active_tab];
+    int vy0 = aw_viewport_top(app);
     int dt_h = app->show_devtools ? AW_DEVTOOLS_H : 0;
     int sh_h = (app->download_count > 0) ? AW_SHELF_H : 0;
     int vy1 = H - dt_h - sh_h - AW_STATUS_H;
+    int vh = (vy1 > vy0) ? (vy1 - vy0) : 1;
 
     /* 1. About modal (topmost) */
     if (app->show_about) {
@@ -1230,42 +1572,19 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
         return;
     }
 
-    /* 2. Open top dropdown menu */
-    if (app->open_menu >= 0 && app->open_menu < AW_MENU_COUNT) {
-        int m = app->open_menu;
-        int cnt = aw_menu_item_count(app, m);
-        int mx = AW_MENU_X[m], my = AW_MENUBAR_H;
-        if (mx + AW_MENU_W_DROP > W - 4) mx = W - AW_MENU_W_DROP - 4;
-        int mh = cnt * AW_MENU_ROW_H + 8;
-        if (x >= mx && x < mx + AW_MENU_W_DROP && y >= my && y < my + mh) {
-            int item = (y - my - 4) / AW_MENU_ROW_H;
-            if (item >= 0 && item < cnt) {
-                char lbuf[96];
-                if (strcmp(aw_menu_item_label(app, m, item, lbuf, sizeof(lbuf)), "-") != 0) {
-                    aw_exec_menu_cmd(app, m, item);
-                } else {
-                    app->open_menu = -1;
-                    app->dirty = true;
-                }
-            }
-            return;
-        }
-        app->open_menu = -1;
-        app->dirty = true;
-        if (y >= AW_MENUBAR_H) return;
-    }
-
-    /* 3. Floating Favourites List Panel */
+    /* 2. Floating Favourites List Panel */
     if (app->show_bookmarks) {
-        int px = W - AW_FAV_PANEL_W - 10, py = AW_CHROME_TOP + 4;
+        int px = W - AW_FAV_PANEL_W - 10, py = vy0 + 4;
         int ph = 36 + (app->bookmark_count > 0 ? app->bookmark_count : 1) * AW_FAV_ROW_H + 8;
         if (ph > AW_FAV_PANEL_MAX_H) ph = AW_FAV_PANEL_MAX_H;
         if (x >= px && x < px + AW_FAV_PANEL_W && y >= py && y < py + ph) {
             if (y < py + 31) {
                 if (x >= px + AW_FAV_PANEL_W - 88 && x < px + AW_FAV_PANEL_W - 34) {
                     aw_favourite_add(app, tab->title, tab->url);
+                    aw_sync_win_menu(app);
                 } else if (x >= px + AW_FAV_PANEL_W - 28) {
                     app->show_bookmarks = false;
+                    aw_sync_toolbar_state(app);
                     app->dirty = true;
                 }
                 return;
@@ -1274,23 +1593,26 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
             if (row >= 0 && row < app->bookmark_count) {
                 if (x >= px + AW_FAV_PANEL_W - 28) {
                     aw_favourite_remove(app, row);
+                    aw_sync_win_menu(app);
                 } else {
                     char target[160];
                     snprintf(target, sizeof(target), "%s", app->bookmarks[row][1]);
                     app->show_bookmarks = false;
                     aw_navigate(app, tab, target, true);
+                    aw_sync_toolbar_state(app);
                 }
             }
             return;
         }
         app->show_bookmarks = false;
+        aw_sync_toolbar_state(app);
         app->dirty = true;
         return;
     }
 
-    /* 4. Floating Downloads List Panel */
+    /* 3. Floating Downloads List Panel */
     if (app->show_downloads) {
-        int px = W - AW_DL_PANEL_W - 10, py = AW_CHROME_TOP + 4;
+        int px = W - AW_DL_PANEL_W - 10, py = vy0 + 4;
         int rows = app->download_count > 0 ? app->download_count : 1;
         int ph = 36 + rows * AW_DL_ROW_H + 8;
         if (ph > AW_DL_PANEL_MAX_H) ph = AW_DL_PANEL_MAX_H;
@@ -1304,6 +1626,7 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
                     aw_set_toast(app, "Downloads list cleared", 2000U);
                 } else if (x >= px + AW_DL_PANEL_W - 28) {
                     app->show_downloads = false;
+                    aw_sync_toolbar_state(app);
                     app->dirty = true;
                 }
                 return;
@@ -1317,61 +1640,39 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
             return;
         }
         app->show_downloads = false;
+        aw_sync_toolbar_state(app);
         app->dirty = true;
         return;
     }
 
-    /* 5. Top Menu Bar */
-    if (y < AW_MENUBAR_H) {
-        for (int m = 0; m < AW_MENU_COUNT; m++) {
-            if (x >= AW_MENU_X[m] && x < AW_MENU_X[m] + AW_MENU_W[m]) {
-                app->open_menu = (app->open_menu == m) ? -1 : m;
-                app->dirty = true;
-                return;
-            }
-        }
-        return;
-    }
-
-    /* 6. Tab Strip */
-    if (y < AW_MENUBAR_H + AW_TABBAR_H) {
-        int tw = 156, tx = 6;
+    /* 4. Dynamic Tab Strip (y = 0 .. AW_TABBAR_H) */
+    if (y < AW_TABBAR_H) {
+        int tw = app->tab_count > 0 ? (W - 44) / app->tab_count : 176;
+        if (tw > 176) tw = 176;
+        if (tw < 68) tw = 68;
+        int tx = 6;
         for (int i = 0; i < app->tab_count; i++) {
             if (x >= tx && x < tx + tw - 4) {
                 if (x >= tx + tw - 24 && app->tab_count > 1) aw_tab_close(app, i);
                 else aw_tab_switch(app, i);
+                aw_sync_toolbar_state(app);
                 return;
             }
             tx += tw;
         }
-        if (x >= tx && x < tx + 28) aw_tab_new(app, AW_HOME_URL);
+        if (x >= tx && x < tx + 28) {
+            aw_tab_new(app, AW_HOME_URL);
+            aw_sync_toolbar_state(app);
+        }
         return;
     }
 
-    /* 7. Modern Icon Toolbar */
+    /* 5. Full-width Omnibox Bar (y = AW_TABBAR_H .. AW_CHROME_TOP) */
     if (y < AW_CHROME_TOP) {
-        app->url_focused = false;
+        app->find_focused = false;
         tab->focused_field = -1;
-        /* Left 4 nav icons: Back, Forward, Reload, Home */
-        for (int i = 0; i < 4; i++) {
-            int bx = AW_NAV_BTN_X(i);
-            if (x >= bx && x < bx + AW_TB_BTN_S && y >= AW_TB_BTN_Y && y < AW_TB_BTN_Y + AW_TB_BTN_S) {
-                if (i == 0 && tab->hist_pos > 1) {
-                    tab->hist_pos--;
-                    aw_navigate(app, tab, tab->history[tab->hist_pos - 1], false);
-                } else if (i == 1 && tab->hist_pos < tab->hist_len) {
-                    aw_navigate(app, tab, tab->history[tab->hist_pos++], false);
-                } else if (i == 2) {
-                    aw_navigate(app, tab, tab->url, false);
-                } else if (i == 3) {
-                    aw_navigate(app, tab, AW_HOME_URL, true);
-                }
-                return;
-            }
-        }
-        /* Center Omnibox */
-        int ux = AW_OMNI_X, uw = AW_OMNI_W(W);
-        if (x >= ux && x < ux + uw && y >= AW_TB_BTN_Y && y < AW_TB_BTN_Y + AW_TB_BTN_S) {
+        int ux = AW_OMNI_X, uw = AW_OMNI_W(W), uy = AW_OMNI_Y;
+        if (x >= ux && x < ux + uw && y >= uy && y < uy + AW_OMNI_H) {
             if (x < ux + 4 + AW_OMNI_PROTO_W) {
                 char msg[96];
                 snprintf(msg, sizeof(msg), "%s  (%s)",
@@ -1381,62 +1682,66 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
             } else if (x >= ux + AW_OMNI_ENG_OFF && x < ux + AW_OMNI_ENG_OFF + AW_OMNI_ENG_W) {
                 app->search_engine = (app->search_engine + 1) % AW_SEARCH_COUNT;
                 aw_prefs_save(app);
+                aw_sync_win_menu(app);
                 char msg[64];
                 snprintf(msg, sizeof(msg), "Default search: %s", aw_search_engine_name(app->search_engine));
                 aw_set_toast(app, msg, 2500U);
-            } else if (x >= ux + uw - AW_OMNI_STAR_W) {
+            } else if (x >= ux + uw - AW_OMNI_GO_W) {
+                const char *target = app->url_focused ? app->url_edit : tab->url;
+                app->url_focused = false;
+                aw_navigate_omnibox(app, tab, target);
+                aw_sync_toolbar_state(app);
+            } else if (x >= ux + uw - AW_OMNI_GO_W - AW_OMNI_STAR_W) {
                 aw_favourite_toggle(app, tab->title, tab->url);
+                aw_sync_win_menu(app);
             } else {
                 app->url_focused = true;
                 snprintf(app->url_edit, sizeof(app->url_edit), "%s", tab->url);
                 app->dirty = true;
             }
-            return;
-        }
-        /* Right 5 action icons: Favourites, Save, Print, Downloads, DevTools */
-        for (int i = 0; i < 5; i++) {
-            int bx = AW_ACT_BTN_X(W, i);
-            if (x >= bx && x < bx + AW_TB_BTN_S && y >= AW_TB_BTN_Y && y < AW_TB_BTN_Y + AW_TB_BTN_S) {
-                if (i == 0) {
-                    app->show_downloads = false;
-                    app->show_bookmarks = !app->show_bookmarks;
-                    app->dirty = true;
-                } else if (i == 1) {
-                    aw_save_current_page(app, NULL, 0, NULL);
-                } else if (i == 2) {
-                    aw_print_current_page(app);
-                } else if (i == 3) {
-                    app->show_bookmarks = false;
-                    app->show_downloads = !app->show_downloads;
-                    app->dirty = true;
-                } else {
-                    app->show_devtools = !app->show_devtools;
-                    app->dirty = true;
-                }
-                return;
-            }
         }
         return;
     }
 
-    /* 8. Bottom Status Bar */
+    /* 6. Find-in-Page Bar (y = AW_CHROME_TOP .. vy0) */
+    if (app->show_find && y < vy0) {
+        app->url_focused = false;
+        tab->focused_field = -1;
+        if (x >= W - 32) {
+            app->show_find = false;
+            app->find_focused = false;
+            aw_sync_toolbar_state(app);
+            app->dirty = true;
+        } else if (x >= W - 82 && x < W - 36) {
+            aw_find_step(app, 1);
+        } else if (x >= W - 130 && x < W - 86) {
+            aw_find_step(app, -1);
+        } else {
+            app->find_focused = true;
+            app->dirty = true;
+        }
+        return;
+    }
+
+    /* 7. Bottom Status Bar */
     if (y >= vy1 && y < vy1 + AW_STATUS_H) {
         return;
     }
 
-    /* 9. Downloads Shelf */
+    /* 8. Downloads Shelf */
     if (sh_h > 0 && y >= vy1 + AW_STATUS_H && y < vy1 + AW_STATUS_H + sh_h) {
         aw_download_entry_t *dl = &app->downloads[app->download_count - 1];
         if (x >= W - 160 && x < W - 92) amiga_wb_open_file(dl->full_path);
         else if (x >= W - 82) {
             app->show_bookmarks = false;
             app->show_downloads = !app->show_downloads;
+            aw_sync_toolbar_state(app);
             app->dirty = true;
         }
         return;
     }
 
-    /* 10. DevTools Drawer */
+    /* 9. DevTools Drawer */
     if (dt_h > 0 && y >= H - dt_h && y < H - dt_h + 24) {
         if (x >= 6 && x < 80) { app->devtools_tab = 0; app->dirty = true; }
         else if (x >= 84 && x < 158) { app->devtools_tab = 1; app->dirty = true; }
@@ -1448,8 +1753,33 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
         return;
     }
 
+    /* 10. Interactive Scrollbar Drag / Track Jump */
+    if (y >= vy0 && y < vy1 && tab->content_h > vh && x >= W - 12) {
+        int track_y, track_h, thumb_y, thumb_h;
+        aw_scrollbar_geom(app, tab, &track_y, &track_h, &thumb_y, &thumb_h);
+        int max_s = tab->content_h - vh;
+        if (y >= thumb_y && y < thumb_y + thumb_h) {
+            app->sb_dragging = true;
+            app->sb_drag_off = y - thumb_y;
+        } else {
+            int new_ty = y - thumb_h / 2;
+            int denom = track_h - thumb_h;
+            if (denom > 0) {
+                int ns = (int)(((int64_t)(new_ty - track_y) * (int64_t)max_s) / (int64_t)denom);
+                if (ns < 0) ns = 0;
+                if (ns > max_s) ns = max_s;
+                tab->scroll_y = ns;
+                app->sb_dragging = true;
+                app->sb_drag_off = thumb_h / 2;
+            }
+        }
+        app->dirty = true;
+        return;
+    }
+
     /* 11. Page Viewport */
-    int bi = aw_hit_test_box(tab, x, y - AW_CHROME_TOP);
+    app->find_focused = false;
+    int bi = aw_hit_test_box(tab, x, y - vy0);
     if (bi >= 0) {
         aw_layout_box_t *b = &tab->boxes[bi];
         if (b->flags & AW_BOX_IS_INPUT) {
@@ -1460,17 +1790,64 @@ static void aw_handle_click(aw_app_t *app, int x, int y) {
         } else if (b->flags & AW_BOX_IS_BUTTON) {
             app->url_focused = false;
             aw_submit_form(app, tab, b->img_idx);
+            aw_sync_toolbar_state(app);
             return;
         } else if ((b->flags & AW_BOX_IS_LINK) && b->href) {
             char full[AW_MAX_URL];
             aw_resolve_url(tab->url, b->href, full, sizeof(full));
             aw_navigate(app, tab, full, true);
+            aw_sync_toolbar_state(app);
             return;
         }
     }
     tab->focused_field = -1;
     app->url_focused = false;
     app->dirty = true;
+}
+
+static void aw_handle_mouse_move(aw_app_t *app, int x, int y) {
+    if (!app || app->tab_count <= 0) return;
+    aw_tab_t *tab = &app->tabs[app->active_tab];
+    int vy0 = aw_viewport_top(app);
+    int vh = aw_view_h(app);
+    int vy1 = vy0 + vh;
+
+    if (app->sb_dragging && tab->content_h > vh) {
+        int track_y, track_h, thumb_y, thumb_h;
+        aw_scrollbar_geom(app, tab, &track_y, &track_h, &thumb_y, &thumb_h);
+        int denom = track_h - thumb_h;
+        int max_s = tab->content_h - vh;
+        if (denom > 0) {
+            int ns = (int)(((int64_t)(y - app->sb_drag_off - track_y) * (int64_t)max_s) / (int64_t)denom);
+            if (ns < 0) ns = 0;
+            if (ns > max_s) ns = max_s;
+            if (ns != tab->scroll_y) {
+                tab->scroll_y = ns;
+                app->dirty = true;
+            }
+        }
+        return;
+    }
+
+    if (app->show_about || app->show_bookmarks || app->show_downloads || y < vy0 || y >= vy1) {
+        if (app->hover_url[0]) {
+            app->hover_url[0] = 0;
+            app->dirty = true;
+        }
+        return;
+    }
+    const char *href = aw_hit_test_link(tab, x, y - vy0);
+    if (href && href[0]) {
+        char full[sizeof(app->hover_url)];
+        aw_resolve_url(tab->url, href, full, sizeof(full));
+        if (strcmp(app->hover_url, full) != 0) {
+            snprintf(app->hover_url, sizeof(app->hover_url), "%s", full);
+            app->dirty = true;
+        }
+    } else if (app->hover_url[0]) {
+        app->hover_url[0] = 0;
+        app->dirty = true;
+    }
 }
 
 int main(int argc, char **argv) {
@@ -1491,8 +1868,9 @@ int main(int argc, char **argv) {
     app->win_w = AW_DEFAULT_W;
     app->win_h = AW_DEFAULT_H;
     app->wb_win = -1;
-    app->open_menu = -1;
     app->zoom_pct = 100;
+    app->find_box_idx = -1;
+    app->tb_state_mask = 0xFFFFFFFFU;
     app->running = true;
     app->dirty = true;
     app->use_http2 = false;
@@ -1560,7 +1938,7 @@ int main(int argc, char **argv) {
             snprintf(app->ready_marker, sizeof(app->ready_marker), "%s", argv[++i]);
         else if (strcmp(argv[i], "--hold-ms") == 0 && i + 1 < argc) app->hold_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--version") == 0) {
-            printf("AmigaWeb 2.0 (MC68060, app_struct=%lu B, tab_struct=%lu B)\n",
+            printf("AmigaWeb 2.1 (MC68060, toolbar.library v47.1, app_struct=%lu B, tab_struct=%lu B)\n",
                    (unsigned long)sizeof(aw_app_t), (unsigned long)sizeof(aw_tab_t));
             free(app);
             return 0;
@@ -1590,16 +1968,33 @@ int main(int argc, char **argv) {
         }
     }
 
-    app->wb_win = amiga_wb_win_open("AmigaWeb 2.0 (MC68060)", (unsigned long)app->win_w, (unsigned long)app->win_h, 0);
+    app->wb_win = amiga_wb_win_open("AmigaWeb 2.1 (MC68060)",
+                                    (unsigned long)app->win_w, (unsigned long)app->win_h,
+                                    AMIGA_WB_WIN_MENU);
     if (app->wb_win < 0) {
         fprintf(stderr, "[AMIGAWEB-ERR] amiga_wb_win_open failed (%d)\n", app->wb_win);
         fflush(stderr);
         aw_http_cache_clear(app);
         aw_img_cache_clear(app);
-        aw_render_shutdown();
         aw_net_shutdown();
         free(app);
         return 1;
+    }
+
+    /* Attach native toolbar.library v47.1 window menu bar & docked top icon toolbar */
+    aw_sync_win_menu(app);
+    aw_setup_toolbar(app);
+
+    /* Drain initial RESIZE emitted by toolbar.library chrome attach so fb matches exact GZZ canvas */
+    {
+        amiga_wb_event_t ev_boot;
+        for (int i = 0; i < 8; i++) {
+            if (amiga_wb_win_poll_event(app->wb_win, &ev_boot, 0) <= 0) break;
+            if (ev_boot.type == AMIGA_WB_EV_RESIZE && ev_boot.w >= 360 && ev_boot.h >= 240) {
+                app->win_w = (int)(ev_boot.w > 1280 ? 1280 : ev_boot.w);
+                app->win_h = (int)(ev_boot.h > 1024 ? 1024 : ev_boot.h);
+            }
+        }
     }
 
     app->fb = (uint32_t *)calloc((size_t)(app->win_w * app->win_h), sizeof(uint32_t));
@@ -1607,16 +2002,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[AMIGAWEB-ERR] fb alloc failed\n");
         fflush(stderr);
         amiga_wb_win_close(app->wb_win);
+        aw_http_cache_clear(app);
+        aw_img_cache_clear(app);
+        aw_net_shutdown();
         free(app);
         return 1;
     }
     /* Paint initial dark loading screen right away so window never looks blank/white */
     for (int i = 0; i < app->win_w * app->win_h; i++) app->fb[i] = 0xFF162032U;
     amiga_wb_win_blit(app->wb_win, app->fb, (unsigned long)app->win_w, (unsigned long)app->win_h);
-    {
-        amiga_wb_event_t ev_boot;
-        (void)amiga_wb_win_poll_event(app->wb_win, &ev_boot, 0);
-    }
 
     uint32_t t_init0 = g_monotonic_ms();
     aw_render_init();
@@ -1635,7 +2029,7 @@ int main(int argc, char **argv) {
     if (cli_save_page) aw_save_current_page(app, NULL, 0, NULL);
     if (cli_open_favs) app->show_bookmarks = true;
     if (cli_open_dls) app->show_downloads = true;
-    if (cli_open_menu >= 0) app->open_menu = cli_open_menu;
+    aw_sync_toolbar_state(app);
     if (dump_dom) aw_dom_dump(&app->tabs[app->active_tab]);
     if (app->mem_stats) aw_print_mem_stats(app);
     if (app->ready_marker[0]) {
@@ -1675,10 +2069,10 @@ int main(int argc, char **argv) {
                 } else if (strcasecmp(verb, "GETTITLE") == 0) {
                     snprintf(rres, sizeof(rres), "%s", rt->title);
                 } else if (strcasecmp(verb, "BACK") == 0) {
-                    if (rt->hist_pos > 1) { rt->hist_pos--; aw_navigate(app, rt, rt->history[rt->hist_pos - 1], false); }
+                    aw_nav_back(app, rt);
                     snprintf(rres, sizeof(rres), "OK");
                 } else if (strcasecmp(verb, "FORWARD") == 0) {
-                    if (rt->hist_pos < rt->hist_len) { aw_navigate(app, rt, rt->history[rt->hist_pos], false); rt->hist_pos++; }
+                    aw_nav_fwd(app, rt);
                     snprintf(rres, sizeof(rres), "OK");
                 } else if (strcasecmp(verb, "RELOAD") == 0) {
                     aw_navigate(app, rt, rt->url, false);
@@ -1689,6 +2083,20 @@ int main(int argc, char **argv) {
                 } else if (strcasecmp(verb, "CLOSETAB") == 0) {
                     aw_tab_close(app, app->active_tab);
                     snprintf(rres, sizeof(rres), "OK %d", app->tab_count);
+                } else if (strcasecmp(verb, "FIND") == 0) {
+                    snprintf(app->find_query, sizeof(app->find_query), "%s", rp);
+                    app->show_find = (rp[0] != '\0');
+                    app->find_focused = app->show_find;
+                    aw_find_update(app, true);
+                    snprintf(rres, sizeof(rres), "OK %d", app->find_matches);
+                } else if (strcasecmp(verb, "ZOOM") == 0) {
+                    int nz = rp[0] ? atoi(rp) : 100;
+                    aw_set_zoom(app, nz);
+                    snprintf(rres, sizeof(rres), "OK %d", app->zoom_pct);
+                } else if (strcasecmp(verb, "TOOLBAR") == 0 && rp[0]) {
+                    int tid = atoi(rp);
+                    (void)amiga_wb_win_chrome(app->wb_win, 5, (void *)0, (unsigned long)tid);
+                    snprintf(rres, sizeof(rres), "OK %d", tid);
                 } else if (strcasecmp(verb, "PRINT") == 0) {
                     aw_print_current_page(app);
                     snprintf(rres, sizeof(rres), "OK");
@@ -1703,16 +2111,17 @@ int main(int argc, char **argv) {
                              (unsigned long)ms.heap_used, (unsigned long)ms.img_cache_bytes,
                              (unsigned long)ms.http_cache_bytes);
                 } else if (strcasecmp(verb, "VERSION") == 0) {
-                    snprintf(rres, sizeof(rres), "AmigaWeb 2.0 (MC68060)");
+                    snprintf(rres, sizeof(rres), "AmigaWeb 2.1 (MC68060, toolbar.library v47.1)");
                 } else if (strcasecmp(verb, "QUIT") == 0) {
                     app->running = false;
                     snprintf(rres, sizeof(rres), "OK");
                 } else if (strcasecmp(verb, "HELP") == 0) {
-                    snprintf(rres, sizeof(rres), "OPENURL GETURL GETTITLE BACK FORWARD RELOAD NEWTAB CLOSETAB PRINT SAVE MEMORY VERSION QUIT HELP");
+                    snprintf(rres, sizeof(rres), "OPENURL GETURL GETTITLE BACK FORWARD RELOAD NEWTAB CLOSETAB FIND ZOOM TOOLBAR PRINT SAVE MEMORY VERSION QUIT HELP");
                 } else {
                     snprintf(rres, sizeof(rres), "ERR unknown command: %s", verb);
                     rrc = 10;
                 }
+                aw_sync_toolbar_state(app);
                 amiga_rexx_port_reply(rx_port, mid, rrc, rres);
                 app->dirty = true;
             }
@@ -1750,6 +2159,10 @@ int main(int argc, char **argv) {
                        at->http_ver[0] ? at->http_ver : "NONE",
                        at->is_tls ? 1 : 0);
                 fflush(stdout);
+                if (cli_open_menu >= 0) {
+                    (void)amiga_wb_win_chrome(app->wb_win, 6, NULL, (unsigned long)cli_open_menu);
+                    cli_open_menu = -1;
+                }
                 if (cli_print_page) {
                     cli_print_page = false;
                     aw_print_current_page(app);
@@ -1761,8 +2174,23 @@ int main(int argc, char **argv) {
         if (amiga_wb_win_poll_event(app->wb_win, &ev, 50) > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) {
                 app->running = false;
+            } else if (ev.type == AMIGA_WB_EV_RESIZE) {
+                if (ev.w >= 360 && ev.h >= 240) {
+                    (void)aw_ensure_fb(app, (int)ev.w, (int)ev.h);
+                }
+            } else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
+                aw_handle_toolbar_tile(app, (int)ev.code);
+            } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
+                int mn = (int)(ev.code & 0x1FU);
+                int it = (int)((ev.code >> 5) & 0x3FU);
+                aw_exec_menu_cmd(app, mn, it);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 aw_handle_click(app, ev.x, ev.y);
+            } else if (ev.type == AMIGA_WB_EV_MOUSE_UP) {
+                app->sb_dragging = false;
+                app->dirty = true;
+            } else if (ev.type == AMIGA_WB_EV_MOUSE_MOVE) {
+                aw_handle_mouse_move(app, ev.x, ev.y);
             } else if (ev.type == AMIGA_WB_EV_KEY && app->url_focused) {
                 size_t ul = strlen(app->url_edit);
                 if (ev.code == 27) {
@@ -1771,6 +2199,7 @@ int main(int argc, char **argv) {
                 } else if (ev.code == '\r' || ev.code == '\n') {
                     app->url_focused = false;
                     aw_navigate_omnibox(app, &app->tabs[app->active_tab], app->url_edit);
+                    aw_sync_toolbar_state(app);
                 } else if (ev.code == 8 || ev.code == 127) {
                     if (ul > 0) app->url_edit[ul - 1] = 0;
                     app->dirty = true;
@@ -1779,12 +2208,27 @@ int main(int argc, char **argv) {
                     app->url_edit[ul + 1] = 0;
                     app->dirty = true;
                 }
+            } else if (ev.type == AMIGA_WB_EV_KEY && app->find_focused && app->show_find) {
+                size_t fl = strlen(app->find_query);
+                if (ev.code == 27) {
+                    app->show_find = false;
+                    app->find_focused = false;
+                    aw_sync_toolbar_state(app);
+                    app->dirty = true;
+                } else if (ev.code == '\r' || ev.code == '\n') {
+                    aw_find_step(app, (ev.qual & 0x03U) ? -1 : 1);
+                } else if (ev.code == 8 || ev.code == 127) {
+                    if (fl > 0) app->find_query[fl - 1] = 0;
+                    aw_find_update(app, true);
+                } else if (ev.code >= 32 && ev.code < 127 && fl + 1 < sizeof(app->find_query)) {
+                    app->find_query[fl] = (char)ev.code;
+                    app->find_query[fl + 1] = 0;
+                    aw_find_update(app, true);
+                }
             } else if (ev.type == AMIGA_WB_EV_KEY && !app->url_focused) {
                 aw_tab_t *at = &app->tabs[app->active_tab];
                 bool ctrl = (ev.qual & 0x08U) != 0;
-                int vh = app->win_h - AW_CHROME_TOP - AW_STATUS_H
-                         - (app->show_devtools ? AW_DEVTOOLS_H : 0)
-                         - ((app->download_count > 0) ? AW_SHELF_H : 0);
+                int vh = aw_view_h(app);
                 int max_s = (at->content_h > vh) ? (at->content_h - vh) : 0;
 
                 if (ctrl && (ev.code == 0x14 || ev.code == 't' || ev.code == 'T')) {
@@ -1797,6 +2241,12 @@ int main(int argc, char **argv) {
                     aw_print_current_page(app);
                 } else if (ctrl && (ev.code == 0x04 || ev.code == 'd' || ev.code == 'D')) {
                     aw_favourite_toggle(app, at->title, at->url);
+                    aw_sync_win_menu(app);
+                } else if (ctrl && (ev.code == 0x06 || ev.code == 'f' || ev.code == 'F')) {
+                    app->show_find = true;
+                    app->find_focused = true;
+                    if (app->find_query[0]) aw_find_update(app, true);
+                    app->dirty = true;
                 } else if (ctrl && (ev.code == 0x0A || ev.code == 'j' || ev.code == 'J')) {
                     app->show_bookmarks = false;
                     app->show_downloads = !app->show_downloads;
@@ -1811,9 +2261,10 @@ int main(int argc, char **argv) {
                     app->running = false;
                 } else if (ev.code == 27) {
                     app->show_about = false;
-                    app->open_menu = -1;
                     app->show_bookmarks = false;
                     app->show_downloads = false;
+                    app->show_find = false;
+                    app->find_focused = false;
                     at->focused_field = -1;
                     app->dirty = true;
                 } else if (ev.code == '\t' && at->forms && at->form_count > 0) {
@@ -1860,16 +2311,15 @@ int main(int argc, char **argv) {
                     snprintf(app->url_edit, sizeof(app->url_edit), "%s", at->url);
                     app->dirty = true;
                 } else if (ev.code == 'b' || ev.code == 'B') {
-                    if (at->hist_pos > 1) { at->hist_pos--; aw_navigate(app, at, at->history[at->hist_pos - 1], false); }
+                    aw_nav_back(app, at);
                 } else if (ev.code == 'r' || ev.code == 'R') {
                     aw_navigate(app, at, at->url, false);
                 }
-            } else if (ev.type == AMIGA_WB_EV_RAWKEY && !app->url_focused) {
+                aw_sync_toolbar_state(app);
+            } else if (ev.type == AMIGA_WB_EV_RAWKEY && !app->url_focused && !app->find_focused) {
                 aw_tab_t *at = &app->tabs[app->active_tab];
                 if (at->focused_field < 0) {
-                    int vh = app->win_h - AW_CHROME_TOP - AW_STATUS_H
-                             - (app->show_devtools ? AW_DEVTOOLS_H : 0)
-                             - ((app->download_count > 0) ? AW_SHELF_H : 0);
+                    int vh = aw_view_h(app);
                     int max_s = (at->content_h > vh) ? (at->content_h - vh) : 0;
                     if (ev.code == 0x4C) { at->scroll_y = at->scroll_y > 60 ? at->scroll_y - 60 : 0; app->dirty = true; }
                     else if (ev.code == 0x4D) { if (at->scroll_y < max_s) { at->scroll_y += 60; if (at->scroll_y > max_s) at->scroll_y = max_s; app->dirty = true; } }

@@ -224,6 +224,44 @@ int arexx_wb_ext(const char *verb, const char *rest, char *res, size_t rsz) {
         k68_strcpy(res, rc == 0 ? "OK" : "ERR rename failed");
         return rc == 0 ? 0 : 10;
     }
+    if (k68_stricmp(verb, "MENUS") == 0) {
+        (void)wb_desktop_get_menu_summary(res, rsz);
+        return 0;
+    }
+    if (k68_stricmp(verb, "RELOADMENUS") == 0) {
+        int cnt = wb_desktop_reload_menus();
+        if (cnt < 0) { k68_strcpy(res, "ERR reload failed"); return 10; }
+        k68_snprintf(res, rsz, "OK MENUS=%d", cnt);
+        return 0;
+    }
+    if (k68_stricmp(verb, "RESETMENUS") == 0) {
+        int cnt = wb_desktop_reset_menus(TRUE);
+        if (cnt < 0) { k68_strcpy(res, "ERR reset failed"); return 10; }
+        k68_snprintf(res, rsz, "OK MENUS=%d", cnt);
+        return 0;
+    }
+    if (k68_stricmp(verb, "PICKMENU") == 0) {
+        char s1[16], s2[16], s3[16]; const char *r1 = rest, *r2 = NULL, *r3 = NULL;
+        rxs_split_cmd_pub(r1, s1, sizeof(s1), &r2);
+        if (!s1[0]) { k68_strcpy(res, "ERR usage: PICKMENU <m> <it> [sub]"); return 10; }
+        rxs_split_cmd_pub(r2 ? r2 : "", s2, sizeof(s2), &r3);
+        if (!s2[0]) { k68_strcpy(res, "ERR usage: PICKMENU <m> <it> [sub]"); return 10; }
+        char dmy[8]; const char *r4 = NULL;
+        rxs_split_cmd_pub(r3 ? r3 : "", s3, sizeof(s3), &r4);
+        (void)dmy; (void)r4;
+        int mi = k68_atoi(s1), ii = k68_atoi(s2), si = s3[0] ? k68_atoi(s3) : -1;
+        int rc = wb_desktop_trigger_menu(mi, ii, si);
+        if (rc != 0) { k68_strcpy(res, "ERR menu item not found"); return 10; }
+        k68_snprintf(res, rsz, "OK %d %d %d", mi, ii, si);
+        return 0;
+    }
+    if (k68_stricmp(verb, "SHOWMENU") == 0) {
+        int mi = rest[0] ? k68_atoi(rest) : -1;
+        int rc = wb_desktop_show_menu(mi);
+        if (rc != 0) { k68_strcpy(res, "ERR no menu strip"); return 10; }
+        k68_snprintf(res, rsz, "OK SHOW=%d", mi);
+        return 0;
+    }
     if (k68_stricmp(verb, "FAULT") == 0) {
         int code = k68_atoi(rest);
         k68_snprintf(res, rsz, "Error %d", code);

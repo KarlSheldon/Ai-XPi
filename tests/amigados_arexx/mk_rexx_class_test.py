@@ -210,17 +210,11 @@ _start:
     lea     44(%sp), %a1
     move.l  %a1, 20(%a0)            /* ape_Result */
     clr.l   24(%a0)                 /* ape_IO */
-    movea.l 24(%sp), %a1            /* obj */
-    movea.l -4(%a1), %a2            /* cl */
-    move.l  %a0, -(%sp)
-    move.l  %a1, -(%sp)
-    move.l  %a2, -(%sp)
-    movea.l 8(%a2), %a3             /* cl_Dispatcher.h_Entry */
-    movea.l %a2, %a0
-    movea.l %a1, %a1
-    lea     172(%sp), %a2
+    movea.l 24(%sp), %a2            /* a2 = obj (Amiga Hook ABI) */
+    movea.l -4(%a2), %a0            /* a0 = cl = OCLASS(obj) */
+    lea     160(%sp), %a1           /* a1 = msg (&apExecute) */
+    movea.l 8(%a0), %a3             /* cl_Dispatcher.h_Entry */
     jsr     (%a3)
-    lea     12(%sp), %sp
     tst.l   36(%sp)                 /* RC == 0 */
     beq.s   1f
     FAIL    0x1B

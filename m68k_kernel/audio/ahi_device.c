@@ -245,6 +245,7 @@ static void ahi_ensure_init(void) {
         { 0x001E0003UL, "IntelHDA:16 bit mono",          "intelhda", 16, 32, FALSE, FALSE, FALSE, TRUE  },
         { 0x001E0004UL, "IntelHDA:Fast 16 bit stereo",   "intelhda", 16, 16, TRUE,  FALSE, FALSE, TRUE  },
         { 0x001E0005UL, "IntelHDA:HiFi 32 bit stereo++", "intelhda", 32, 32, TRUE,  TRUE,  TRUE,  TRUE  },
+        { 0x00020001UL, "Paula:14 bit stereo++",         "paula",    14, 32, TRUE,  TRUE,  TRUE,  TRUE  },
         { 0x001F0001UL, "FileSave:HiFi 16 bit stereo WAV","filesave",16, 32, TRUE,  TRUE,  TRUE,  FALSE },
     };
     for (int i = 0; i < (int)(sizeof(defs) / sizeof(defs[0])); i++) {
@@ -347,6 +348,25 @@ static void ahi_gain_pair(Fixed vol, Fixed pan, int32_t *gl, int32_t *gr) {
 }
 
 /* ==================== Device-Level API (ahi.device) ==================== */
+#define AHI_UNIT_MAGIC 0x41484955U /* 'AHIU' */
+typedef struct {
+    struct Unit unit;
+    ULONG       magic;
+    ULONG       unit_num;
+} ahi_unit_t;
+static ahi_unit_t g_ahi_units[AHI_MAX_UNITS];
+
+static ULONG ahi_unit_from_ior(const struct IORequest *ior) {
+    if (!ior || !ior->io_Unit) return 0U;
+    uintptr_t p = (uintptr_t)ior->io_Unit;
+    if (p < 0x1000UL) return ((ULONG)p < AHI_MAX_UNITS) ? (ULONG)p : 0U;
+    const ahi_unit_t *au = (const ahi_unit_t *)ior->io_Unit;
+    if (au->magic == AHI_UNIT_MAGIC && au->unit_num < AHI_MAX_UNITS) {
+        return au->unit_num;
+    }
+    return 0U;
+}
+
 LONG ahi_dev_open(ULONG unit, struct IORequest *ior, ULONG flags) {
     (void)flags;
     ahi_ensure_init();
@@ -362,13 +382,30 @@ LONG ahi_dev_open(ULONG unit, struct IORequest *ior, ULONG flags) {
             return -1;
         }
     }
-    ior->io_Unit = (struct Unit *)(uintptr_t)(0xA4100000UL | (unit & 0xFFUL));
+    if (unit == AHI_NO_UNIT) {
+        ior->io_Unit = NULL;
+    } else {
+        ahi_unit_t *au = &g_ahi_units[unit];
+        au->unit.unit_MsgPort.mp_Node.ln_Type = NT_MSGPORT;
+        au->unit.unit_MsgPort.mp_Node.ln_Name = (char *)"ahi.unit";
+        au->unit.unit_OpenCnt++;
+        au->magic = AHI_UNIT_MAGIC;
+        au->unit_num = unit;
+        ior->io_Unit = &au->unit;
+    }
     ior->io_Error = 0;
     return 0;
 }
 
 void ahi_dev_close(struct IORequest *ior) {
-    if (ior) ior->io_Unit = NULL;
+    if (!ior) return;
+    if (ior->io_Unit) {
+        ahi_unit_t *au = (ahi_unit_t *)ior->io_Unit;
+        if (au >= &g_ahi_units[0] && au < &g_ahi_units[AHI_MAX_UNITS] && au->magic == AHI_UNIT_MAGIC) {
+            if (au->unit.unit_OpenCnt > 0U) au->unit.unit_OpenCnt--;
+        }
+    }
+    ior->io_Unit = NULL;
 }
 
 LONG ahi_dev_abort(struct IORequest *ior) {
@@ -383,7 +420,7 @@ LONG ahi_dev_dispatch(struct IORequest *ior) {
     struct IOStdReq *io = (struct IOStdReq *)ior;
     io->io_Actual = 0;
     ior->io_Error = 0;
-    ULONG unit = ((ULONG)(uintptr_t)ior->io_Unit) & 0xFFUL;
+    ULONG unit = ahi_unit_from_ior(ior);
     if (unit >= AHI_MAX_UNITS) unit = 0;
 
     switch (ior->io_Command) {
@@ -1128,8 +1165,24 @@ LONG AHIsub_GetAttr(ULONG attr, LONG arg, LONG def, struct TagItem *tags, struct
     }
 }
 LONG AHIsub_HardwareControl(ULONG attr, LONG arg, struct AHIAudioCtrlDrv *ctrl) {
-    (void)attr; (void)arg; (void)ctrl;
-    return 0;
+    if (!ctrl) return 0;
+    ahi_ctrl_priv_t *cp = (ahi_ctrl_priv_t *)ctrl;
+    switch (attr) {
+        case AHIC_OutputVolume:
+            cp->out_vol = (Fixed)arg;
+#ifdef PFS3_FREESTANDING
+            {
+                ULONG mv = (ULONG)(((arg < 0 ? 0 : (arg > 0x10000 ? 0x10000 : arg)) * 64) >> 16);
+                pv_w32(KPV_CHIPSET_BASE + KPV_CS_ARG0, mv);
+                pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 9U);
+            }
+#endif
+            return 1;
+        case AHIC_OutputVolume_Query:  return (LONG)cp->out_vol;
+        case AHIC_MonitorVolume:       cp->mon_vol = (Fixed)arg; return 1;
+        case AHIC_MonitorVolume_Query: return (LONG)cp->mon_vol;
+        default: return 0;
+    }
 }
 
 /* ==================== Prefs Persistence & UI Helpers ==================== */

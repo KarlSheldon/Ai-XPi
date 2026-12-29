@@ -12,3 +12,10 @@ _LVOFillRexxMsg         EQU     -162
 _LVOIsRexxMsg           EQU     -168
 _LVOLockRexxBase        EQU     -450
 _LVOUnlockRexxBase      EQU     -456
+_LVOCreateRexxHostPort  EQU     -480
+_LVODeleteRexxHostPort  EQU     -486
+_LVOGetRexxVarFromMsg   EQU     -492
+_LVOSetRexxVarFromMsg   EQU     -498
+_LVOLaunchRexxScript    EQU     -504
+_LVOFreeRexxMsg         EQU     -510
+_LVOGetRexxBufferFromMsg EQU    -516

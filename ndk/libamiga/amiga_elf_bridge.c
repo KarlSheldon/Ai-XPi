@@ -211,3 +211,105 @@ int amiga_mem_write(long pid, unsigned long addr, const void *src, unsigned long
     return (int)amiga_sys5(39, 2, (long)(uintptr_t)&req, 0, 0);
 }
 
+int amiga_gfx_scene_ctl(int subop, unsigned long a1, unsigned long a2, unsigned long a3) {
+    return (int)amiga_sys5(40, (long)subop, (long)a1, (long)a2, (long)a3);
+}
+
+int amiga_gfx_scr_open(const amiga_gfx_scr_open_t *req) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_OPEN, (unsigned long)(uintptr_t)req, 0, 0);
+}
+
+int amiga_gfx_scr_close(int handle) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_CLOSE, (unsigned long)handle, 0, 0);
+}
+
+int amiga_gfx_scr_depth(int handle, unsigned long flags) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_DEPTH, (unsigned long)handle, flags, 0);
+}
+
+int amiga_gfx_scr_move(int handle, int x, int y, unsigned long spos_flags) {
+    unsigned long xy = (((unsigned long)x & 0xFFFFUL) << 16) | ((unsigned long)y & 0xFFFFUL);
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_MOVE, (unsigned long)handle, xy, spos_flags);
+}
+
+int amiga_gfx_scr_set_palette(int handle, unsigned long start_pen, unsigned long count, const uint32_t *argb) {
+    amiga_gfx_scr_pal_t rq;
+    rq.handle = handle;
+    rq.start_pen = (uint16_t)start_pen;
+    rq.count = (uint16_t)count;
+    rq.argb_ptr = (uint32_t)(uintptr_t)argb;
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_SET_PALETTE, (unsigned long)(uintptr_t)&rq, 0, 0);
+}
+
+int amiga_gfx_scr_blit(int handle, int x, int y, unsigned long w, unsigned long h, int fmt, const void *src) {
+    amiga_gfx_scr_blit_t rq;
+    rq.handle = handle;
+    rq.x = (int16_t)x; rq.y = (int16_t)y;
+    rq.w = (uint16_t)w; rq.h = (uint16_t)h;
+    rq.fmt = (uint16_t)fmt; rq.pad = 0;
+    rq.src_ptr = (uint32_t)(uintptr_t)src;
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_BLIT_RECT, (unsigned long)(uintptr_t)&rq, 0, 0);
+}
+
+int amiga_gfx_scr_query_stack(amiga_gfx_scr_info_t *out, unsigned long max_screens) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_QUERY_STACK, (unsigned long)(uintptr_t)out, max_screens, 0);
+}
+
+int amiga_gfx_spr_alloc(const amiga_gfx_spr_alloc_t *req) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SPR_ALLOC, (unsigned long)(uintptr_t)req, 0, 0);
+}
+
+int amiga_gfx_spr_free(int slot) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SPR_FREE, (unsigned long)slot, 0, 0);
+}
+
+int amiga_gfx_spr_set_pixels(int slot, int fmt, const void *src, const uint32_t *pal16) {
+    amiga_gfx_spr_pixels_t rq;
+    rq.slot = slot;
+    rq.fmt = (uint16_t)fmt;
+    rq.has_pal = pal16 ? 1U : 0U;
+    rq.src_ptr = (uint32_t)(uintptr_t)src;
+    rq.pal16_ptr = (uint32_t)(uintptr_t)pal16;
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SPR_SET_PIXELS, (unsigned long)(uintptr_t)&rq, 0, 0);
+}
+
+int amiga_gfx_spr_move(const amiga_gfx_spr_move_t *req) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SPR_MOVE, (unsigned long)(uintptr_t)req, 0, 0);
+}
+
+int amiga_gfx_spr_show(int slot, int visible) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SPR_SHOW, (unsigned long)slot, (unsigned long)visible, 0);
+}
+
+unsigned long amiga_gfx_spr_collisions(int clear) {
+    return (unsigned long)amiga_gfx_scene_ctl(AMIGA_GFX_SPR_COLLISIONS, (unsigned long)clear, 0, 0);
+}
+
+int amiga_gfx_bob_create(const amiga_gfx_bob_create_t *req) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_BOB_CREATE, (unsigned long)(uintptr_t)req, 0, 0);
+}
+
+int amiga_gfx_bob_destroy(int handle) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_BOB_DESTROY, (unsigned long)handle, 0, 0);
+}
+
+int amiga_gfx_bob_set_pixels(int handle, const void *src) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_BOB_SET_PIXELS, (unsigned long)handle, (unsigned long)(uintptr_t)src, 0UL);
+}
+
+int amiga_gfx_bob_update(const amiga_gfx_bob_update_t *req) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_BOB_UPDATE, (unsigned long)(uintptr_t)req, 0, 0);
+}
+
+int amiga_gfx_bob_draw_all(int screen_handle) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_BOB_DRAW_ALL, (unsigned long)screen_handle, 0, 0);
+}
+
+unsigned long amiga_gfx_bob_collisions(void) {
+    return (unsigned long)amiga_gfx_scene_ctl(AMIGA_GFX_BOB_COLLISIONS, 0, 0, 0);
+}
+
+int amiga_wb_menu_ctl(int subop, int a, int b, int c) {
+    return (int)amiga_sys5(AMIGA_LVO_WB_MENU_CTL, (long)subop, (long)a, (long)b, (long)c);
+}
+

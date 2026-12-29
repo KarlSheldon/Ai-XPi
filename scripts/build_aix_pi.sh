@@ -65,6 +65,8 @@ COMMON_SRCS=(
     host_ukernel/drivers/gpu_hw_common.c
     host_ukernel/drivers/bluetooth.c
     host_ukernel/drivers/wpa2.c
+    host_ukernel/drivers/wifi_drivers.c
+    host_ukernel/drivers/mesa_x64_bridge.c
     host_ukernel/x64_app_host.c
     host_ukernel/ukernel_main.c
     cpu_m68060/core/cpu_060.c
@@ -72,6 +74,7 @@ COMMON_SRCS=(
     cpu_m68060/fpu/fline_060.c
     cpu_m68060/mmu/mmu_060.c
     cpu_m68060/jit/jit_x86_64.c
+    cpu_m68060/chipset/amiga_chipset_hle.c
     cpu_m68060/paravirt/pv_hmem.c
     cpu_m68060/paravirt/paravirt_bridge.c
 )
@@ -171,8 +174,13 @@ EOF
 PART1_LBA=2048
 PART1_SECS=131072        # 64 MiB FAT32
 PART2_LBA=133120
-PART2_SECS=1212416       # 592 MiB PFS3 (exact match to AmigaOS68k-AmigaDOS-USB.img p2)
-IMG_MB=660
+PART2_SECS="$(parted -sm "$SRC_USB_IMG" unit s print | awk -F: '$1==2{gsub(/s/,"",$4); print $4}')"
+if [[ -z "$PART2_SECS" || "$PART2_SECS" -le 0 ]]; then
+    echo "ERROR: Could not detect partition 2 size from $SRC_USB_IMG" >&2
+    exit 1
+fi
+IMG_MB=$(( (PART2_LBA + PART2_SECS + 4096 + 2047) / 2048 ))
+echo "  Source AmigaSys p2: $((PART2_SECS / 2048)) MiB ($PART2_SECS sectors) -> SD image ${IMG_MB} MiB"
 
 FAT_IMG="$OUT_DIR/boot_fat32.img"
 truncate -s "$((PART1_SECS * 512))" "$FAT_IMG"

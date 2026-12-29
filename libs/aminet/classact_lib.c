@@ -38,6 +38,8 @@ static struct Library *g_radiobtn = NULL;
 struct Library *ca_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 41;
+    lib->lib_Revision = 2;
     g_intbase  = am_OpenLibrary("intuition.library", 39);
     g_chooser  = am_OpenLibrary("gadgets/chooser.gadget", 0);
     g_clicktab = am_OpenLibrary("gadgets/clicktab.gadget", 0);

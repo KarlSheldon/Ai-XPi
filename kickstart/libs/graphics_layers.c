@@ -578,6 +578,11 @@ struct BitMap *gfx_get_screen_bm(void) {
     return &g_scr_bm;
 }
 
+struct ColorMap *gfx_get_global_cm(void) {
+    if (!g_global_cm) g_global_cm = GetColorMap(256);
+    return g_global_cm;
+}
+
 const ULONG *gfx_get_screen_pixels(ULONG *out_w, ULONG *out_h) {
     if (!g_scr_bm.bm_ARGB) gfx_init_compositor();
     if (out_w) *out_w = g_scr_w;
@@ -924,6 +929,18 @@ void Draw(struct RastPort *rp, LONG x, LONG y) {
 
 void gfx_fill_rect_argb(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, ULONG argb) {
     if (!rp || w <= 0 || h <= 0) return;
+    if (rp->BitMap && !bm_is_rtg(rp->BitMap)) {
+        LONG ox = rp->OriginX, oy = rp->OriginY;
+        ULONG pen = argb_to_pen(rp, argb);
+        LONG x0 = x + ox, y0 = y + oy;
+        LONG x1 = x0 + w, y1 = y0 + h;
+        for (LONG py = y0; py < y1; py++) {
+            for (LONG px = x0; px < x1; px++) {
+                bm_planar_write_pen(rp->BitMap, px, py, pen, rp->DrawMode);
+            }
+        }
+        return;
+    }
     LONG x0 = x + rp->OriginX, y0 = y + rp->OriginY;
     LONG x1 = x0 + w, y1 = y0 + h;
     if (!clip_rect(rp, &x0, &y0, &x1, &y1)) return;
@@ -1978,7 +1995,13 @@ struct Layer_Info *NewLayerInfo(void) {
     return li;
 }
 void DisposeLayerInfo(struct Layer_Info *li) {
+    ULONG a = (ULONG)(uintptr_t)li;
     if (!li) return;
+#ifdef PFS3_FREESTANDING
+    if (a >= 0x00E00000U && a < 0x01000000U) return;
+#else
+    (void)a;
+#endif
     while (li->top_layer) DeleteLayer(0, li->top_layer);
     wb_free(li);
 }
@@ -2078,6 +2101,8 @@ static struct Layer *create_layer_common(struct Layer_Info *li, struct BitMap *b
     if (!l) return NULL;
     l->bounds.MinX = (WORD)x0; l->bounds.MinY = (WORD)y0;
     l->bounds.MaxX = (WORD)x1; l->bounds.MaxY = (WORD)y1;
+    l->Width = (WORD)(x1 - x0 + 1);
+    l->Height = (WORD)(y1 - y0 + 1);
     l->Flags = (UWORD)flags;
     l->LayerInfo = li;
     l->rp = (struct RastPort *)wb_zalloc(sizeof(struct RastPort));
@@ -2158,6 +2183,8 @@ BOOL SizeLayer(LONG dummy, struct Layer *l, LONG dx, LONG dy) {
     (void)dummy; if (!l) return FALSE;
     l->bounds.MaxX = (WORD)(l->bounds.MaxX + dx);
     l->bounds.MaxY = (WORD)(l->bounds.MaxY + dy);
+    l->Width = (WORD)(l->bounds.MaxX - l->bounds.MinX + 1);
+    l->Height = (WORD)(l->bounds.MaxY - l->bounds.MinY + 1);
     Layer_RebuildClipRects(l->LayerInfo);
     return TRUE;
 }
@@ -2167,6 +2194,8 @@ BOOL MoveSizeLayer(struct Layer *l, LONG dx, LONG dy, LONG dw, LONG dh) {
     l->bounds.MinY = (WORD)(l->bounds.MinY + dy);
     l->bounds.MaxX = (WORD)(l->bounds.MaxX + dx + dw);
     l->bounds.MaxY = (WORD)(l->bounds.MaxY + dy + dh);
+    l->Width = (WORD)(l->bounds.MaxX - l->bounds.MinX + 1);
+    l->Height = (WORD)(l->bounds.MaxY - l->bounds.MinY + 1);
     Layer_RebuildClipRects(l->LayerInfo);
     return TRUE;
 }
@@ -2654,6 +2683,7 @@ BOOL ClearRectRegion(struct Region *region, const struct Rectangle *rect) {
 }
 
 /* ==================== OCS/ECS $00DFF000 Software Blitter Engine ==================== */
+#ifndef PFS3_FREESTANDING
 static inline uint16_t blt_r16(volatile const UBYTE *regs, uint32_t off) {
     return (uint16_t)(((uint16_t)regs[off] << 8) | (uint16_t)regs[off + 1U]);
 }
@@ -2940,6 +2970,18 @@ int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
     g_blt_zero = (all_zero != 0U) ? TRUE : FALSE;
     return 1;
 }
+#else
+BOOL gfx_hw_blt_zero_flag(void) {
+    return ((*(volatile UWORD *)(uintptr_t)0x00DFF002U) & 0x2000U) != 0U;
+}
+int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base) {
+    (void)ptr_base;
+    if (!regs) return 0;
+    /* Host HLE Blitter executes synchronously on BLTSIZE/BLTSIZH write; sync via DMACONR read */
+    (void)*(volatile UWORD *)(uintptr_t)0x00DFF002U;
+    return 1;
+}
+#endif
 
 void gfx_flush_hw_blitter(void) {
 #ifdef PFS3_FREESTANDING
@@ -3279,4 +3321,11 @@ BOOL SetLayerInfoBounds(struct Layer_Info *li, const struct Rectangle *bounds) {
     (void)li; (void)bounds;
     return TRUE;
 }
+
+#ifdef __m68k__
+_Static_assert(offsetof(struct Layer, LayerInfo) == 68, "NDK Layer.LayerInfo");
+_Static_assert(offsetof(struct Layer, BackFill) == 118, "NDK Layer.BackFill");
+_Static_assert(offsetof(struct Layer, ClipRegion) == 126, "NDK Layer.ClipRegion");
+_Static_assert(offsetof(struct Layer, DamageList) == 156, "NDK Layer.DamageList");
+#endif
 

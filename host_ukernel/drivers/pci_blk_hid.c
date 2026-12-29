@@ -73,6 +73,9 @@ static void pci_probe_func(uint8_t bus, uint8_t dev, uint8_t func) {
     d->irq_pin  = (uint8_t)((intr >> 8) & 0xFF);
 
     if (d->header_type == 0) {
+        uint32_t sub = pci_cfg_read32(bus, dev, func, 0x2C);
+        d->subsys_vendor_id = (uint16_t)(sub & 0xFFFFU);
+        d->subsys_id        = (uint16_t)(sub >> 16);
         for (int b = 0; b < 6; b++) {
             uint16_t off = (uint16_t)(0x10 + b * 4);
             uint32_t bar = pci_cfg_read32(bus, dev, func, off);
@@ -225,6 +228,12 @@ void uk_midi_poll(void) {
 static const uk_scanner_ops_t *g_scanner_ops = NULL;
 void uk_scanner_register(const uk_scanner_ops_t *ops) { g_scanner_ops = ops; }
 const uk_scanner_ops_t *uk_scanner_get(void) { return g_scanner_ops; }
+static const uk_usb_serial_ops_t *g_usb_serial_ops = NULL;
+void uk_usb_serial_register(const uk_usb_serial_ops_t *ops) { g_usb_serial_ops = ops; }
+const uk_usb_serial_ops_t *uk_usb_serial_get(void) { return g_usb_serial_ops; }
+void uk_usb_serial_poll(void) {
+    if (g_usb_serial_ops && g_usb_serial_ops->poll) g_usb_serial_ops->poll();
+}
 static const uk_x64_ops_t *g_x64_ops = NULL;
 void uk_x64_register(const uk_x64_ops_t *ops) { g_x64_ops = ops; }
 const uk_x64_ops_t *uk_x64_get(void) { return g_x64_ops; }

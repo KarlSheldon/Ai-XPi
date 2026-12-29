@@ -548,7 +548,17 @@ static void rtg_put_px(struct BitMap *bm, struct Layer *layer, LONG x, LONG y, U
 }
 
 static ULONG rtg_get_px(const struct BitMap *bm, LONG x, LONG y) {
-    if (!bm || !bm->bm_ARGB) return 0;
+    if (!bm) return 0;
+    if (!bm->bm_ARGB) {
+        if (!bm->Planes[0] || x < 0 || y < 0 || x >= (LONG)(bm->BytesPerRow * 8U) || y >= (LONG)bm->Rows) return 0;
+        ULONG bo = (ULONG)y * bm->BytesPerRow + ((ULONG)x >> 3);
+        UBYTE mk = (UBYTE)(0x80U >> (x & 7));
+        ULONG pen = 0U;
+        for (UBYTE p = 0; p < bm->Depth && p < 8; p++) {
+            if (bm->Planes[p] && (bm->Planes[p][bo] & mk)) pen |= (1UL << p);
+        }
+        return rtg_clut_pen_to_argb((UBYTE)pen, NULL);
+    }
     if (x < 0 || y < 0 || x >= (LONG)bm->bm_Width || y >= (LONG)bm->bm_Height) return 0;
     return bm->bm_ARGB[(ULONG)y * bm->bm_Stride + (ULONG)x];
 }
@@ -761,7 +771,7 @@ ULONG CGX_ReadPixelArray(APTR destRect, UWORD destX, UWORD destY, UWORD destMod,
                          UWORD sizeX, UWORD sizeY, UBYTE destFormat) {
     LONG ox = 0, oy = 0;
     struct BitMap *bm = rtg_resolve_rp(rp, &ox, &oy, NULL, NULL);
-    if (!destRect || !bm || !bm->bm_ARGB || sizeX == 0 || sizeY == 0) return 0;
+    if (!destRect || !bm || (!bm->bm_ARGB && !bm->Planes[0]) || sizeX == 0 || sizeY == 0) return 0;
     UBYTE bpp = rtg_rectfmt_bpp(destFormat);
     UBYTE *base = (UBYTE *)destRect;
     for (UWORD y = 0; y < sizeY; y++) {
@@ -1184,6 +1194,9 @@ ULONG P96_GetModeIDAttr(ULONG displayID, ULONG attr) {
 APTR P96_OpenScreenTagList(const struct TagItem *tags) {
     rtg_ensure_tables();
     rtg_seed_picasso_modes();
+#ifdef PFS3_FREESTANDING
+    pv_w32(KPV_CHIPSET_BASE + KPV_CS_CTL, pv_r32(KPV_CHIPSET_BASE + KPV_CS_CTL) & ~1U);
+#endif
     if (!g_p96_scrs) return NULL;
     int slot = -1;
     for (int i = 0; i < RTG_MAX_SCREENS; i++) {
@@ -1297,7 +1310,7 @@ void P96_ReadPixelArray(struct RenderInfo *ri, UWORD destX, UWORD destY,
                         UWORD sizeX, UWORD sizeY) {
     LONG ox = 0, oy = 0;
     struct BitMap *bm = rtg_resolve_rp(rp, &ox, &oy, NULL, NULL);
-    if (!ri || !ri->Memory || !bm || !bm->bm_ARGB || !sizeX || !sizeY) return;
+    if (!ri || !ri->Memory || !bm || (!bm->bm_ARGB && !bm->Planes[0]) || !sizeX || !sizeY) return;
     UBYTE bpp = rtg_rgbfb_bpp(ri->RGBFormat);
     UBYTE *base = (UBYTE *)ri->Memory;
     ULONG bpr = (ULONG)(ri->BytesPerRow > 0 ? ri->BytesPerRow : (WORD)(sizeX * bpp));

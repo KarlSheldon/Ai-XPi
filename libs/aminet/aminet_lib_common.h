@@ -124,6 +124,22 @@ void *memcpy(void *dst, const void *src, unsigned long n) {
     while (n--) *d++ = *s++;
     return dst;
 }
+static inline void *am_memmove(void *dst, const void *src, unsigned long n) {
+    unsigned char *d = (unsigned char *)dst;
+    const unsigned char *s = (const unsigned char *)src;
+    if (d == s || !n) return dst;
+    if (d < s) { while (n--) *d++ = *s++; }
+    else { d += n; s += n; while (n--) *--d = *--s; }
+    return dst;
+}
+static inline int am_memcmp(const void *a, const void *b, unsigned long n) {
+    const unsigned char *pa = (const unsigned char *)a;
+    const unsigned char *pb = (const unsigned char *)b;
+    for (unsigned long i = 0; i < n; i++) {
+        if (pa[i] != pb[i]) return (int)pa[i] - (int)pb[i];
+    }
+    return 0;
+}
 static inline unsigned long am_strlen(const char *s) {
     unsigned long n = 0;
     if (!s) return 0;
@@ -395,11 +411,11 @@ extern void _##prefix##_close_entry(void); \
 extern void _##prefix##_expunge_entry(void); \
 extern void _##prefix##_extfunc_entry(void);
 
-#define AMINET_LIB_ROMTAG(prefix, lib_name, lib_id, lib_ver) \
+#define AMINET_LIB_ROMTAG_EX(prefix, lib_name, lib_id, lib_ver, base_sz) \
 static const char g_##prefix##_name[] __attribute__((section(".rodata"))) = lib_name; \
 static const char g_##prefix##_id[]   __attribute__((section(".rodata"))) = lib_id; \
 static const ULONG g_##prefix##_autoinit[4] __attribute__((used, section(".text.romtag"))) = { \
-    sizeof(struct Library), \
+    (ULONG)(base_sz), \
     (ULONG)g_##prefix##_functable, \
     0UL, \
     (ULONG)_##prefix##_init_entry \
@@ -416,6 +432,9 @@ static const struct Resident g_##prefix##_romtag __attribute__((used, section(".
     (STRPTR)g_##prefix##_id, \
     (APTR)g_##prefix##_autoinit \
 };
+
+#define AMINET_LIB_ROMTAG(prefix, lib_name, lib_id, lib_ver) \
+    AMINET_LIB_ROMTAG_EX(prefix, lib_name, lib_id, lib_ver, sizeof(struct Library))
 
 /* Helpers for defining Amiga register-ABI LVO wrappers cleanly */
 #define LVO_FN1(sname, cfn, r1) \
@@ -453,6 +472,24 @@ static const struct Resident g_##prefix##_romtag __attribute__((used, section(".
     __asm__(".section .text, \"ax\", @progbits\n.global " #sname "\n" #sname ":\n" \
             "movem.l %d2-%d7/%a2-%a6,-(%sp)\n" \
             "move.l " r6 ",-(%sp)\nmove.l " r5 ",-(%sp)\nmove.l " r4 ",-(%sp)\nmove.l " r3 ",-(%sp)\nmove.l " r2 ",-(%sp)\nmove.l " r1 ",-(%sp)\njsr " #cfn "\nlea 24(%sp),%sp\n" \
+            "movem.l (%sp)+,%d2-%d7/%a2-%a6\nrts\n");
+#define LVO_FN7(sname, cfn, r1, r2, r3, r4, r5, r6, r7) \
+    extern void sname(void); \
+    __asm__(".section .text, \"ax\", @progbits\n.global " #sname "\n" #sname ":\n" \
+            "movem.l %d2-%d7/%a2-%a6,-(%sp)\n" \
+            "move.l " r7 ",-(%sp)\nmove.l " r6 ",-(%sp)\nmove.l " r5 ",-(%sp)\nmove.l " r4 ",-(%sp)\nmove.l " r3 ",-(%sp)\nmove.l " r2 ",-(%sp)\nmove.l " r1 ",-(%sp)\njsr " #cfn "\nlea 28(%sp),%sp\n" \
+            "movem.l (%sp)+,%d2-%d7/%a2-%a6\nrts\n");
+#define LVO_FN8(sname, cfn, r1, r2, r3, r4, r5, r6, r7, r8) \
+    extern void sname(void); \
+    __asm__(".section .text, \"ax\", @progbits\n.global " #sname "\n" #sname ":\n" \
+            "movem.l %d2-%d7/%a2-%a6,-(%sp)\n" \
+            "move.l " r8 ",-(%sp)\nmove.l " r7 ",-(%sp)\nmove.l " r6 ",-(%sp)\nmove.l " r5 ",-(%sp)\nmove.l " r4 ",-(%sp)\nmove.l " r3 ",-(%sp)\nmove.l " r2 ",-(%sp)\nmove.l " r1 ",-(%sp)\njsr " #cfn "\nlea 32(%sp),%sp\n" \
+            "movem.l (%sp)+,%d2-%d7/%a2-%a6\nrts\n");
+#define LVO_FN9(sname, cfn, r1, r2, r3, r4, r5, r6, r7, r8, r9) \
+    extern void sname(void); \
+    __asm__(".section .text, \"ax\", @progbits\n.global " #sname "\n" #sname ":\n" \
+            "movem.l %d2-%d7/%a2-%a6,-(%sp)\n" \
+            "move.l " r9 ",-(%sp)\nmove.l " r8 ",-(%sp)\nmove.l " r7 ",-(%sp)\nmove.l " r6 ",-(%sp)\nmove.l " r5 ",-(%sp)\nmove.l " r4 ",-(%sp)\nmove.l " r3 ",-(%sp)\nmove.l " r2 ",-(%sp)\nmove.l " r1 ",-(%sp)\njsr " #cfn "\nlea 36(%sp),%sp\n" \
             "movem.l (%sp)+,%d2-%d7/%a2-%a6\nrts\n");
 #define LVO_FN0(sname, cfn) \
     extern void sname(void); \

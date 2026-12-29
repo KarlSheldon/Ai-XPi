@@ -137,7 +137,22 @@ def main():
         run_cmd(p, "Delete RAM:dtest/one.txt", ["protected from deletion"], prompt="1.SYS:>")
         run_cmd(p, "List RAM:dtest/one.txt", [": MyNote", "20-Dec-26"], prompt="1.SYS:>")
         run_cmd(p, 'List RAM:dtest ALL LFORMAT="%N|%A|%C"', ["one.txt|", "MyNote", "two.doc|"], prompt="1.SYS:>")
-        run_cmd(p, "Dir RAM:dtest ALL", ["one.txt", "two.doc"], prompt="1.SYS:>")
+        run_cmd(p, "Dir ?", ["DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S,WIDE/S"], prompt="1.SYS:>")
+        run_cmd(p, "Dir ROOT:", ["DH0 (dir)", "RAM (dir)", "SYS (dir)"], expect_not=["Disk.info", "Startup-Sequence"], prompt="1.SYS:>")
+        run_cmd(p, "Dir ROOT:RAM", ["dtest (dir)"], prompt="1.SYS:>")
+        run_cmd(p, "Dir S:Startup-Sequence", ["Startup-Sequence"], prompt="1.SYS:>")
+        run_cmd(p, "Dir SYS:C", ["Which", "Why"], prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:dtest/sub/sub.txt nested", prompt="1.SYS:>")
+        run_cmd(p, "Dir RAM:dtest ALL", ["sub (dir)", "one.txt", "two.doc", "sub.txt"], prompt="1.SYS:>")
+        run_cmd(p, "Dir RAM:dtest/#?.txt ALL", ["one.txt", "sub.txt"], expect_not=["two.doc"], prompt="1.SYS:>")
+        run_cmd(p, "Dir RAM:dtest DIRS", ["sub (dir)"], expect_not=["one.txt"], prompt="1.SYS:>")
+        run_cmd(p, "Dir RAM:dtest OPT D", ["sub (dir)"], expect_not=["one.txt"], prompt="1.SYS:>")
+        run_cmd(p, "Dir RAM:dtest FILES", ["one.txt"], expect_not=["sub (dir)"], prompt="1.SYS:>")
+        run_cmd(p, "Dir RAM:dtest OPT F", ["one.txt"], expect_not=["sub (dir)"], prompt="1.SYS:>")
+        run_cmd(p, "Dir RAM:dtest /W", ["[sub]", "one.txt"], prompt="1.SYS:>")
+        run_cmd(p, "LS RAM:dtest", ["sub (dir)", "one.txt"], prompt="1.SYS:>")
+        run_cmd(p, "Dir RAM:NoSuchDir999", ["Could not get information", "object not found"], prompt="1.SYS:>")
+        run_cmd(p, "Echo DR=$RC", ["DR=10"], prompt="1.SYS:>")
         run_cmd(p, "Copy RAM:dtest RAM:dcopy ALL CLONE QUIET", prompt="1.SYS:>")
         run_cmd(p, "List RAM:dcopy/#?.txt", ["one.txt", ": MyNote"], prompt="1.SYS:>")
         run_cmd(p, "Rename RAM:dcopy/one.txt RAM:dcopy/renamed.txt", prompt="1.SYS:>")
@@ -317,6 +332,165 @@ def main():
         run_cmd(p, "DPat Echo RAM:mp/a/#?", ["b"], prompt="1.SYS:>")
         run_cmd(p, "PCD RAM:mp/a/b", prompt="1.RAM:mp/a/b>")
         run_cmd(p, "PCD", prompt="1.SYS:>")
+
+        # 10. Full AmigaDOS 3.1/3.2 Audit Regression Suite
+        print("\n=== [10] Full AmigaDOS 3.1/3.2 Audit Regression Suite ===")
+        # ReadArgs: quoted keywords stay literal; bad /N returns RC=10
+        run_cmd(p, 'Echo "ALL" "TO"', ["ALL TO"], prompt="1.SYS:>")
+        run_cmd(p, "Wait abc", prompt="1.SYS:>")
+        run_cmd(p, "Echo W_RC=$RC", ["W_RC=10"], prompt="1.SYS:>")
+
+        # Alias query without overwriting + UnAlias no-args clear
+        run_cmd(p, "Alias myal Echo ALIAS_OK", prompt="1.SYS:>")
+        run_cmd(p, "Alias myal", ["Echo ALIAS_OK"], prompt="1.SYS:>")
+        run_cmd(p, "UnAlias", prompt="1.SYS:>")
+        run_cmd(p, "Alias", expect_not=["myal"], prompt="1.SYS:>")
+
+        # Assign multi-target REMOVE, DH0: EXISTS, VOLS DIRS
+        run_cmd(p, "Assign T1: RAM:mp", prompt="1.SYS:>")
+        run_cmd(p, "Assign T1: RAM: ADD", prompt="1.SYS:>")
+        run_cmd(p, "Assign T1: RAM: REMOVE", prompt="1.SYS:>")
+        run_cmd(p, "Assign T1: LIST", ["/ram/mp"], prompt="1.SYS:>")
+        run_cmd(p, "Assign T1: REMOVE", prompt="1.SYS:>")
+        run_cmd(p, "Assign DH0: EXISTS", prompt="1.SYS:>")
+        run_cmd(p, "Echo A_RC=$RC", ["A_RC=0"], prompt="1.SYS:>")
+        run_cmd(p, "Assign VOLS DIRS", ["Volumes:", "Directories:"], prompt="1.SYS:>")
+
+        # List: SORT=DATE, SORT=REVERSE,NAME, wildcard+ALL, symlink ->, missing RC=10, LFORMAT width
+        run_cmd(p, "MakeDir RAM:ldir", prompt="1.SYS:>")
+        run_cmd(p, "MakeDir RAM:ldir/sub", prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:ldir/alpha.txt one", prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:ldir/zeta.txt two2", prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:ldir/sub/deep.txt three", prompt="1.SYS:>")
+        run_cmd(p, "List RAM:ldir SORT=DATE", ["alpha.txt", "zeta.txt"], expect_not=["<Link>"], prompt="1.SYS:>")
+        run_cmd(p, "List RAM:ldir SORT=REVERSE,NAME", ["zeta.txt", "alpha.txt"], prompt="1.SYS:>")
+        run_cmd(p, "List RAM:ldir/#?.txt ALL", ["alpha.txt", "deep.txt"], prompt="1.SYS:>")
+        run_cmd(p, "MakeLink RAM:sl.txt RAM:a.txt SOFT", prompt="1.SYS:>")
+        run_cmd(p, "List RAM:sl.txt", ["->", "a.txt"], prompt="1.SYS:>")
+        run_cmd(p, "List RAM:no_such_dir_xyz", prompt="1.SYS:>")
+        run_cmd(p, "Echo L_RC=$RC", ["L_RC=10"], prompt="1.SYS:>")
+        run_cmd(p, 'List RAM:ldir/zeta.txt LFORMAT="%-8N|%4L"', ["zeta.txt|"], prompt="1.SYS:>")
+
+        # Copy self-copy RC=10, UPDATE, wildcard+ALL
+        run_cmd(p, "Copy RAM:a.txt RAM:a.txt", prompt="1.SYS:>")
+        run_cmd(p, "Echo CS_RC=$RC", ["CS_RC=10"], prompt="1.SYS:>")
+        run_cmd(p, "MakeDir RAM:cdst", prompt="1.SYS:>")
+        run_cmd(p, "Copy RAM:ldir/#?.txt RAM:cdst ALL QUIET", prompt="1.SYS:>")
+        run_cmd(p, "List RAM:cdst ALL", ["alpha.txt", "deep.txt"], prompt="1.SYS:>")
+        run_cmd(p, "Copy RAM:ldir/alpha.txt RAM:cdst/alpha.txt UPDATE QUIET", prompt="1.SYS:>")
+        run_cmd(p, "Echo CU_RC=$RC", ["CU_RC=0"], prompt="1.SYS:>")
+
+        # Rename wildcard & multi-file to non-dir RC=10
+        run_cmd(p, "MakeDir RAM:rdir", prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:rdir/r1.txt 1", prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:rdir/r2.txt 2", prompt="1.SYS:>")
+        run_cmd(p, "Rename RAM:rdir/#?.txt RAM:a.txt", prompt="1.SYS:>")
+        run_cmd(p, "Echo RN_RC=$RC", ["RN_RC=10"], prompt="1.SYS:>")
+        run_cmd(p, "MakeDir RAM:rdir2", prompt="1.SYS:>")
+        run_cmd(p, "Rename RAM:rdir/#?.txt RAM:rdir2 QUIET", prompt="1.SYS:>")
+        run_cmd(p, "List RAM:rdir2", ["r1.txt", "r2.txt"], prompt="1.SYS:>")
+
+        # MakeLink HARD to missing target RC=10
+        run_cmd(p, "MakeLink RAM:badlink RAM:missing_tgt_xyz HARD", prompt="1.SYS:>")
+        run_cmd(p, "Echo ML_RC=$RC", ["ML_RC=10"], prompt="1.SYS:>")
+
+        # Protect invalid flag RC=10 + wildcard ALL; Group/Owner ALL QUIET
+        run_cmd(p, "Protect RAM:a.txt +z", prompt="1.SYS:>")
+        run_cmd(p, "Echo PR_RC=$RC", ["PR_RC=10"], prompt="1.SYS:>")
+        run_cmd(p, "Protect RAM:ldir/#?.txt +r ALL QUIET", prompt="1.SYS:>")
+        run_cmd(p, "Group RAM:ldir 1 ALL QUIET", prompt="1.SYS:>")
+        run_cmd(p, "Owner RAM:ldir 1 ALL QUIET", prompt="1.SYS:>")
+
+        # Type OPT HN
+        run_cmd(p, "Type RAM:ldir/alpha.txt OPT HN", ["0000"], prompt="1.SYS:>")
+
+        # Sort UNIQUE
+        run_cmd(p, "Echo >RAM:su.in b", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:su.in a", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:su.in b", prompt="1.SYS:>")
+        run_cmd(p, "Sort RAM:su.in RAM:su.out UNIQUE", prompt="1.SYS:>")
+        run_cmd(p, "Type RAM:su.out", ["a", "b"], prompt="1.SYS:>")
+        run_cmd(p, 'List RAM:su.out LFORMAT="%L"', ["4"], prompt="1.SYS:>")
+
+        # Join wildcard & self-overwrite RC=10
+        run_cmd(p, "Echo >RAM:j1.txt hello", prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:j2.txt world", prompt="1.SYS:>")
+        run_cmd(p, "Join RAM:j#?.txt AS=RAM:jout.txt", prompt="1.SYS:>")
+        run_cmd(p, "Type RAM:jout.txt", ["hello", "world"], prompt="1.SYS:>")
+        run_cmd(p, "Join RAM:jout.txt AS=RAM:jout.txt", prompt="1.SYS:>")
+        run_cmd(p, "Echo JN_RC=$RC", ["JN_RC=10"], prompt="1.SYS:>")
+
+        # Edit batch WITH script
+        run_cmd(p, "Echo >RAM:ed.in foo_1", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:ed.in drop_me", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:ed.in foo_3", prompt="1.SYS:>")
+        run_cmd(p, "Echo >RAM:ed.cmd GE/foo/bar/", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:ed.cmd M 2", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:ed.cmd D", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:ed.cmd W", prompt="1.SYS:>")
+        run_cmd(p, "Edit RAM:ed.in RAM:ed.out WITH=RAM:ed.cmd", prompt="1.SYS:>")
+        run_cmd(p, "Type RAM:ed.out", ["bar_1", "bar_3"], expect_not=["drop_me", "foo_"], prompt="1.SYS:>")
+
+        # Eval div-by-zero RC=10 & LFORMAT %% %O4
+        run_cmd(p, "Eval 1 / 0", ["division by zero"], prompt="1.SYS:>")
+        run_cmd(p, "Echo EV_RC=$RC", ["EV_RC=10"], prompt="1.SYS:>")
+        run_cmd(p, 'Eval 10 LFORMAT="%% %O4*N"', ["% 0012"], prompt="1.SYS:>")
+
+        # Version numeric Kickstart & auto-disk $VER:
+        run_cmd(p, "Version 40 68", ["Kickstart version 40.68"], prompt="1.SYS:>")
+        run_cmd(p, "Echo V1_RC=$RC", ["V1_RC=0"], prompt="1.SYS:>")
+        run_cmd(p, "Version 99 0", prompt="1.SYS:>")
+        run_cmd(p, "Echo V2_RC=$RC", ["V2_RC=5"], prompt="1.SYS:>")
+        run_cmd(p, 'Echo >RAM:vertest "$VER: VerTest 2.3"', prompt="1.SYS:>")
+        run_cmd(p, "Version RAM:vertest", ["VerTest 2.3"], prompt="1.SYS:>")
+
+        # CPU CHECK, Avail FLUSH, Info BLOCKS
+        run_cmd(p, "CPU CHECK FPU", prompt="1.SYS:>")
+        run_cmd(p, "Echo CF_RC=$RC", ["CF_RC=0"], prompt="1.SYS:>")
+        run_cmd(p, "CPU CHECK MMU", prompt="1.SYS:>")
+        run_cmd(p, "Echo CM_RC=$RC", ["CM_RC=0"], prompt="1.SYS:>")
+        run_cmd(p, "CPU CHECK 68060", prompt="1.SYS:>")
+        run_cmd(p, "Echo C6_RC=$RC", ["C6_RC=0"], prompt="1.SYS:>")
+        run_cmd(p, "Avail FLUSH", ["Flushed"], prompt="1.SYS:>")
+        run_cmd(p, "Info BLOCKS", ["32768"], prompt="1.SYS:>")
+
+        # Get local-only RC=5 on ENV: var; UnSetEnv wildcard
+        run_cmd(p, "SetEnv GONLY_VAR hello", prompt="1.SYS:>")
+        run_cmd(p, "Get GONLY_VAR", prompt="1.SYS:>")
+        run_cmd(p, "Echo GL_RC=$RC", ["GL_RC=5"], prompt="1.SYS:>")
+        run_cmd(p, "GetEnv GONLY_VAR", ["hello"], prompt="1.SYS:>")
+        run_cmd(p, "SetEnv UW_1 a", prompt="1.SYS:>")
+        run_cmd(p, "SetEnv UW_2 b", prompt="1.SYS:>")
+        run_cmd(p, "UnSetEnv UW_#?", prompt="1.SYS:>")
+        run_cmd(p, "GetEnv UW_1", prompt="1.SYS:>")
+        run_cmd(p, "Echo UW_RC=$RC", ["UW_RC=5"], prompt="1.SYS:>")
+
+        # Path ADD SHOW; Resident missing RC=10; Wait 0 SECS; Install/Relabel errors
+        run_cmd(p, "Path RAM: ADD SHOW", ["Current directory", "RAM:"], prompt="1.SYS:>")
+        run_cmd(p, "Path RAM: REMOVE", prompt="1.SYS:>")
+        run_cmd(p, "Resident NOSUCH_CMD RAM:no_such_bin", prompt="1.SYS:>")
+        run_cmd(p, "Echo RS_RC=$RC", ["RS_RC=10"], prompt="1.SYS:>")
+        run_cmd(p, "Wait 0 SECS", prompt="1.SYS:>")
+        run_cmd(p, "Echo W0_RC=$RC", ["W0_RC=0"], prompt="1.SYS:>")
+        run_cmd(p, "Install NOSUCH:", prompt="1.SYS:>")
+        run_cmd(p, "Echo IN_RC=$RC", ["IN_RC=10"], prompt="1.SYS:>")
+        run_cmd(p, "Relabel DH0: Bad:Name", prompt="1.SYS:>")
+        run_cmd(p, "Echo RL_RC=$RC", ["RL_RC=10"], prompt="1.SYS:>")
+
+        # Find NAME= FILES; CRC32 & MD5Sum wildcards
+        run_cmd(p, "Find RAM:mp NAME=#?.txt FILES", ["empty.txt"], prompt="1.SYS:>")
+        run_cmd(p, "CRC32 RAM:a.txt", ["0x", "a.txt"], prompt="1.SYS:>")
+        run_cmd(p, "MD5Sum RAM:j#?.txt", ["j1.txt", "j2.txt"], prompt="1.SYS:>")
+
+        # Skip BACK without label jumps to line 1 (guarded by local var)
+        run_cmd(p, "Echo >RAM:sb.scr Echo SB_PASS", prompt="1.SYS:>")
+        run_cmd(p, 'Echo >>RAM:sb.scr "If EXISTS RAM:sb_done"', prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:sb.scr Echo SB_DONE", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:sb.scr Quit 0", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:sb.scr EndIf", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:sb.scr Echo >RAM:sb_done 1", prompt="1.SYS:>")
+        run_cmd(p, "Echo >>RAM:sb.scr Skip BACK", prompt="1.SYS:>")
+        run_cmd(p, "Execute RAM:sb.scr", ["SB_PASS", "SB_DONE"], prompt="1.SYS:>")
 
         send_line(p, "Shutdown")
         try:

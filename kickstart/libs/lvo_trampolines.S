@@ -206,6 +206,7 @@ LVO1 lvo2_exec_remdev,     exec_rem_device,        %a1
 LVO4 lvo2_exec_opendev,    exec_open_device,       %a0, %d0, %a1, %d1
 LVO1 lvo2_exec_closedev,   exec_close_device,      %a1
 LVO1 lvo2_exec_doio,       exec_do_io,             %a1
+LVO1 lvo2_exec_beginio,    exec_begin_io,          %a1
 LVO1 lvo2_exec_sendio,     exec_send_io,           %a1
 LVO1 lvo2_exec_checkio,    exec_check_io,          %a1
 LVO1 lvo2_exec_waitio,     exec_wait_io,           %a1

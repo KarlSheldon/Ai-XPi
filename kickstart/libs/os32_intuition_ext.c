@@ -13,6 +13,9 @@ extern void intuition_redraw_window(struct Window *win);
 extern void WindowToFront(struct Window *w);
 extern void WindowToBack(struct Window *w);
 extern void ScreenToFront(struct Screen *s);
+extern void ScreenToBack(struct Screen *s);
+extern struct BitMap *gfx_screen_alloc_backing(UWORD w, UWORD h, UWORD depth, ULONG mode_flags);
+extern void gfx_screen_free_backing(struct BitMap *bm);
 extern void DisplayBeep(struct Screen *s);
 extern LONG EasyRequestArgs(struct Window *w, const struct EasyStruct *es, ULONG *idcmp, const APTR args);
 extern void DrawImage(struct RastPort *rp, struct Image *img, LONG left, LONG top);
@@ -114,6 +117,9 @@ void MoveScreen(struct Screen *scr, LONG dx, LONG dy) {
     if (!scr) return;
     scr->LeftEdge = (WORD)(scr->LeftEdge + dx);
     scr->TopEdge  = (WORD)(scr->TopEdge + dy);
+    if (scr->TopEdge < 0) scr->TopEdge = 0;
+    scr->ViewPort.DxOffset = scr->LeftEdge;
+    scr->ViewPort.DyOffset = scr->TopEdge;
     intuition_redraw_all();
 }
 
@@ -123,12 +129,21 @@ struct Window *BuildSysRequest(struct Window *win, APTR body, APTR posText, APTR
     return win;
 }
 
+extern void intuition_free_easy_req(struct Window *win);
+
 void FreeSysRequest(struct Window *win) {
-    (void)win;
+    intuition_free_easy_req(win);
 }
 
 LONG MakeScreen(struct Screen *scr) {
-    (void)scr;
+    if (!scr) return 0;
+    scr->ViewPort.DxOffset = scr->LeftEdge;
+    scr->ViewPort.DyOffset = scr->TopEdge;
+    scr->ViewPort.DWidth   = scr->Width;
+    scr->ViewPort.DHeight  = scr->Height;
+    if (scr->ViewPort.RasInfo) {
+        ((struct RasInfo *)scr->ViewPort.RasInfo)->BitMap = scr->sc_BitMapPtr;
+    }
     return 0;
 }
 
@@ -294,21 +309,46 @@ void EraseImage(struct RastPort *rp, const struct Image *image, LONG leftOffset,
 }
 
 APTR AllocScreenBuffer(struct Screen *sc, struct BitMap *bm, ULONG flags) {
-    (void)flags;
     if (!sc) return NULL;
     APTR *sb = (APTR *)wb_zalloc(sizeof(APTR) * 4);
     if (!sb) return NULL;
-    sb[0] = bm ? (APTR)bm : (APTR)sc->sc_BitMapPtr;
+    if (bm) {
+        sb[0] = (APTR)bm;
+        sb[1] = NULL;
+    } else if (flags & SB_SCREEN_BITMAP) {
+        sb[0] = (APTR)sc->sc_BitMapPtr;
+        sb[1] = NULL;
+    } else {
+        struct BitMap *own = gfx_screen_alloc_backing((UWORD)sc->Width, (UWORD)sc->Height,
+                                                      (UWORD)(sc->BitMap[5] ? sc->BitMap[5] : 4U),
+                                                      sc->sc_ModeFlags);
+        if (!own) { wb_free(sb); return NULL; }
+        sb[0] = (APTR)own;
+        sb[1] = (APTR)1; /* owned by ScreenBuffer */
+    }
+    sb[2] = (APTR)(uintptr_t)(sc->sc_BitMapPtr ? 1U : 0U);
     return sb;
 }
 
 void FreeScreenBuffer(struct Screen *sc, APTR sb) {
-    (void)sc;
-    if (sb) wb_free(sb);
+    if (!sb) return;
+    APTR *arr = (APTR *)sb;
+    if (arr[1] && arr[0] && (!sc || sc->sc_BitMapPtr != (struct BitMap *)arr[0])) {
+        gfx_screen_free_backing((struct BitMap *)arr[0]);
+    }
+    wb_free(sb);
 }
 
 ULONG ChangeScreenBuffer(struct Screen *sc, APTR sb) {
-    (void)sc; (void)sb;
+    if (!sc || !sb) return 0;
+    APTR *arr = (APTR *)sb;
+    struct BitMap *nbm = (struct BitMap *)arr[0];
+    if (!nbm) return 0;
+    sc->sc_BitMapPtr = nbm;
+    sc->RastPort.BitMap = nbm;
+    if (sc->ViewPort.RasInfo) {
+        ((struct RasInfo *)sc->ViewPort.RasInfo)->BitMap = nbm;
+    }
     intuition_redraw_all();
     return 1;
 }
@@ -316,15 +356,32 @@ ULONG ChangeScreenBuffer(struct Screen *sc, APTR sb) {
 void ScreenDepth(struct Screen *scr, ULONG flags, APTR reserved) {
     (void)reserved;
     if (!scr) return;
-    if (flags & 1U) ScreenToFront(scr);
-    else intuition_redraw_all();
+    if ((flags & 1U) == SDEPTH_TOFRONT) ScreenToFront(scr);
+    else ScreenToBack(scr);
 }
 
 void ScreenPosition(struct Screen *scr, ULONG flags, LONG x1, LONG y1, LONG x2, LONG y2) {
-    (void)flags; (void)x2; (void)y2;
+    (void)x2; (void)y2;
     if (!scr) return;
-    scr->LeftEdge = (WORD)x1;
-    scr->TopEdge = (WORD)y1;
+    ULONG mode = flags & 3U;
+    if (mode == SPOS_ABSOLUTE) {
+        scr->LeftEdge = (WORD)x1;
+        scr->TopEdge  = (WORD)y1;
+    } else if (mode == SPOS_RELATIVE) {
+        scr->LeftEdge = (WORD)(scr->LeftEdge + x1);
+        scr->TopEdge  = (WORD)(scr->TopEdge + y1);
+    } else if (mode == SPOS_MAKEVISIBLE) {
+        struct Screen *wb = intuition_get_wb_screen();
+        LONG dw = wb ? (LONG)wb->Width : 1024;
+        LONG dh = wb ? (LONG)wb->Height : 768;
+        if (scr->LeftEdge < 0) scr->LeftEdge = 0;
+        if (scr->TopEdge  < 0) scr->TopEdge  = 0;
+        if (scr->LeftEdge >= dw) scr->LeftEdge = (WORD)(dw - 1);
+        if (scr->TopEdge  >= dh) scr->TopEdge  = (WORD)(dh - 1);
+    }
+    if (scr->TopEdge < 0 && !(flags & SPOS_FORCEDRAG)) scr->TopEdge = 0;
+    scr->ViewPort.DxOffset = scr->LeftEdge;
+    scr->ViewPort.DyOffset = scr->TopEdge;
     intuition_redraw_all();
 }
 

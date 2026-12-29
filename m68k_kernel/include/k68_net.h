@@ -90,6 +90,7 @@ int cmd_ifconfig(const char *args);
 int cmd_ping(const char *args);
 int cmd_netstat(const char *args);
 int cmd_wget(const char *args);
+int cmd_curl(const char *args);
 int cmd_nslookup(const char *args);
 int cmd_httpserve(const char *args);
 

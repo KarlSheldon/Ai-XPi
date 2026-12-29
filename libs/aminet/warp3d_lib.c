@@ -1,14 +1,63 @@
-/* Clean-room warp3d.library v4.2 (on-disk Amiga Hunk shared library, 0 B ROM cost).
- * Software 3D rasterizer with 16/24-bit Z-buffer, flat/Gouraud shaded triangles,
- * wireframe lines, and perspective vertex projection.
+/* Clean-room warp3d.library v4.3 (on-disk Amiga Hunk shared library, 0 B ROM cost).
+ * Supports BOTH:
+ *   1. Mesa 3D / x64 Host Bridge acceleration (PV_MESA_BASE = 0xFF011000) when
+ *      'mesa3d.x64' is authorized and MESA_FLAG_WARP3D_ACCEL is enabled in Mesa3D Prefs.
+ *   2. Exact built-in MC68060 software rasterizer fallback (Z-buffer, Flat/Gouraud
+ *      triangles, Bresenham wireframe lines) whenever disabled or unavailable.
  * LVOs: -30..-66 (7 functions). */
 #include "aminet_lib_common.h"
+
+#define W3D_PV_MESA_BASE        0xFF011000UL
+#define W3D_PV_MESA_MAGIC_VAL   0x4D455341UL
+#define W3D_PV_MESA_MAGIC       0x00UL
+#define W3D_PV_MESA_FLAGS       0x1CUL
+#define W3D_PV_MESA_CMD         0x20UL
+#define W3D_PV_MESA_RES         0x24UL
+#define W3D_PV_MESA_BUF_PA      0x28UL
+#define W3D_PV_MESA_ZBUF_PA     0x2CUL
+#define W3D_PV_MESA_PKT_PA      0x30UL
+#define W3D_PV_MESA_PKT_LEN     0x34UL
+#define W3D_PV_MESA_ARG0        0x38UL
+#define W3D_PV_MESA_ARG1        0x3CUL
+#define W3D_PV_MESA_ARG2        0x40UL
+#define W3D_PV_MESA_ARG3        0x44UL
+#define W3D_PV_MESA_ARG4        0x48UL
+#define W3D_PV_MESA_ARG5        0x4CUL
+#define W3D_PV_MESA_AUTH_STATE  0x50UL
+
+#define W3D_MESA_FLAG_ACCEL     (1UL << 0)
+#define W3D_MESA_FLAG_FORCE_SW  (1UL << 4)
+#define W3D_MESA_CMD_CLEAR      2UL
+#define W3D_MESA_CMD_DRAW_TRIS  5UL
+
+static inline ULONG w3d_pv_r32(ULONG off) {
+    return *(volatile ULONG *)(W3D_PV_MESA_BASE + off);
+}
+static inline void w3d_pv_w32(ULONG off, ULONG val) {
+    *(volatile ULONG *)(W3D_PV_MESA_BASE + off) = val;
+}
+
+static int w3d_mesa_accel_active(void) {
+    if (w3d_pv_r32(W3D_PV_MESA_MAGIC) != W3D_PV_MESA_MAGIC_VAL) return 0;
+    if (w3d_pv_r32(W3D_PV_MESA_AUTH_STATE) == 0UL) return 0;
+    ULONG fl = w3d_pv_r32(W3D_PV_MESA_FLAGS);
+    if ((fl & W3D_MESA_FLAG_ACCEL) == 0UL) return 0;
+    if ((fl & W3D_MESA_FLAG_FORCE_SW) != 0UL) return 0;
+    return 1;
+}
 
 typedef struct {
     LONG sx, sy;   /* screen pixel coords */
     LONG sz;       /* 16.16 depth (smaller = closer) */
     ULONG color;   /* ARGB vertex color */
 } w3d_vtx_t;
+
+typedef struct {
+    LONG  sx, sy;
+    ULONG sz;
+    ULONG argb;
+    LONG  u, v;
+} w3d_mesa_vtx_t;
 
 typedef struct {
     ULONG *argb;
@@ -21,6 +70,8 @@ typedef struct {
 struct Library *w3d_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 4;
+    lib->lib_Revision = 3;
     return lib;
 }
 
@@ -46,8 +97,19 @@ void c_W3DDestroyContext(w3d_ctx_t *c) {
 
 void c_W3DClear(w3d_ctx_t *c, ULONG argb) {
     if (!c || !c->argb) return;
-    ULONG n = (ULONG)c->w * (ULONG)c->h;
     c->clear_col = argb;
+    if (w3d_mesa_accel_active() && c->w <= 512 && c->h <= 512) {
+        w3d_pv_w32(W3D_PV_MESA_BUF_PA,  (ULONG)c->argb);
+        w3d_pv_w32(W3D_PV_MESA_ZBUF_PA, (ULONG)c->zbuf);
+        w3d_pv_w32(W3D_PV_MESA_ARG0,    (ULONG)c->w);
+        w3d_pv_w32(W3D_PV_MESA_ARG1,    (ULONG)c->h);
+        w3d_pv_w32(W3D_PV_MESA_ARG2,    (ULONG)c->w);
+        w3d_pv_w32(W3D_PV_MESA_ARG4,    0x7FFFFFFFUL);
+        w3d_pv_w32(W3D_PV_MESA_ARG5,    argb);
+        w3d_pv_w32(W3D_PV_MESA_CMD,     W3D_MESA_CMD_CLEAR);
+        if ((LONG)w3d_pv_r32(W3D_PV_MESA_RES) == 0) return;
+    }
+    ULONG n = (ULONG)c->w * (ULONG)c->h;
     for (ULONG i = 0; i < n; i++) {
         c->argb[i] = argb;
         if (c->zbuf) c->zbuf[i] = 0x7FFFFFFF;
@@ -64,17 +126,45 @@ static LONG w3d_edge(LONG ax, LONG ay, LONG bx, LONG by, LONG px, LONG py) {
 
 void c_W3DDrawTriangle(w3d_ctx_t *c, const w3d_vtx_t *v0, const w3d_vtx_t *v1, const w3d_vtx_t *v2) {
     if (!c || !c->argb || !v0 || !v1 || !v2) return;
+    if (w3d_mesa_accel_active() && c->w <= 512 && c->h <= 512) {
+        w3d_mesa_vtx_t pkt[3];
+        const w3d_vtx_t *vs[3] = { v0, v1, v2 };
+        for (int i = 0; i < 3; i++) {
+            pkt[i].sx = vs[i]->sx;
+            pkt[i].sy = vs[i]->sy;
+            pkt[i].sz = (vs[i]->sz < 0) ? 0UL : (ULONG)vs[i]->sz;
+            pkt[i].argb = 0xFF000000UL | vs[i]->color;
+            pkt[i].u = 0; pkt[i].v = 0;
+        }
+        w3d_pv_w32(W3D_PV_MESA_BUF_PA,  (ULONG)c->argb);
+        w3d_pv_w32(W3D_PV_MESA_ZBUF_PA, (ULONG)c->zbuf);
+        w3d_pv_w32(W3D_PV_MESA_PKT_PA,  (ULONG)pkt);
+        w3d_pv_w32(W3D_PV_MESA_PKT_LEN, 1UL);
+        w3d_pv_w32(W3D_PV_MESA_ARG0,    (ULONG)c->w);
+        w3d_pv_w32(W3D_PV_MESA_ARG1,    (ULONG)c->h);
+        w3d_pv_w32(W3D_PV_MESA_ARG2,    c->flags & 7UL);
+        w3d_pv_w32(W3D_PV_MESA_ARG3,    (ULONG)c->w);
+        w3d_pv_w32(W3D_PV_MESA_ARG4,    1UL); /* tag as Warp3D op */
+        w3d_pv_w32(W3D_PV_MESA_CMD,     W3D_MESA_CMD_DRAW_TRIS);
+        if ((LONG)w3d_pv_r32(W3D_PV_MESA_RES) >= 0) return;
+    }
     LONG area = w3d_edge(v0->sx, v0->sy, v1->sx, v1->sy, v2->sx, v2->sy);
     if (area == 0) return;
     int flip = (area < 0);
     if (flip) area = -area;
     LONG minx = v0->sx, maxx = v0->sx, miny = v0->sy, maxy = v0->sy;
-    if (v1->sx < minx) minx = v1->sx; if (v1->sx > maxx) maxx = v1->sx;
-    if (v2->sx < minx) minx = v2->sx; if (v2->sx > maxx) maxx = v2->sx;
-    if (v1->sy < miny) miny = v1->sy; if (v1->sy > maxy) maxy = v1->sy;
-    if (v2->sy < miny) miny = v2->sy; if (v2->sy > maxy) maxy = v2->sy;
-    if (minx < 0) minx = 0; if (maxx >= c->w) maxx = c->w - 1;
-    if (miny < 0) miny = 0; if (maxy >= c->h) maxy = c->h - 1;
+    if (v1->sx < minx) minx = v1->sx;
+    if (v1->sx > maxx) maxx = v1->sx;
+    if (v2->sx < minx) minx = v2->sx;
+    if (v2->sx > maxx) maxx = v2->sx;
+    if (v1->sy < miny) miny = v1->sy;
+    if (v1->sy > maxy) maxy = v1->sy;
+    if (v2->sy < miny) miny = v2->sy;
+    if (v2->sy > maxy) maxy = v2->sy;
+    if (minx < 0) minx = 0;
+    if (maxx >= c->w) maxx = c->w - 1;
+    if (miny < 0) miny = 0;
+    if (maxy >= c->h) maxy = c->h - 1;
     int ztest = (c->flags & 1U) != 0;
     int zwrite = (c->flags & 2U) != 0;
     int gouraud = (c->flags & 4U) != 0;
@@ -129,8 +219,8 @@ void c_W3DDrawLine(w3d_ctx_t *c, LONG x0, LONG y0, LONG x1, LONG y1, ULONG col) 
 }
 
 ULONG c_W3DQueryDriver(void) {
-    /* Bit flags: SW Z-buffer | Flat | Gouraud | Wireframe */
-    return 0x0000000FU;
+    /* Bit 0..3: SW Z-buffer | Flat | Gouraud | Wireframe; Bit 4: Mesa/x64 bridge accel */
+    return w3d_mesa_accel_active() ? 0x0000001FUL : 0x0000000FUL;
 }
 
 AMINET_LIB_BASE_STUBS(w3d, w3d_init)
@@ -153,4 +243,4 @@ static const ULONG g_w3d_functable[] __attribute__((used, section(".text.romtag"
     (ULONG)_w3d_query,   /* -66 */
     0xFFFFFFFFUL
 };
-AMINET_LIB_ROMTAG(w3d, "warp3d.library", "warp3d 4.2 (Clean-Room)", 4)
+AMINET_LIB_ROMTAG(w3d, "warp3d.library", "warp3d 4.3 (Mesa/x64 + SW)", 4)

@@ -20,6 +20,8 @@ static struct Library *g_dos = NULL;
 struct Library *pp_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 36;
+    lib->lib_Revision = 10;
     g_dos = am_OpenLibrary("dos.library", 36);
     return lib;
 }

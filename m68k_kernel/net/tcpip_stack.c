@@ -2160,6 +2160,31 @@ int cmd_wget(const char *args) {
 #else
     const char *p = args ? args : "";
     char url[256], tok[32], outp[256] = "";
+    /* Preserve legacy AmigaDOS syntax: WGet http://... OUT <file> (no '-' flags).
+     * Everything else delegates to full GNU Wget (/usr/bin/wget) when installed. */
+    {
+        const char *scan = p;
+        char t1[256] = "", t2[32] = "", t3[256] = "", tn[64] = "";
+        int has_dash = 0;
+        ntok(&scan, t1, sizeof(t1));
+        if (t1[0] == '-') has_dash = 1;
+        ntok(&scan, t2, sizeof(t2));
+        if (t2[0] == '-') has_dash = 1;
+        ntok(&scan, t3, sizeof(t3));
+        if (t3[0] == '-') has_dash = 1;
+        while (ntok(&scan, tn, sizeof(tn)), tn[0]) {
+            if (tn[0] == '-') has_dash = 1;
+        }
+        int is_legacy = (!has_dash && t1[0] != '\0' &&
+                         k68_strnicmp(t1, "http://", 7) == 0 &&
+                         k68_stricmp(t2, "OUT") == 0 && t3[0] != '\0');
+        if (!is_legacy) {
+            fs_stat_t st;
+            if (vfs_stat("/usr/bin/wget", &st) == 0) {
+                return exec_any_binary("/usr/bin/wget", args ? args : "");
+            }
+        }
+    }
     ntok(&p, url, sizeof(url));
     if (!url[0]) { kcon_puts("Usage: WGet <http://host[:port]/path> [OUT <file>]\n"); return 10; }
     while (ntok(&p, tok, sizeof(tok)), tok[0]) {
@@ -2200,6 +2225,20 @@ int cmd_wget(const char *args) {
     }
     k68_free(buf);
     return (status >= 200 && status < 400) ? 0 : 10;
+#endif
+}
+
+int cmd_curl(const char *args) {
+#ifdef K68_NET_HOST_TEST
+    (void)args;
+    return 0;
+#else
+    fs_stat_t st;
+    if (vfs_stat("/usr/bin/curl", &st) == 0) {
+        return exec_any_binary("/usr/bin/curl", args ? args : "");
+    }
+    kcon_puts("Curl: /usr/bin/curl not installed\n");
+    return 20;
 #endif
 }
 

@@ -435,3 +435,149 @@ Major upgrade to the browser engine, web DataTypes, and supporting network/docum
 | Live QEMU Layout Showcase (`amigaweb_v2_layout_showcase.png`) | PASS (`MMU=0`) | `@media` light mode, CSS `var()` + fallback, Flexbox navbar, centered `680px` card, inline SVG data URI, 3-col Grid, float/clear, `<hr>`, 2-pass table (`init_ms=740`, `net_ms=4890`, `parse_ms=3430`, `layout_ms=6000`) |
 | Popular Sites QEMU Matrix | **7/7 OK (`MMU=0`)** | `google_default` (`56.8s`), `example` (`35.8s`), `hackernews` (`53.3s`), `aminet` (`66.3s`), `cnn_lite` (`47.6s`), `duckduckgo_html` (`41.9s`), `wikipedia_amiga` (`132.8s`, `js_ms=350`, `rules=707`, light mode, non-red buttons) |
 
+### Wave 7 Aminet Compatibility Suite (30 Packages: Drivers, Commodities, Boot Tools, Business, Text, Graphics)
+
+Live QEMU test harness: `scripts/test_aminet_wave7_qemu.sh` (temporary 256 MiB FAT32 disk `AMINW7` with `sample.txt`, `sample.guide`, and 4-bitplane uncompressed `sample.ilbm` fixtures; third-party Aminet archives are **never** committed to git).
+
+#### OS / ABI Gaps Fixed & New Clean-Room Library
+
+1. **`struct Layer` NDK 3.1/3.2 ABI Layout (`kickstart/include/graphics/clip.h`, `kickstart/libs/graphics_layers.c`):**
+   - Aligned `struct Layer` to exact AmigaOS 3.1/3.2 m68k field offsets (`LayerInfo` at `68`/`0x44` — previously `56`/`0x38`, `BackFill` at `118`, `ClipRegion` at `126`, `Width`/`Height` at `134`/`136`, `DamageList` at `156`, internal `Locked` at `160`), with `#ifdef __m68k__` `_Static_assert` guards.
+   - Initialized `l->Width`/`l->Height` in `create_layer_common()` and kept them updated in `SizeLayer()` / `MoveSizeLayer()`.
+   - Added Kickstart ROM-range guard (`0x00E00000..0x00FFFFFF`) in `DisposeLayerInfo()` to avoid faulting when `bgui.library` passes low-memory vector `0x44` (`_vec_default`) read from a `NULL` `Layer *`.
+2. **`asl.library` NDK Tag Constants & NULL Guards (`kickstart/include/libraries/asl.h`, `kickstart/libs/gadtools_asl.c`):**
+   - Fixed swapped NDK tag numbers: `ASLFR_InitialPattern = ASL_TB + 10U` (`0x8008000a`), `ASLFR_DoMultiSelect = ASL_TB + 45U` (`0x8008002d`), `ASLFR_DoPatterns = ASL_TB + 46U` (`0x8008002e`). Previously `AddBase` crashed at `0x80080004` in `k68_strncpy` because `ASLFR_DoPatterns` was mistaken for `ASLFR_InitialPattern`.
+   - Added `NULL` guards for title/drawer/file/pattern/font-name string tags in `AllocAslRequest()` so apps passing `{ ASLFR_TitleText, 0 }` or `{ ASLFR_InitialPattern, 0 }` fall back cleanly.
+3. **Exec `g_root_proc` User Signal Exhaustion (`m68k_kernel/sched/exec_core.c`, `m68k_kernel/include/k68_kernel.h`, `arexx/engine/rexxsyslib.c`, `arexx/engine/arexx_int.h`, `kickstart/libs/dos_lib.c`, `kickstart/libs/workbench_lib.c`):**
+   - Added `exec_create_sys_port()` (`PA_IGNORE`, `mp_SigBit = 0`, no task signal consumed) and switched boot/system ports (`arexx_register_port()`, `WORKBENCH`, `dos_GetConsoleTask()`, `dos_GetFileSysTask()`) off `g_root_proc.pr_Task.tc_SigAlloc`. Previously all 16 user signal bits (`16..31`) were exhausted at boot, breaking `Activity` (`Could not allocate signal`), `Annotate 3.1.1` (`ARexx Port Not Available.`), `AKeys`, and `AmigaTEd48`.
+   - Sign-extended `AllocSignal(BYTE sigNum)` low byte per NDK ABI, made `exec_create_port()` fail cleanly returning `NULL` if `AllocSignal(-1)` fails, and guarded `exec_delete_port()` to only free signals on `PA_SIGNAL` ports.
+4. **`dos.library` `ReadArgs()` / `FindArg()` 24-Option Truncation (`kickstart/libs/dos_lib.c`):**
+   - Raised template limit from `24` to `64` options (`DOS_MAX_TMPL_OPTS`), heap-allocating `opts` and `filled` via `exec_alloc_mem()`/`exec_free_mem()` for 68k stack safety and expanding `str_pool`/`num_pool`/`multi_pool` (`2048`/`64`/`64`). Fixed `Next` failing with `wrong number of arguments` on its 29-option template ending in `FILE`.
+5. **Clean-Room On-Disk `gtlayout.library` v47.2 (`libs/aminet/gtlayout_lib.c`, `CMakeLists.txt`):**
+   - Added on-disk Amiga Hunk shared library (**0 B ROM cost**, **26** total on-disk Aminet `.library` files staged in `SYS:Libs/`), implementing all 44 public `gtlayout_lib.fd` LVO slots (`-30..-282`) backed by `intuition.library` + `gadtools.library`. Unblocked `Benoit`.
+
+#### Verified Results (5/5 Groups, 30 Packages, `MMU=0`)
+
+| Group | Package | Result | Faults | Notes |
+| --- | --- | --- | --- | --- |
+| Drivers | `CgxBenchmark.lha` | PASS | 0 | Interactive prompt handled via `Echo n \| CgxBenchmark-68k` |
+| Drivers | `ahiusr_4.18.lha` | PASS/RUN | 0 | `AddAudioModes ?` PASS; `AHI_MUI` GUI renders cleanly (`Intel HDA Out`); `AHI_BGUI` fixed (0 faults via `DisposeLayerInfo` ROM guard) |
+| Drivers | `NewMouse12.lha` | RUN | 0 | `NewMouse.020` resident input driver daemon |
+| Drivers | `AtapiMagic.lha` | PASS | 0 | `LoadModule` RomTag module (`atapimagic 47.1`), verified via `Version` (no `$VER:` string) |
+| Drivers | `cnetdevice.lha` | PASS | 0 | `card_info` gracefully reports no PCMCIA card inserted |
+| Commodities | `Activity.lha` | RUN | 0 | Fixed by `exec_create_sys_port()`; live window (`L:0 R:0 K:0`) |
+| Commodities | `AddTools_1.20.lha` | RUN | 0 | Resident WB Tools-menu commodity |
+| Commodities | `AKeys.lha` | RUN | 0 | Opens `"AKeys Options"` GUI (`_Hide`/`_About`/`_Quit`) |
+| Commodities | `Altabber.lha` | RUN | 0 | `Altabber-020` resident Alt-Tab commodity |
+| Commodities | `Yak212.lha` | RUN | 0 | GadTools prefs + WBStartup open requester (`ENV:Yak.prefs`) |
+| Boot Tools | `68060fix.lha` | PASS | 0 | `NoBypass` executes cleanly |
+| Boot Tools | `2b_ColourLock.lha` | RUN | 0 | Live ASL file requester on `SYS:Samples` |
+| Boot Tools | `StackAttack2.lha` | PASS | 0 | `StackAttack_020 ?` |
+| Boot Tools | `FastIPrefs4035.lha` | RUN | 0 | `WBPattern` exits cleanly (`RC=20`, 0 faults) |
+| Boot Tools | `LoadModule.lha` | PASS | 0 | `LoadModule LIST` (`No resident modules installed.`) & `ExtractModule ?` |
+| Business | `AddBase.lha` | RUN | 0 | Fixed by `asl.h` tags + NULL guards; full `"AddressBase"` GUI + ASL requester |
+| Business | `a-gene.lha` | RUN | 0 | `A-GENE` runs cleanly (0 faults) |
+| Business | `EasyCalc2.0f.lha` | RUN | 0 | Opens custom screen + `"Untitled-1"` window |
+| Business | `ABank_11.lha` | RUN | 0 | `ABank` runs cleanly (0 faults) |
+| Business | `AmiCash.lha` | RUN | 0 | `AmiCash` exits cleanly (`RC=0`, 0 faults) |
+| Text | `AmigaTEd48.lha` | RUN | 0 | Unblocked by `exec_create_sys_port()`; `DeckBrowser v3.006` window with scrollbars |
+| Text | `Annotate_usr.lha` | RUN | 0 | Fixed by `exec_create_sys_port()`; opens `"Annotate 3.1.1"` editor window |
+| Text | `Next.lha` | RUN | 0 | Fixed by 64-option `dos_ReadArgs()`; opens viewer window on `sample.txt` |
+| Text | `adoc.lha` *(sub for Perl `ag2html.pl`)* | RUN | 0 | `ADoc v5.02` opens custom screen + index creation requester |
+| Text | `abanner.lha` | PASS | 0 | Prints ASCII banner `"AI X"` |
+| Graphics | `AmiDraw.lha` | RUN | 0 | Opens `"Amidraw_0.04(BETA)"` canvas + `X:`/`Y:`/`Zoom`/`+`/`-` |
+| Graphics | `AmiCAD_2.27.lha` | RUN | 0 | `AmiCAD_020` runs cleanly (0 faults) |
+| Graphics | `ALook31.lha` | RUN | 0 | Opens custom screen for `sample.ilbm` |
+| Graphics | `AGAiff29.lha` | RUN | 0 | Runs cleanly (`Unknown command STARTUP` for optional ARexx script) |
+| Graphics | `Benoit-V2_0.lha` | RUN | 0 | Unblocked by clean-room `gtlayout.library` v47.2; opens main + layout windows |
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| `ninja -C build/linux-full` | PASS | `26` on-disk Aminet `.library` files staged; `.extrom` = `1,043,162 / 1,048,576` B (`5,414` B free), `.text+.data` = `500,650 / 524,288` B (`23,638` B free), `.bss` = `1,318,092` B |
+| `ctest --test-dir build/linux-full` | PASS (6/6) | Includes Wave 7 `struct Layer` & `ASLFR_*` regression checks in `workbench_subsystems` (`3.14s`) |
+| `./scripts/test_msvc_compat.sh` | PASS | Strict C11 + `-fms-compatibility -Werror=vla` across all 6 host targets |
+| Wave 7 QEMU (5 sequential groups) | **PASS (`MMU=0`)** | `drivers` (`7/7`), `cdity_boot` (`12/12`), `biz` (`5/5`), `text` (`5/5`), `gfx` (`5/5`) — `0` `[68060 MMU FAULT]` |
+
+### Clean-Room `inovamusic.library`, `candogfx.library`, and `cando.library` (29 On-Disk Aminet Libraries)
+
+Added three clean-room on-disk Amiga Hunk shared libraries (**0 B ROM cost**, staged into `SYS:Libs/` via `AMINET_LIB_SPECS` in `CMakeLists.txt` + `image/mkusbimg.py`), along with `AMINET_LIB_ROMTAG_EX` in `libs/aminet/aminet_lib_common.h` (for exact ABI-compatible custom library base sizes) and clean-room public headers under `ndk/include_h/libraries/`:
+
+| Library | Source | Version | Base Size | LVOs | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `inovamusic.library` | `libs/aminet/inovamusic_lib.c` | `3.1` | `74 B` (`struct MusicBase`) | `24` (`-30..-168`) | ProTracker/NoiseTracker (`M.K.`/`M!K!`/`FLT4`/`4CHN`/`6CHN`/`8CHN`/`FLT8`), MED (`MMD0..3`), Oktalyzer (`OKTASONG`), OldST 15-inst, PowerPacker `PP20` decrunch via `powerpacker.library`, optional `ptreplay.library` playback; dual-ABI safe `IsModule` and `SetVolume` (`a0` / `d0`). |
+| `candogfx.library` | `libs/aminet/candogfx_lib.c` | `1.0` | `500 B` (`struct CanDoGfxBase`) | `19` (`-30..-138`) | IFF `ILBM` ByteRun1 brush loader, BitMap alloc/free/scale, RGB4 palette load/fade/cycle, wipe effects, styled text, bevel/rounded boxes, pixel/remap helpers backed by `graphics.library` & `dos.library`. |
+| `cando.library` | `libs/aminet/cando_lib.c` | `3.0` | `46 B` (`struct CanDoBase`) | `17` (`-30..-126`) | LVO `-30` `CanDoRunDeck` locates embedded `FORM....DECK` (plus `8SVX`/`ILBM`) hunks in caller's `cli->cli_Module` / `pr->pr_SegList` (checking `pr_CLI` before `d3` because CanDo v3 CLI stubs do not clear `d3`), parses `NAME`/`ANNO`/`RESO` metadata, and opens an interactive Intuition/GadTools deck window using exact `NDK_WA_DUMMY` (`TAG_USER + 99U`) tags. |
+
+**Live QEMU Verification (`0` `[68060 MMU FAULT]`, `SYS:Libs/` only — no third-party `.library` files):**
+- `Version LIBS:inovamusic.library` → `inovamusic.library 3.1`
+- `Version LIBS:candogfx.library` → `candogfx.library 1.0`
+- `Version LIBS:cando.library` → `cando.library 3.0`
+- Compiled m68k Hunk LVO probe (`test_cando_libs`) → `CANDO_LIBS_TEST_PASS` (including dual-ABI `IsModule(a0)`/`IsModule(d0)` and `SetVolume(a0)`/`SetVolume(d0)`, `PlayModule`, tempo controls, `StopModule`/`ContModule`/`FlushModule`, `candogfx` bitmap/scale/palette/caps, `cando` version/vars/open helpers)
+- Real Aminet **`MEMAlert`** (`MEMAlert2.lha`, thin CanDo v3 executable) → opened `"MEM Alert v0.91 UNREG"` (`Deck: MEMalertTEST`, `Card: Card_1`, `1 card, 1 8SVX, 0 ILBM`, live `Chip: 8031 KB  Fast: 8031 KB`, `"Quit."` button), exited cleanly on Ctrl-C (`0` faults)
+- Real Aminet **`FontExplorer`** (`FontExplorer.lha`, thin CanDo v3 C-version) → opened `"Font Explorer"` (`Deck: FontViewer1.1b`, `Card: Font`, `Change Folder` / `About` / `Quit & Flush` / `Close` buttons), exited cleanly on Ctrl-C (`0` faults)
+- Real Aminet **`AmigaTEd`** (`AmigaTEd48.lha`, `DeckBrowser v3.006`) → opened cleanly (`0` faults)
+- Host checks: `ninja -C build/linux-full` (`29` on-disk Aminet `.library` files staged, 0 C warnings), `ctest` (`6/6`), `./scripts/test_msvc_compat.sh` (`PASS`)
+
+### Clean-Room Aminet-Compatible Device Handlers + `fifo.library` & `filesysbox.library` (31 On-Disk Aminet Libraries)
+
+Scanned Aminet m68k handler packages (`KingCON`, `ViNCEd`, `APipe`, `AWNPipe`, `Device-Handler`, `MEM-Handler`, `ID-Handler`, `NOP-Handler`, `inet-handler`, `HTTP`/`HTTPS`/`URL`, `FTP-Handler`, `AHI-Handler`, `MIDI-Handler`, `Spool`/`Plot-Handler`, `root-handler`, `fifo.library`, `filesysbox.library`) and implemented clean-room compatible versions keeping `.extrom` within budget:
+
+- **Kernel handlers (`m68k_kernel/dos/dos_aminet_handlers.{h,c}`, linked into `.text` ROM; minimal hooks in `kickstart/libs/dos_lib.c` with 1-based `ext_id`):**
+  - Console aliases: `KCON:`, `KRAW:`, `VNC:`, `VCON:`, `VRAW:`, `NEWCON:`
+  - Bit-bucket / print aliases: `NOP:`, `SPOOL:`, `PS:`, `PDF:` (flushes real jobs to `prn_write_job`)
+  - IPC / command pipes: `APIPE:` (command stdout capture / stdin spool), `AWNPIPE:` (named bidirectional ring buffer + ARexx GUI directive `"ok\n"` ack)
+  - System / expert: `ID:` (monotonic 16-digit zero-padded ID), `MEM:` (`MEM:<LEN>[/<ADDR>]`, dec/oct/`0x`/`$`, read-only Kickstart ROM protection), `DEV:` (raw sector access via `fs_bdev_t`, write-protected `DH*`), `ROOT:` (`Lock`/`Examine`/`ExNext` virtual volume & assign directory)
+  - Network / media: `INET:` (alias for `TCP:`), `HTTPS:` / `URL:` (via `net_http_get`), `FTP:` (passive `USER`/`PASS`/`TYPE I`/`PASV`/`RETR`), `AHI:` (with short `B/`/`C/`/`F/` flags), `MIDI:` (Note On & SysEx forwarding to `midi_subsystem.c`)
+- **On-disk companion libraries (`libs/aminet/`, 0 B ROM cost → `31` staged in `SYS:Libs/`):**
+  - `fifo.library` v38.4 (`libs/aminet/fifo_lib.c`, `ndk/include_h/libraries/fifo.h`, 6 LVOs `-30..-60`)
+  - `filesysbox.library` v54.2 (`libs/aminet/filesysbox_lib.c`, `ndk/include_h/libraries/filesysbox.h`, 14 LVOs `-30..-108`)
+- **`SYS:L/` & `DOSDrivers/` staging (`image/build_wb_assets.py`):** Added `$VER:` descriptors in `SYS:L/` and DOSDrivers under `DEVS:DOSDrivers/` and `SYS:Storage/DOSDrivers/` (including templates for `DEV`, `HTTPS`, `PS`, `PDF`, `MS0`, `NTFS0`, `SMB0`, `NFS0`).
+
+**ROM Budget & Host/QEMU Verification (`0` `[68060 MMU FAULT]`):**
+- ROM budget: `.extrom` = `1,044,142 / 1,048,576 B` (`4,434 B` free), `.text` = `505,960 B`, `.data` = `3,408 B` (`14,920 B` free in `.text+.data`), `.bss` = `1,325,572 B`
+- `ninja -C build/linux-full`: **PASS** (`31` on-disk Aminet `.library` files staged, 0 C warnings)
+- `ctest --test-dir build/linux-full --output-on-failure`: **6/6 PASS** (`3.08s`); `./scripts/test_msvc_compat.sh`: **PASS**
+- Live QEMU (`Version`, `htest` probe, CLI checks): **11/11 PASS** — `fifo.library 38.4`, `filesysbox.library 54.2`, `KCON:/KRAW:/VNC:`, `NOP:`, `ID:` (`0000000000000003`), `MEM:` (`002F0000 00F80040 FFFFFFFF FFFFFFFF` + ROM write-protect), `DEV:` (raw `DH0` read + write-protect), `APIPE:` (`APIPE:Version`), `AWNPIPE:`, `AHI:/MIDI:/SPOOL:` (`[PRN-KMOD] Job #1 flushed`), `ROOT:` (`Lock`/`Examine`/`ExNext` and shell `Dir ROOT:` / `Dir ROOT:<vol>`). *(Shell `Dir` now uses `dos_Lock`/`dos_Examine`/`dos_ExNext` directly, listing all mounted volumes and assigns identically to AmigaDOS API callers.)*
+
+### Clean-Room Aminet Shared Libraries Wave 2 (16 New Libraries → 47 On-Disk Aminet Libraries, 0 B ROM Cost)
+
+Scanned Aminet `util/libs`, `util/rexx`, `util/pack`, `util/arc`, `dev/gui`, and `comm/tcp` (`314` `util/libs` m68k packages indexed) and implemented **16** widely-depended clean-room m68k Hunk shared libraries in `libs/aminet/` (with shared freestanding RFC 1950/1951/1952 `libs/aminet/zlib_core.h`, `LVO_FN7`/`LVO_FN8` + `am_memmove`/`am_memcmp` in `libs/aminet/aminet_lib_common.h`, and 16 clean-room headers in `ndk/include_ext/libraries/`):
+
+| Library | Version | Source | LVOs | Highlights |
+|---|---|---|---|---|
+| `usergroup.library` | `4.5` | `libs/aminet/usergroup_lib.c` | `39` (`-30..-258`) | AmiTCP SDK 4.3 accounts (`root`/`amiga`/`nobody`), groups, `umask`, `crypt`, `utmp`/`lastlog`, `getcredentials` |
+| `codesets.library` | `6.22` | `libs/aminet/codesets_lib.c` | `27` (`-30..-186`) | UTF-8/16/32, ISO-8859-1/15, CP1252, Amiga-1251, US-ASCII, Base64 encode/decode |
+| `z.library` | `51.2` | `libs/aminet/z_lib.c` | `41` (`-30..-270`) | Clean-room zlib 1.2.13 API: `Compress`/`Uncompress`, streaming `Deflate`/`Inflate`, `Adler32`/`CRC32` + combine |
+| `zlib.library` | `3.2` | `libs/aminet/zlib_lib.c` | `20` (`-30..-144`) | `.gz` file streaming (`GZ_Open`/`Read`/`Write`/`Close`) + in-memory `GZ_CompressMem`/`GZ_DecompressMem` |
+| `xfdmaster.library` | `39.15` | `libs/aminet/xfdmaster_lib.c` | `22` (`-30..-156`) | GZip/PP20/XPK/IMP! recognition + decrunch, `xfdTestHunkStructure*`, `xfdGetErrorText` |
+| `xadmaster.library` | `13.1` | `libs/aminet/xadmaster_lib.c` | `25` (`-30..-174`) | Built-in ZIP (Store/Deflate), TAR (ustar), GZIP, LHA (`-lh0-`) clients + CRC16/CRC32 |
+| `iff.library` | `23.2` | `libs/aminet/iff_lib.c` | `19` (`-30..-150`, gap `-108/-114`) | FORM reader/writer, `BMHD`/`CMAP`/`CAMG`/`BODY`, ByteRun1 ILBM encode/decode |
+| `newicon.library` | `40.1` | `libs/aminet/newicon_lib.c` | `9` (`-30..-78`) | `NewDiskObject` I/O via `icon.library`, `ChunkyImage` ↔ planar `Image` remap |
+| `boards.library` | `3.1` | `libs/aminet/boards_lib.c` | `6` (`-30..-60`) | Expansion manufacturer/product table + `expansion.library` `FindConfigDev` walker |
+| `disassembler.library` | `40.5` | `libs/aminet/disassembler_lib.c` | bias `-66..-72` | Clean-room MC680x0 decoder + exact `ds_PutProc` callback ABI (`d0`/`a1`/`a3`/`a4`) |
+| `cdplayer.library` | `37.0` | `libs/aminet/cdplayer_lib.c` | `12` (`-30..-96`, `io_ptr` in `a5`) | Virtual CD-DA drive, TOC, volume, playback state machine |
+| `ttengine.library` | `7.2` | `libs/aminet/ttengine_lib.c` | `17` (`-30..-126`) | Scalable font API backed by `diskfont.library`/`graphics.library` + grayscale `TT_Pixmap` |
+| `triton.library` | `6.115` | `libs/aminet/triton_lib.c` | `35` (`-30..-234`) | Intuition-backed Triton projects/windows using exact `NDK_WA_DUMMY` (`TAG_USER + 99U`) tags |
+| `bgui.library` | `41.11` | `libs/aminet/bgui_lib.c` | `28` (`-30..-192`) | BOOPSI class registry (`MakeClass`/`NewObjectA`), `AllocBitMap`, pooled mem, `utility.library` pack/unpack |
+| `amigaini.library` | `6.0` | `libs/aminet/amigaini_lib.c` | `30` (`-30..-204`) | In-memory INI `[Group]`/`Key=Value` parser/writer via `dos.library` |
+| `jpeg.library` | `6.2` | `libs/aminet/jpeg_lib.c` | `10` (`-30..-84`) | JFIF marker scanner + clean-room baseline DCT encoder/decoder round-trip |
+
+**ROM Budget & Host/QEMU Verification (`0` `[68060 MMU FAULT]`):**
+- `ninja -C build/linux-full`: **PASS** (`47` on-disk Aminet `.library` files staged in `SYS:Libs/`, 0 C warnings, all 7 image formats built)
+- ROM budget: `.extrom` = `1,044,158 / 1,048,576 B` (`4,418 B` free), `.text` = `506,060 B`, `.data` = `3,408 B` (`14,820 B` free in `.text+.data`), `.bss` = `1,325,572 B`
+- `ctest --test-dir build/linux-full --output-on-failure`: **6/6 PASS** (`2.93s`); `./scripts/test_msvc_compat.sh`: **PASS**
+- Live QEMU (`QemuSession` + `LIBTST:ltest`): **`VER_FAILS=0` (16/16 `Version LIBS:<lib>`)**, **`AMINET_LIBS_WAVE2_PASS (16/16)`**, **`MMU_FAULTS=0`**
+
+### Enhanced Graphics Library & Syscall Support (BOBs, Sprites, Mixed-Mode Z-Order Screens)
+
+- **Modules:** `m68k_kernel/gui/gfx_screen_sprite_engine.{h,c}` (`.text`), `m68k_kernel/gui/gels_bobs_engine.c` (`.text`), `kickstart/libs/os32_gfx_ext.c` (`.extrom`), `kickstart/libs/intuition_lib.c`, `kickstart/libs/os32_intuition_ext.c`, `kickstart/libs/graphics_layers.c`, `m68k_kernel/posix/posix_loaders.c` (`SYS_AMIGA_LVO` op `40`), `ndk/libamiga/amiga_elf_bridge.c`, `ndk/include_ext/amigaos68k/amiga_lvo.h`.
+- **ROM Budget (`m68k-linux-gnu-size -A build/linux-full/kickstart31.elf`):**
+  - `.extrom` = `1,045,826 / 1,048,576 B` (`2,750 B` free)
+  - `0x40 + .text + .data` = `522,924 / 524,288 B` (`1,364 B` free)
+- **Host & Portability Tests:**
+  - `test_workbench_subsystems`: **1,045 / 1,045 checks PASSED** (added mixed-mode 3-screen RTG/HAM6/EHB Z-order + copper bars + ViewPort sprite occlusion + attached/soft/collision sprites + fast planar-to-RTG BOB + `VSF_ALPHA_BLEND` + `gels_get_last_collision_mask()` + `gfx_scene_ctl` sprite subops).
+  - `ctest --test-dir build/linux-full --output-on-failure`: **6/6 PASS**; `./scripts/test_msvc_compat.sh`: **ALL CHECKS PASSED**.
+- **Live QEMU (`QemuSession` + `GFXTST:`):**
+  - `DF1:gtest` (m68k Hunk calling `intuition.library` + `graphics.library` LVOs): **`GFX_LVO_TEST_PASS`**
+  - `DF1:gscene` (POSIX ELF calling `SYS_AMIGA_LVO` op `40`): **`STACK=3 Z0=0 Z1=1 Z2=2 BCOLL=0x2 SCOLL=0xc1c0`**, **`GFX_SYSCALL_TEST_PASS`**, **`MMU_FAULTS=0`**.
+

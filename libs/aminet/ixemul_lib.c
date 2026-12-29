@@ -120,11 +120,35 @@ LONG c_ix_setenv(CONST_STRPTR name, CONST_STRPTR val, LONG ov) {
     (void)ov;
     return (g_dos && name && val && am_dos_SetVar(g_dos, name, val, (LONG)am_strlen(val), 0)) ? 0 : -1;
 }
+static BPTR g_owned_cd_lock = 0;
+
 STRPTR c_ix_getcwd(STRPTR buf, ULONG sz) {
-    if (buf && sz >= 5) am_strncpy(buf, "SYS:", sz);
+    if (!buf || sz == 0) { g_errno = 22; return NULL; }
+    if (g_dos) {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.d[1] = (ULONG)(uintptr_t)buf;
+        r.d[2] = sz;
+        if ((LONG)__amiga_lvo_call(g_dos, -564 /* GetCurrentDirName */, &r)) {
+            g_errno = 0;
+            return buf;
+        }
+    }
+    if (sz >= 5) am_strncpy(buf, "SYS:", sz);
+    else buf[0] = '\0';
     return buf;
 }
-LONG c_ix_chdir(CONST_STRPTR path) { (void)path; return 0; }
+LONG c_ix_chdir(CONST_STRPTR path) {
+    if (!g_dos || !path || !path[0]) { g_errno = 2; return -1; }
+    BPTR lk = am_dos_Lock(g_dos, path, -2 /* ACCESS_READ */);
+    if (!lk) { g_errno = 2; return -1; }
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[1] = lk;
+    (void)__amiga_lvo_call(g_dos, -126 /* CurrentDir */, &r);
+    if (g_owned_cd_lock) am_dos_UnLock(g_dos, g_owned_cd_lock);
+    g_owned_cd_lock = lk;
+    g_errno = 0;
+    return 0;
+}
 LONG c_ix_mkdir(CONST_STRPTR path, LONG mode) {
     (void)mode;
     if (!g_dos || !path) return -1;
@@ -155,7 +179,15 @@ LONG c_ix_usleep(ULONG usec) {
     if (g_dos) am_dos_Delay(g_dos, (LONG)(usec / 20000U));
     return 0;
 }
-LONG c_ix_getpid(void) { return 42; }
+LONG c_ix_getpid(void) {
+    if (g_sysbase) {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        r.a[1] = 0;
+        ULONG t = __amiga_lvo_call(g_sysbase, -294 /* FindTask */, &r);
+        if (t) return (LONG)(t & 0x7FFFFFFFUL);
+    }
+    return 42;
+}
 LONG c_ix_errno(void) { return g_errno; }
 CONST_STRPTR c_ix_strerror(LONG e) {
     switch (e) {

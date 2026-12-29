@@ -1,8 +1,9 @@
 #include "ukernel.h"
 
 /* Clean-room Intel HDA Audio + USB/Spooler Printer drivers */
-static uint8_t g_prn_spool[4096];
+static uint8_t g_prn_spool[16384];
 static uint32_t g_prn_spool_len = 0;
+static uint32_t g_prn_spool_rpos = 0;
 static uint32_t g_prn_total = 0;
 static uint32_t g_prn_jobs = 0;
 
@@ -17,8 +18,16 @@ static int spool_write(const void *data, uint32_t len) {
     kprintf("[PRN] Spooled %u byte(s) (total %u)\n", len, g_prn_total);
     return (int)len;
 }
+static int spool_read(void *buf, uint32_t max_len) {
+    if (!buf || max_len == 0U || g_prn_spool_rpos >= g_prn_spool_len) return 0;
+    uint32_t avail = g_prn_spool_len - g_prn_spool_rpos;
+    uint32_t take = (max_len < avail) ? max_len : avail;
+    kmemcpy(buf, g_prn_spool + g_prn_spool_rpos, take);
+    g_prn_spool_rpos += take;
+    return (int)take;
+}
 static int spool_status(void) { return 0; /* ready/online */ }
-static int spool_reset(void) { g_prn_spool_len = 0; return 0; }
+static int spool_reset(void) { g_prn_spool_len = 0; g_prn_spool_rpos = 0; return 0; }
 static int spool_flush(void) { g_prn_jobs++; return 0; }
 static uint32_t spool_total(void) { return g_prn_total; }
 static uint32_t spool_jobs(void) { return g_prn_jobs; }
@@ -37,7 +46,7 @@ static const uk_printer_ops_t g_default_prn = {
     .flush_job = spool_flush,
     .total_bytes = spool_total,
     .job_count = spool_jobs,
-    .read_bytes = NULL,
+    .read_bytes = spool_read,
     .get_device_info = spool_get_info,
 };
 

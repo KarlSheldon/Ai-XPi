@@ -202,10 +202,15 @@ typedef struct khdr { uint32_t sz; uint32_t free; uint32_t magic; struct khdr *n
 static khdr_t *g_kh = NULL;
 
 void k68_heap_init(void) {
-    g_kh = (khdr_t *)K68_KHEAP_BASE;
-    g_kh->sz = K68_KHEAP_SZ - sizeof(khdr_t);
-    g_kh->free = 1; g_kh->magic = KHEAP_MAGIC; g_kh->next = NULL;
-    k68_memset((void *)(uintptr_t)K68_CUSTOM_CHIP_BASE, 0, 4096U);
+    /* Carve out CIA-B ($00BFD000), CIA-A ($00BFE000), and BattClock ($00DC0000) pages */
+    khdr_t *b0 = (khdr_t *)(uintptr_t)0x00300000U;
+    khdr_t *b1 = (khdr_t *)(uintptr_t)0x00BFF000U;
+    khdr_t *b2 = (khdr_t *)(uintptr_t)0x00DC1000U;
+    b0->sz = 0x008FD000U - sizeof(khdr_t); b0->free = 1; b0->magic = KHEAP_MAGIC; b0->next = b1;
+    b1->sz = 0x001C1000U - sizeof(khdr_t); b1->free = 1; b1->magic = KHEAP_MAGIC; b1->next = b2;
+    b2->sz = 0x0003E000U - sizeof(khdr_t); b2->free = 1; b2->magic = KHEAP_MAGIC; b2->next = NULL;
+    g_kh = b0;
+    pv_w32(KPV_CHIPSET_BASE + KPV_CS_CMD, 1U);
 }
 void *k68_malloc(size_t n) {
     if (!n) n = 8;
@@ -494,7 +499,8 @@ static void populate_shared_maps(uint32_t root, bool is_super) {
     for (uint32_t pa = 0; pa < 0x01000000U; pa += 4096U) {
         uint32_t fl = 0;
         if (!is_super) {
-            if (pa >= 0x00E00000U && pa < 0x00F00000U) fl = PTE_WP;
+            if (pa == 0x00BFD000U || pa == 0x00BFE000U || pa == 0x00DC0000U || pa == 0x00DFF000U) fl = 0x40U;
+            else if (pa >= 0x00E00000U && pa < 0x00F80000U) fl = PTE_WP;
             else if (pa >= 0x00F80000U) fl = PTE_WP;
             else if (pa == 0) fl = PTE_WP;
             else fl = PTE_SUPER;

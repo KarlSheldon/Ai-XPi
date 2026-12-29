@@ -4,6 +4,7 @@
 #include "k68_kernel.h"
 
 #define DOS_MAX_VARS      32
+#define DOS_MAX_ALIASES   64
 #define DOS_MAX_RESIDENTS 24
 #define DOS_MAX_PATHS     12
 
@@ -14,7 +15,7 @@ typedef struct {
 
 extern dos_kv_t g_dos_local_vars[DOS_MAX_VARS];
 extern int      g_dos_lvar_cnt;
-extern dos_kv_t g_dos_aliases[DOS_MAX_VARS];
+extern dos_kv_t g_dos_aliases[DOS_MAX_ALIASES];
 extern int      g_dos_alias_cnt;
 extern char     g_dos_residents[DOS_MAX_RESIDENTS][32];
 extern BPTR     g_dos_res_segs[DOS_MAX_RESIDENTS];
@@ -152,6 +153,10 @@ int dcmd_setecho(const char *args);
 int dcmd_history(const char *args);
 int dcmd_theme(const char *args);
 int dcmd_iconset(const char *args);
+int  dos_get_local_var(const char *name, char *out, size_t sz);
+const char *dos_cmd_template(const char *cmd);
+int  dcmd_adddatatypes(const char *args);
+int  dcmd_format_wrap(const char *args);
 void dos_history_record(const char *line);
 
 #endif /* AMIGAOS68K_AMIGADOS_INT_H */

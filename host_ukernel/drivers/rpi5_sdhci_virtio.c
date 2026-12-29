@@ -64,12 +64,17 @@ void uk_net_register(const uk_net_ops_t *o)         { g_net_ops = o; }
 const uk_net_ops_t *uk_net_get(void)                { return g_net_ops; }
 void uk_x64_register(const uk_x64_ops_t *o)         { g_x64_ops = o; }
 const uk_x64_ops_t *uk_x64_get(void)                { return g_x64_ops; }
+static const uk_usb_serial_ops_t *g_usbser_ops = NULL;
+void uk_usb_serial_register(const uk_usb_serial_ops_t *o) { g_usbser_ops = o; }
+const uk_usb_serial_ops_t *uk_usb_serial_get(void)        { return g_usbser_ops; }
+int usb_serial_driver_init(void)                          { return 0; }
 
 void pci_init(void) {}
 int pci_dev_count(void) { return 0; }
 const pci_dev_t *pci_get_dev(int idx) { (void)idx; return NULL; }
 uint32_t pci_cfg_read32(uint8_t b, uint8_t d, uint8_t f, uint16_t o) { (void)b;(void)d;(void)f;(void)o; return 0xFFFFFFFFU; }
 void pci_cfg_write32(uint8_t b, uint8_t d, uint8_t f, uint16_t o, uint32_t v) { (void)b;(void)d;(void)f;(void)o;(void)v; }
+void pci_enable_busmaster(const pci_dev_t *d) { (void)d; }
 
 void sched_init(void) {}
 void kmod_init_subsystem(void) {}

@@ -555,6 +555,8 @@ sm_ctx_t *c_agl_get_ctx(void) { return &g_ctx; }
 struct Library *agl_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 3;
+    lib->lib_Revision = 1;
     memset(&g_ctx, 0, sizeof(g_ctx));
     memset(g_lists, 0, sizeof(g_lists));
     g_ctx.magic = SM_CTX_MAGIC;
@@ -566,6 +568,7 @@ struct Library *agl_init(struct Library *lib, APTR seg, struct Library *sysbase)
     g_ctx.fn_resize      = sm_resize;
     g_ctx.fn_mult_matrix = sm_cb_mult_mat;
     g_ctx.fn_frustum     = c_glFrustum;
+    g_ctx.fn_ortho       = c_glOrtho;
     g_ctx.fn_clear       = c_glClear;
     for (int i = 0; i < MAX_MAT_STACK; i++) { mat_id(g_mv[i]); mat_id(g_pr[i]); }
     g_mv_top = g_pr_top = 0;
@@ -637,9 +640,9 @@ static const ULONG g_agl_functable[] __attribute__((used, section(".text.romtag"
     (ULONG)_agl_id,   /* -510 glLoadIdentity */
     N4, (ULONG)_agl_noop, /* -516..-540 (5 slots) */
     (ULONG)_agl_rot,  /* -546 glRotatef */
-    (ULONG)_agl_noop, /* -552 glScaled */
+    (ULONG)_agl_scl,  /* -552 glScaled */
     (ULONG)_agl_scl,  /* -558 glScalef */
-    (ULONG)_agl_noop, /* -564 glTranslated */
+    (ULONG)_agl_trn,  /* -564 glTranslated */
     (ULONG)_agl_trn,  /* -570 glTranslatef */
     (ULONG)_agl_noop, (ULONG)_agl_noop, /* -576..-582 */
     (ULONG)_agl_genl, /* -588 glGenLists */

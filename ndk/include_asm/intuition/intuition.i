@@ -27,9 +27,13 @@ WA_Title        EQU     $8000006E
 WA_IDCMP        EQU     $8000006A
 WA_Flags        EQU     $8000006B
 WA_CustomScreen EQU     $80000070
+WA_InnerWidth   EQU     $80000076
+WA_InnerHeight  EQU     $80000077
 WA_PubScreen    EQU     $80000079
 WA_Activate     EQU     $80000089
-WA_CloseGadget  EQU     $80000085
-WA_DragBar      EQU     $80000083
-WA_DepthGadget  EQU     $80000084
-WA_SizeGadget   EQU     $80000082
+WA_CloseGadget  EQU     $80000084
+WA_DragBar      EQU     $80000082
+WA_DepthGadget  EQU     $80000083
+WA_SizeGadget   EQU     $80000081
+WA_SimpleRefresh EQU    $8000008C
+WA_SmartRefresh EQU     $8000008D

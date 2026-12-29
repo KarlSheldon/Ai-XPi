@@ -42,7 +42,7 @@ static uint64_t host_ftell(FILE *fp) {
 #define ROM_BASE 0x00F80000U
 #define ROM_SIZE (512U * 1024U)
 #define EXT_BASE 0x00E00000U
-#define EXT_SIZE (1024U * 1024U)
+#define EXT_SIZE (1536U * 1024U)
 #define MAX_DISKS 4
 #define FB_W 1024U
 #define FB_H 768U

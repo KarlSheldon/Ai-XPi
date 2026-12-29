@@ -457,6 +457,7 @@ extern STRPTR rxs_CreateArgstring(const char *str, ULONG length);
 extern void rxs_DeleteRexxMsg(APTR msg);
 extern int arexx_get_active_var(const char *name, char *out, size_t osz);
 extern int arexx_set_active_var(const char *name, const char *val);
+extern int arexx_drop_active_var(const char *name);
 extern int arexx_exec_string(const char *script, const char *argstr, char *result_out, size_t res_sz);
 extern int arexx_exec_file(const char *path, const char *argstr, char *result_out, size_t res_sz);
 extern LONG dos_GetVar(const char *name, char *buf, LONG size, LONG flags);
@@ -597,13 +598,25 @@ LONG GetRexxVarFromMsg(const char *var, APTR msgptr, char **value) {
 LONG SetRexxVarFromMsg(const char *var, APTR msgptr, const char *value) {
     (void)msgptr;
     if (!var) return 10;
-    const char *v = value ? value : "";
 #ifdef PFS3_FREESTANDING
-    if (arexx_set_active_var(var, v)) {
+    if (!value) {
+        if (arexx_drop_active_var(var)) return 0;
         return 0;
     }
-    return (dos_SetVar(var, v, -1, 0) != 0) ? 0 : 10;
+    if (arexx_set_active_var(var, value)) {
+        return 0;
+    }
+    return (dos_SetVar(var, value, -1, 0) != 0) ? 0 : 10;
 #else
+    if (!value) {
+        for (int i = 0; i < 16; i++) {
+            if (g_rx_host_vars[i].used && wb_stricmp(g_rx_host_vars[i].name, var) == 0) {
+                g_rx_host_vars[i].used = 0;
+                break;
+            }
+        }
+        return 0;
+    }
     int slot = -1;
     for (int i = 0; i < 16; i++) {
         if (g_rx_host_vars[i].used && wb_stricmp(g_rx_host_vars[i].name, var) == 0) { slot = i; break; }
@@ -612,7 +625,7 @@ LONG SetRexxVarFromMsg(const char *var, APTR msgptr, const char *value) {
     if (slot < 0) return 10;
     g_rx_host_vars[slot].used = 1;
     wb_strncpy(g_rx_host_vars[slot].name, var, sizeof(g_rx_host_vars[slot].name) - 1U);
-    wb_strncpy(g_rx_host_vars[slot].val, v, sizeof(g_rx_host_vars[slot].val) - 1U);
+    wb_strncpy(g_rx_host_vars[slot].val, value, sizeof(g_rx_host_vars[slot].val) - 1U);
     return 0;
 #endif
 }
@@ -628,9 +641,18 @@ LONG LaunchRexxScript(const char *script, struct MsgPort *replyport, const char 
     if (inline_code) {
         rc = arexx_exec_string(script, "", res, sizeof(res));
     } else {
-        rc = arexx_exec_file(script, "", res, sizeof(res));
-        if (rc == 10 && !res[0] && wb_strchr(script, ' ') != NULL) {
-            rc = arexx_exec_string(script, "", res, sizeof(res));
+        const char *sp = wb_strchr(script, ' ');
+        if (sp) {
+            char spath[128];
+            size_t pl = (size_t)(sp - script);
+            if (pl >= sizeof(spath)) pl = sizeof(spath) - 1U;
+            wb_memcpy(spath, script, pl);
+            spath[pl] = '\0';
+            while (*sp == ' ') sp++;
+            rc = arexx_exec_file(spath, sp, res, sizeof(res));
+            if (rc == 10 && !res[0]) rc = arexx_exec_string(script, "", res, sizeof(res));
+        } else {
+            rc = arexx_exec_file(script, "", res, sizeof(res));
         }
     }
     /* Allocate a RexxMsg carrying result1/result2 and deliver to replyport if supplied */

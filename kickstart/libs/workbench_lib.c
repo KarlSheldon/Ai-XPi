@@ -18,7 +18,7 @@ static int g_appmenu_cnt = 0;
 void workbench_lib_init(void) {
 #ifdef PFS3_FREESTANDING
     if (!exec_find_name(&g_sysbase->PortList, "WORKBENCH")) {
-        exec_create_port("WORKBENCH", 0);
+        exec_create_sys_port("WORKBENCH", 0);
     }
 #endif
 }

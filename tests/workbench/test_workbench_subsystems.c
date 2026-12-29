@@ -43,6 +43,8 @@ static void tb_host_menu_cb(struct Window *w, int menu_idx) {
 #include "libraries/scanner_vendors.h"
 #include "libraries/mui_clean.h"
 #include "devices/narrator_synth.h"
+#include "graphics/clip.h"
+#include "libraries/asl.h"
 #include "wb_prefs_iff.h"
 
 /* Host CTest suite verifying ALL Stage 2 clean-room Workbench subsystems & Phase 4 libs! */
@@ -5262,6 +5264,231 @@ int main(int argc, char **argv) {
                   "iconset.prefs round-trip preserved override & borderless flags");
             remove(ipf);
         }
+    }
+
+    /* Wave 7 Aminet regression tests: struct Layer Width/Height/LayerInfo + ASLFR NDK tags & NULL guards */
+    {
+        struct Layer_Info *w7_li = NewLayerInfo();
+        CHECK(w7_li != NULL, "W7 NewLayerInfo");
+        struct Layer *w7_l = CreateUpfrontLayer(w7_li, NULL, 10, 20, 109, 99, LAYERSIMPLE, NULL);
+        CHECK(w7_l != NULL, "W7 CreateUpfrontLayer");
+        CHECK(w7_l->LayerInfo == w7_li, "W7 Layer.LayerInfo preserved");
+        CHECK(w7_l->Width == 100 && w7_l->Height == 80, "W7 Layer initial Width/Height");
+        CHECK(SizeLayer(0, w7_l, 20, 15) == TRUE, "W7 SizeLayer");
+        CHECK(w7_l->Width == 120 && w7_l->Height == 95, "W7 Layer Width/Height after SizeLayer");
+        CHECK(MoveSizeLayer(w7_l, 5, 5, -10, -5) == TRUE, "W7 MoveSizeLayer");
+        CHECK(w7_l->Width == 110 && w7_l->Height == 90, "W7 Layer Width/Height after MoveSizeLayer");
+        DisposeLayerInfo(NULL); /* must be safe no-op */
+        DisposeLayerInfo(w7_li);
+
+        CHECK(ASLFR_InitialPattern == (ASL_TB + 10U), "W7 ASLFR_InitialPattern == ASL_TB+10");
+        CHECK(ASLFR_DoMultiSelect == (ASL_TB + 45U), "W7 ASLFR_DoMultiSelect == ASL_TB+45");
+        CHECK(ASLFR_DoPatterns == (ASL_TB + 46U), "W7 ASLFR_DoPatterns == ASL_TB+46");
+    }
+
+    /* Mixed-Mode Z-Order Screens, Enhanced Sprites (AGA/Attached/ViewPort/Collision) & Enhanced BOBs/GELs */
+    {
+        extern void gfx_screen_classify_mode(struct Screen *s, ULONG display_id, UWORD w, UWORD h, UWORD depth);
+        extern struct BitMap *gfx_screen_alloc_backing(UWORD w, UWORD h, UWORD depth, ULONG mode_flags);
+        extern void gfx_screen_free_backing(struct BitMap *bm);
+        extern void gfx_composite_screens_zorder(struct BitMap *dst_bm, struct Screen *front_screen);
+        extern LONG GetExtSpriteA(APTR sprite, const struct TagItem *tags);
+        extern ULONG ChangeExtSpriteA(struct ViewPort *vp, APTR oldsp, APTR newsp, const struct TagItem *tags);
+        extern ULONG gfx_sprite_get_collisions(void);
+        extern void gfx_sprite_reset_all(void);
+        extern LONG gfx_scene_ctl(LONG subop, IPTR a1, IPTR a2, IPTR a3);
+        extern ULONG gels_get_last_collision_mask(void);
+
+        gfx_sprite_reset_all();
+
+        /* 1. Three-screen mixed-mode Z-order stack:
+         *    Back  (z=2): RTG ARGB32 640x400 at (0,0) filled 0xFF112233
+         *    Mid   (z=1): PAL LoRes HAM6 160x100 at (0,120) -> 2x scaled to 320x200
+         *    Front (z=0): PAL HiRes EHB 320x100 at (0,260) -> 1x2 scaled to 320x200 */
+        ULONG disp_px[640 * 400];
+        memset(disp_px, 0, sizeof(disp_px));
+        struct BitMap disp_bm;
+        memset(&disp_bm, 0, sizeof(disp_bm));
+        disp_bm.Flags = BMF_RTG_ARGB32; disp_bm.bm_Width = 640; disp_bm.bm_Height = 400;
+        disp_bm.bm_Stride = 640; disp_bm.bm_ARGB = disp_px; disp_bm.Depth = 32;
+
+        struct Screen s_rtg, s_ham, s_ehb;
+        memset(&s_rtg, 0, sizeof(s_rtg));
+        memset(&s_ham, 0, sizeof(s_ham));
+        memset(&s_ehb, 0, sizeof(s_ehb));
+
+        /* Back RTG */
+        gfx_screen_classify_mode(&s_rtg, 0x50001300U, 640, 400, 32);
+        struct BitMap *bm_rtg = gfx_screen_alloc_backing(640, 400, 32, s_rtg.sc_ModeFlags);
+        CHECK(bm_rtg && (bm_rtg->Flags & BMF_RTG_ARGB32), "MIX RTG backing allocated");
+        for (int i = 0; i < 640 * 400; i++) bm_rtg->bm_ARGB[i] = 0xFF112233U;
+        s_rtg.Width = 640; s_rtg.Height = 400; s_rtg.LeftEdge = 0; s_rtg.TopEdge = 0;
+        s_rtg.sc_BitMapPtr = bm_rtg; s_rtg.RastPort.BitMap = bm_rtg;
+
+        /* Mid HAM6: ctrl=00 pen 0 -> (0,0,0), pixel 1 modifies R=0xF -> (FF,00,00), pixel 2 modifies B=0xF -> (FF,00,FF) */
+        gfx_screen_classify_mode(&s_ham, 0x00021000U | V_HAM, 160, 100, 6);
+        CHECK((s_ham.sc_ModeFlags & SCR_MF_HAM6) && (s_ham.sc_ModeFlags & SCR_MF_LORES), "MIX HAM6 LoRes classified");
+        struct BitMap *bm_ham = gfx_screen_alloc_backing(160, 100, 6, s_ham.sc_ModeFlags);
+        struct ColorMap *cm_ham = GetColorMap(64);
+        cm_ham->ColorTable[0] = 0xFF000000U;
+        cm_ham->ColorTable[17] = 0xFF00FF00U; /* sprite pen 17 = bright green */
+        s_ham.Width = 160; s_ham.Height = 100; s_ham.LeftEdge = 0; s_ham.TopEdge = 120;
+        s_ham.sc_BitMapPtr = bm_ham; s_ham.RastPort.BitMap = bm_ham;
+        s_ham.ViewPort.ColorMap = cm_ham; s_ham.RastPort.ColorMap = cm_ham;
+        for (int y = 0; y < 100; y++) {
+            ULONG off = (ULONG)y * bm_ham->BytesPerRow;
+            /* x=0: 0x00 (base), x=1: 0x2F (mod R=0xF), x=2: 0x1F (mod B=0xF) */
+            bm_ham->Planes[5][off] = 0x40U; /* bit 1 = R-mod */
+            bm_ham->Planes[4][off] = 0x20U; /* bit 2 = B-mod */
+            for (int p = 0; p < 4; p++) bm_ham->Planes[p][off] = 0x60U; /* val=0xF at x=1,2 */
+        }
+
+        /* Front EHB: pen 1 = 0xFF884422, pen 33 (1+32) = half-bright 0xFF442211 */
+        gfx_screen_classify_mode(&s_ehb, 0x00021000U | V_HIRES | V_EXTRA_HALFBRITE, 320, 100, 6);
+        CHECK((s_ehb.sc_ModeFlags & SCR_MF_EHB) && (s_ehb.sc_ModeFlags & SCR_MF_HIRES), "MIX EHB HiRes classified");
+        struct BitMap *bm_ehb = gfx_screen_alloc_backing(320, 100, 6, s_ehb.sc_ModeFlags);
+        struct ColorMap *cm_ehb = GetColorMap(64);
+        cm_ehb->ColorTable[1] = 0xFF884422U;
+        s_ehb.Width = 320; s_ehb.Height = 100; s_ehb.LeftEdge = 0; s_ehb.TopEdge = 260;
+        s_ehb.sc_BitMapPtr = bm_ehb; s_ehb.RastPort.BitMap = bm_ehb;
+        s_ehb.ViewPort.ColorMap = cm_ehb; s_ehb.RastPort.ColorMap = cm_ehb;
+        for (int y = 0; y < 100; y++) {
+            ULONG off = (ULONG)y * bm_ehb->BytesPerRow;
+            bm_ehb->Planes[0][off] = 0xC0U; /* x=0: pen 1, x=1: pen 33 */
+            bm_ehb->Planes[5][off] = 0x40U;
+        }
+
+        /* Link front -> mid -> back */
+        s_ehb.NextScreen = &s_ham;
+        s_ham.NextScreen = &s_rtg;
+        s_rtg.NextScreen = NULL;
+
+        /* Attach a ViewPort sprite to s_ham that extends down past y=260 -> MUST be occluded by s_ehb! */
+        ULONG hspr_px[16 * 16];
+        for (int i = 0; i < 256; i++) hspr_px[i] = 0xFF00FF00U;
+        struct BitMap hspr_bm;
+        memset(&hspr_bm, 0, sizeof(hspr_bm));
+        hspr_bm.Flags = BMF_RTG_ARGB32; hspr_bm.bm_Width = 16; hspr_bm.bm_Height = 16;
+        hspr_bm.bm_Stride = 16; hspr_bm.bm_ARGB = hspr_px;
+        struct TagItem spr_tags[] = { { SPRITEA_Width, 16 }, { SPRITEA_XReplication, 2 }, { TAG_DONE, 0 } };
+        APTR hspr_data = AllocSpriteDataA(&hspr_bm, spr_tags);
+        UBYTE hspr[12]; memset(hspr, 0, sizeof(hspr));
+        hspr[5] = 16;
+        struct TagItem gs_soft[] = { { GSTAG_SOFTSPRITE, 1 }, { TAG_DONE, 0 } };
+        LONG hslot = GetExtSpriteA(hspr, gs_soft);
+        CHECK(hslot >= 8, "SPR GSTAG_SOFTSPRITE allocated slot >= 8");
+        ChangeExtSpriteA(&s_ham.ViewPort, hspr, hspr_data, NULL);
+        MoveSprite(&s_ham.ViewPort, hspr, 10, 62); /* 120 + 62*2 = 244..276, overlaps s_ehb at y=260 */
+
+        gfx_composite_screens_zorder(&disp_bm, &s_ehb);
+        CHECK(disp_px[10 * 640 + 10] == 0xFF112233U, "MIX back RTG visible at y=10");
+        CHECK(disp_px[118 * 640 + 10] == 0xFF101018U && disp_px[119 * 640 + 10] == 0xFF000000U, "MIX copper bar above s_ham");
+        CHECK(disp_px[120 * 640 + 2] == 0xFFFF0000U && disp_px[120 * 640 + 3] == 0xFFFF0000U, "MIX HAM6 mod-R 2x scaled");
+        CHECK(disp_px[120 * 640 + 4] == 0xFFFF00FFU, "MIX HAM6 hold-R + mod-B magenta");
+        CHECK(disp_px[258 * 640 + 10] == 0xFF101018U && disp_px[259 * 640 + 10] == 0xFF000000U, "MIX copper bar above s_ehb");
+        CHECK(disp_px[260 * 640 + 0] == 0xFF884422U, "MIX EHB pen 1 full-bright");
+        CHECK(disp_px[260 * 640 + 1] == 0xFF442211U, "MIX EHB pen 33 half-bright");
+        CHECK(disp_px[248 * 640 + 24] == 0xFF00FF00U, "SPR ViewPort sprite visible on s_ham at y=248");
+        CHECK(disp_px[264 * 640 + 24] != 0xFF00FF00U, "SPR ViewPort sprite occluded behind front s_ehb at y=264");
+
+        /* Swap Z-order: bring s_ham to front -> its sprite at y=264 now renders over s_ehb! */
+        s_ham.NextScreen = &s_ehb;
+        s_ehb.NextScreen = &s_rtg;
+        s_rtg.NextScreen = NULL;
+        gfx_composite_screens_zorder(&disp_bm, &s_ham);
+        CHECK(disp_px[264 * 640 + 24] == 0xFF00FF00U, "MIX Z-order reorder puts s_ham + sprite in front");
+
+        FreeSprite((WORD)hslot);
+        FreeSpriteData(hspr_data);
+
+        /* 2. Attached 16-color sprite pair + AGA 32-px + collision detection */
+        UBYTE asp[12], bsp[12];
+        memset(asp, 0, sizeof(asp)); memset(bsp, 0, sizeof(bsp));
+        asp[5] = 8; bsp[5] = 8;
+        struct TagItem gs_att[] = { { GSTAG_ATTACHED, 1 }, { TAG_DONE, 0 } };
+        LONG apair = GetExtSpriteA(asp, gs_att);
+        CHECK(apair >= 0 && (apair & 1) == 0 && apair < 8, "SPR GSTAG_ATTACHED reserved aligned even/odd pair");
+        LONG bslot = GetSprite(bsp, -1);
+        ULONG cpx[16 * 8];
+        for (int i = 0; i < 128; i++) cpx[i] = 0xFFFF8800U;
+        struct BitMap csbm; memset(&csbm, 0, sizeof(csbm));
+        csbm.Flags = BMF_RTG_ARGB32; csbm.bm_Width = 16; csbm.bm_Height = 8;
+        csbm.bm_Stride = 16; csbm.bm_ARGB = cpx;
+        APTR csd = AllocSpriteDataA(&csbm, NULL);
+        ChangeSprite(NULL, asp, csd);
+        ChangeSprite(NULL, bsp, csd);
+        MoveSprite(NULL, asp, 20, 20);
+        MoveSprite(NULL, bsp, 24, 22);
+        disp_px[20 * 640 + 20] = 0xFF556677U; /* distinct playfield pixel */
+        (void)gfx_sprite_get_collisions();
+        gfx_composite_sprites_before_present(&disp_bm);
+        ULONG scoll = gfx_sprite_get_collisions();
+        CHECK((scoll & (1UL << (apair & 7))) && (scoll & (1UL << (bslot & 7))), "SPR pixel-accurate sprite-to-sprite collision");
+        CHECK((scoll & 0xFF00U) != 0U, "SPR sprite-to-playfield collision bit set");
+        gfx_restore_sprites_after_present(&disp_bm);
+        FreeSprite((WORD)apair);
+        FreeSprite((WORD)bslot);
+        FreeSpriteData(csd);
+
+        /* 3. Fast planar-to-RTG BOB draw using ViewPort->ColorMap + ARGB32 alpha blend (a=128) + collision mask */
+        ULONG bfb[64 * 64];
+        for (int i = 0; i < 64 * 64; i++) bfb[i] = 0xFF0000FFU; /* pure blue bg */
+        struct BitMap bbm; memset(&bbm, 0, sizeof(bbm));
+        bbm.Flags = BMF_RTG_ARGB32; bbm.bm_Width = 64; bbm.bm_Height = 64;
+        bbm.bm_Stride = 64; bbm.bm_ARGB = bfb;
+        struct ColorMap *vcm = GetColorMap(16);
+        vcm->ColorTable[1] = 0xFF12AB34U;
+        struct ViewPort bvp; memset(&bvp, 0, sizeof(bvp));
+        bvp.ColorMap = vcm;
+        struct GelsInfo bgi; struct collTable bct;
+        struct VSprite bgh, bgt, pvs, avs;
+        struct Bob pbob, abob;
+        memset(&bgi, 0, sizeof(bgi)); memset(&bct, 0, sizeof(bct));
+        memset(&bgh, 0, sizeof(bgh)); memset(&bgt, 0, sizeof(bgt));
+        memset(&pvs, 0, sizeof(pvs)); memset(&avs, 0, sizeof(avs));
+        memset(&pbob, 0, sizeof(pbob)); memset(&abob, 0, sizeof(abob));
+        bgi.collHandler = &bct; bgi.leftmost = 0; bgi.topmost = 0; bgi.rightmost = 64; bgi.bottommost = 64;
+        struct RastPort brp2; memset(&brp2, 0, sizeof(brp2));
+        brp2.BitMap = &bbm; brp2.GelsInfo = &bgi;
+        UWORD pimg[4]; pimg[0] = 0xFFFFU; pimg[1] = 0xFFFFU; pimg[2] = 0xFFFFU; pimg[3] = 0xFFFFU;
+        pvs.X = 4; pvs.Y = 4; pvs.Width = 1; pvs.Height = 4; pvs.Depth = 1;
+        pvs.MeMask = 4; pvs.HitMask = 4; pvs.ImageData = (WORD *)pimg; pbob.BobVSprite = &pvs;
+        ULONG aimg[16 * 4];
+        for (int i = 0; i < 64; i++) aimg[i] = 0x80FF0000U; /* 50% alpha red over blue */
+        avs.X = 12; avs.Y = 4; avs.Width = 1; avs.Height = 4; avs.Depth = 32;
+        avs.Flags = VSF_RTG_ARGB32 | VSF_ALPHA_BLEND;
+        avs.MeMask = 4; avs.HitMask = 4; avs.ImageData = (WORD *)aimg; abob.BobVSprite = &avs;
+        InitGels(&bgh, &bgt, &bgi);
+        InitMasks(&pvs);
+        InitMasks(&avs);
+        AddBob(&pbob, &brp2);
+        AddBob(&abob, &brp2);
+        SortGList(&brp2);
+        DrawGList(&brp2, &bvp);
+        CHECK(bfb[4 * 64 + 4] == 0xFF12AB34U, "BOB fast planar-to-RTG used ViewPort ColorMap");
+        ULONG ab_px = bfb[4 * 64 + 24];
+        ULONG ab_r = (ab_px >> 16) & 255U, ab_b = ab_px & 255U;
+        CHECK(ab_r >= 120U && ab_r <= 136U && ab_b >= 120U && ab_b <= 136U, "BOB VSF_ALPHA_BLEND blended a=128 over blue");
+        DoCollision(&brp2);
+        CHECK((gels_get_last_collision_mask() & 4U) != 0U, "BOB gels_get_last_collision_mask recorded hit bit 2");
+        if (pvs.CollMask) wb_free(pvs.CollMask);
+        if (pvs.BorderLine) wb_free(pvs.BorderLine);
+        if (avs.CollMask) wb_free(avs.CollMask);
+        if (avs.BorderLine) wb_free(avs.BorderLine);
+        FreeColorMap(vcm);
+
+        /* 4. gfx_scene_ctl sprite subops on host */
+        struct { WORD rn; UWORD w, h, d; ULONG fl; LONG sh; } sra = { -1, 16, 16, 32, 2U, 0 };
+        LONG sc_spr = gfx_scene_ctl(10, (IPTR)&sra, 0, 0);
+        CHECK(sc_spr >= 8, "SCENE gfx_scene_ctl SPR_ALLOC soft sprite");
+        CHECK(gfx_scene_ctl(11, (IPTR)sc_spr, 0, 0) == 0, "SCENE gfx_scene_ctl SPR_FREE");
+
+        gfx_screen_free_backing(bm_rtg);
+        gfx_screen_free_backing(bm_ham);
+        gfx_screen_free_backing(bm_ehb);
+        FreeColorMap(cm_ham);
+        FreeColorMap(cm_ehb);
+        gfx_sprite_reset_all();
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

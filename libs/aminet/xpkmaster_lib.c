@@ -64,6 +64,8 @@ static struct Library *g_dos = NULL;
 struct Library *xpkm_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 5;
+    lib->lib_Revision = 2;
     g_dos = am_OpenLibrary("dos.library", 36);
     return lib;
 }

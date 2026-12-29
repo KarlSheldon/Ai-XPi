@@ -12,6 +12,8 @@
 #include <lua.h>
 #include <lualib.h>
 #include <lauxlib.h>
+#include <GLES2/gl2.h>
+#include <mesa/mesa_pv.h>
 #include "aw_fast_ascii.h"
 
 #define AW_MAX_SCRIPT_BYTES (256U * 1024U)
@@ -106,6 +108,16 @@ static JSValue js_el_get_attr(JSContext *ctx, JSValueConst this_val, int argc, J
     return val ? JS_NewString(ctx, val) : JS_NULL;
 }
 
+static uint32_t aw_js_hash_cs(const char *s) {
+    if (!s || !s[0]) return 0U;
+    uint32_t h = 2166136261U;
+    for (size_t i = 0; s[i]; i++) {
+        h ^= (uint32_t)(unsigned char)s[i];
+        h *= 16777619U;
+    }
+    return h;
+}
+
 static JSValue js_el_set_attr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
     int32_t idx = -1;
@@ -118,7 +130,10 @@ static JSValue js_el_set_attr(JSContext *ctx, JSValueConst this_val, int argc, J
     if (an && av) {
         aw_dom_node_t *dn = &sc->tab->nodes[idx];
         char *dup = aw_arena_strdup(&sc->tab->doc_arena, av);
-        if (strcasecmp(an, "id") == 0) dn->id_attr = dup;
+        if (strcasecmp(an, "id") == 0) {
+            dn->id_attr = dup;
+            dn->id_hash = (dup && dup[0]) ? aw_js_hash_cs(dup) : 0U;
+        }
         else if (strcasecmp(an, "class") == 0) dn->class_attr = dup;
         else if (strcasecmp(an, "href") == 0) dn->href = dup;
         else if (strcasecmp(an, "src") == 0) dn->src = dup;
@@ -129,27 +144,239 @@ static JSValue js_el_set_attr(JSContext *ctx, JSValueConst this_val, int argc, J
     return JS_UNDEFINED;
 }
 
-static JSValue js_cl_contains(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
-    int32_t idx = -1;
-    JSValue iv = JS_GetPropertyStr(ctx, this_val, "__nodeIdx");
-    JS_ToInt32(ctx, &idx, iv);
-    JS_FreeValue(ctx, iv);
-    if (!sc || !sc->tab || idx < 0 || idx >= sc->tab->node_count || argc < 1) return JS_FALSE;
-    const char *cls = sc->tab->nodes[idx].class_attr;
-    const char *tok = JS_ToCString(ctx, argv[0]);
-    if (!tok || !cls) { if (tok) JS_FreeCString(ctx, tok); return JS_FALSE; }
+static bool aw_cl_has_token(const char *cls, const char *tok) {
+    if (!cls || !tok || !tok[0]) return false;
     size_t tl = strlen(tok);
-    bool found = false;
     const char *p = cls;
     while (*p) {
         while (*p == ' ' || *p == '\t' || *p == '\n') p++;
         const char *st = p;
         while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
-        if ((size_t)(p - st) == tl && strncmp(st, tok, tl) == 0) { found = true; break; }
+        if ((size_t)(p - st) == tl && strncmp(st, tok, tl) == 0) return true;
     }
+    return false;
+}
+
+static void aw_cl_add_token(aw_tab_t *tab, aw_dom_node_t *dn, const char *tok) {
+    if (!tab || !dn || !tok || !tok[0]) return;
+    if (aw_cl_has_token(dn->class_attr, tok)) return;
+    const char *old = dn->class_attr ? dn->class_attr : "";
+    size_t ol = strlen(old), tl = strlen(tok);
+    char *nb = (char *)aw_arena_alloc(&tab->doc_arena, ol + (ol ? 1U : 0U) + tl + 1U);
+    if (!nb) return;
+    if (ol) {
+        memcpy(nb, old, ol);
+        nb[ol] = ' ';
+        memcpy(nb + ol + 1, tok, tl + 1);
+    } else {
+        memcpy(nb, tok, tl + 1);
+    }
+    dn->class_attr = nb;
+}
+
+static void aw_cl_remove_token(aw_tab_t *tab, aw_dom_node_t *dn, const char *tok) {
+    if (!tab || !dn || !dn->class_attr || !tok || !tok[0]) return;
+    if (!aw_cl_has_token(dn->class_attr, tok)) return;
+    size_t tl = strlen(tok);
+    const char *old = dn->class_attr;
+    char *nb = (char *)aw_arena_alloc(&tab->doc_arena, strlen(old) + 1U);
+    if (!nb) return;
+    size_t out = 0;
+    const char *p = old;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+        const char *st = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
+        size_t wl = (size_t)(p - st);
+        if (wl == 0) continue;
+        if (wl == tl && strncmp(st, tok, tl) == 0) continue;
+        if (out > 0) nb[out++] = ' ';
+        memcpy(nb + out, st, wl);
+        out += wl;
+    }
+    nb[out] = 0;
+    dn->class_attr = nb;
+}
+
+static int aw_cl_node_idx(JSContext *ctx, JSValueConst this_val) {
+    int32_t idx = -1;
+    JSValue iv = JS_GetPropertyStr(ctx, this_val, "__nodeIdx");
+    JS_ToInt32(ctx, &idx, iv);
+    JS_FreeValue(ctx, iv);
+    return (int)idx;
+}
+
+static JSValue js_cl_contains(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    int idx = aw_cl_node_idx(ctx, this_val);
+    if (!sc || !sc->tab || idx < 0 || idx >= sc->tab->node_count || argc < 1) return JS_FALSE;
+    const char *tok = JS_ToCString(ctx, argv[0]);
+    if (!tok) return JS_FALSE;
+    bool found = aw_cl_has_token(sc->tab->nodes[idx].class_attr, tok);
     JS_FreeCString(ctx, tok);
     return JS_NewBool(ctx, found);
+}
+
+static JSValue js_cl_add(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    int idx = aw_cl_node_idx(ctx, this_val);
+    if (!sc || !sc->tab || idx < 0 || idx >= sc->tab->node_count) return JS_UNDEFINED;
+    for (int i = 0; i < argc; i++) {
+        const char *tok = JS_ToCString(ctx, argv[i]);
+        if (tok) {
+            aw_cl_add_token(sc->tab, &sc->tab->nodes[idx], tok);
+            JS_FreeCString(ctx, tok);
+        }
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_cl_remove(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    int idx = aw_cl_node_idx(ctx, this_val);
+    if (!sc || !sc->tab || idx < 0 || idx >= sc->tab->node_count) return JS_UNDEFINED;
+    for (int i = 0; i < argc; i++) {
+        const char *tok = JS_ToCString(ctx, argv[i]);
+        if (tok) {
+            aw_cl_remove_token(sc->tab, &sc->tab->nodes[idx], tok);
+            JS_FreeCString(ctx, tok);
+        }
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_cl_toggle(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    int idx = aw_cl_node_idx(ctx, this_val);
+    if (!sc || !sc->tab || idx < 0 || idx >= sc->tab->node_count || argc < 1) return JS_FALSE;
+    const char *tok = JS_ToCString(ctx, argv[0]);
+    if (!tok) return JS_FALSE;
+    aw_dom_node_t *dn = &sc->tab->nodes[idx];
+    bool present = aw_cl_has_token(dn->class_attr, tok);
+    bool want = (argc >= 2) ? (JS_ToBool(ctx, argv[1]) > 0) : !present;
+    if (want && !present) aw_cl_add_token(sc->tab, dn, tok);
+    else if (!want && present) aw_cl_remove_token(sc->tab, dn, tok);
+    JS_FreeCString(ctx, tok);
+    return JS_NewBool(ctx, want);
+}
+
+/* ==================== WebGL 1.0/2.0 (Mesa 3D / GLES2) ==================== */
+static void *g_aw_webgl_ctx = NULL;
+
+static JSValue js_wgl_clear_color(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    double r = 0, g = 0, b = 0, a = 1;
+    if (argc >= 1) JS_ToFloat64(ctx, &r, argv[0]);
+    if (argc >= 2) JS_ToFloat64(ctx, &g, argv[1]);
+    if (argc >= 3) JS_ToFloat64(ctx, &b, argv[2]);
+    if (argc >= 4) JS_ToFloat64(ctx, &a, argv[3]);
+    glClearColor((GLfloat)r, (GLfloat)g, (GLfloat)b, (GLfloat)a);
+    return JS_UNDEFINED;
+}
+static JSValue js_wgl_clear(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    uint32_t m = GL_COLOR_BUFFER_BIT;
+    if (argc >= 1) JS_ToUint32(ctx, &m, argv[0]);
+    glClear(m);
+    return JS_UNDEFINED;
+}
+static JSValue js_wgl_viewport(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int32_t x = 0, y = 0, w = 320, h = 240;
+    if (argc >= 4) {
+        JS_ToInt32(ctx, &x, argv[0]); JS_ToInt32(ctx, &y, argv[1]);
+        JS_ToInt32(ctx, &w, argv[2]); JS_ToInt32(ctx, &h, argv[3]);
+    }
+    glViewport(x, y, w, h);
+    return JS_UNDEFINED;
+}
+static JSValue js_wgl_enable(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t c = 0; if (argc >= 1) JS_ToUint32(ctx, &c, argv[0]); glEnable(c); return JS_UNDEFINED;
+}
+static JSValue js_wgl_disable(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t c = 0; if (argc >= 1) JS_ToUint32(ctx, &c, argv[0]); glDisable(c); return JS_UNDEFINED;
+}
+static JSValue js_wgl_get_param(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    uint32_t p = 0;
+    if (argc >= 1) JS_ToUint32(ctx, &p, argv[0]);
+    if (p == GL_VENDOR || p == GL_RENDERER || p == GL_VERSION || p == GL_SHADING_LANGUAGE_VERSION) {
+        return JS_NewString(ctx, (const char *)glGetString(p));
+    }
+    return JS_NULL;
+}
+static JSValue js_wgl_create_shader(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t t = GL_VERTEX_SHADER; if (argc >= 1) JS_ToUint32(ctx, &t, argv[0]);
+    return JS_NewUint32(ctx, glCreateShader(t));
+}
+static JSValue js_wgl_compile_shader(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t s = 0; if (argc >= 1) JS_ToUint32(ctx, &s, argv[0]); glCompileShader(s); return JS_UNDEFINED;
+}
+static JSValue js_wgl_create_prog(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)ctx; (void)this_val; (void)argc; (void)argv; return JS_NewUint32(ctx, glCreateProgram());
+}
+static JSValue js_wgl_link_prog(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t p = 0; if (argc >= 1) JS_ToUint32(ctx, &p, argv[0]); glLinkProgram(p); return JS_UNDEFINED;
+}
+static JSValue js_wgl_use_prog(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t p = 0; if (argc >= 1) JS_ToUint32(ctx, &p, argv[0]); glUseProgram(p); return JS_UNDEFINED;
+}
+static JSValue js_wgl_draw_arrays(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; uint32_t mode = GL_TRIANGLES; int32_t f = 0, cnt = 0;
+    if (argc >= 3) { JS_ToUint32(ctx, &mode, argv[0]); JS_ToInt32(ctx, &f, argv[1]); JS_ToInt32(ctx, &cnt, argv[2]); }
+    glDrawArrays(mode, f, cnt);
+    return JS_UNDEFINED;
+}
+static JSValue js_wgl_flush(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)ctx; (void)this_val; (void)argc; (void)argv; glFlush(); return JS_UNDEFINED;
+}
+
+static JSValue js_el_get_context(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    if (argc < 1) return JS_NULL;
+    const char *kind = JS_ToCString(ctx, argv[0]);
+    if (!kind) return JS_NULL;
+    int is_gl = (strcasecmp(kind, "webgl") == 0 ||
+                 strcasecmp(kind, "webgl2") == 0 ||
+                 strcasecmp(kind, "experimental-webgl") == 0);
+    JS_FreeCString(ctx, kind);
+    if (!is_gl) return JS_NULL;
+    if (mesa_pv_available() && !(mesa_pv_read(PV_MESA_FLAGS) & MESA_FLAG_WEBGL_ENABLE)) {
+        return JS_NULL;
+    }
+    if (!g_aw_webgl_ctx) g_aw_webgl_ctx = aiXGLCreateContext(320, 240, NULL);
+    if (!g_aw_webgl_ctx) return JS_NULL;
+    aiXGLMakeCurrent(g_aw_webgl_ctx);
+
+    JSValue gl = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, gl, "COLOR_BUFFER_BIT", JS_NewUint32(ctx, GL_COLOR_BUFFER_BIT));
+    JS_SetPropertyStr(ctx, gl, "DEPTH_BUFFER_BIT", JS_NewUint32(ctx, GL_DEPTH_BUFFER_BIT));
+    JS_SetPropertyStr(ctx, gl, "TRIANGLES",        JS_NewUint32(ctx, GL_TRIANGLES));
+    JS_SetPropertyStr(ctx, gl, "DEPTH_TEST",       JS_NewUint32(ctx, GL_DEPTH_TEST));
+    JS_SetPropertyStr(ctx, gl, "BLEND",            JS_NewUint32(ctx, GL_BLEND));
+    JS_SetPropertyStr(ctx, gl, "VENDOR",           JS_NewUint32(ctx, GL_VENDOR));
+    JS_SetPropertyStr(ctx, gl, "RENDERER",         JS_NewUint32(ctx, GL_RENDERER));
+    JS_SetPropertyStr(ctx, gl, "VERSION",          JS_NewUint32(ctx, GL_VERSION));
+    JS_SetPropertyStr(ctx, gl, "SHADING_LANGUAGE_VERSION", JS_NewUint32(ctx, GL_SHADING_LANGUAGE_VERSION));
+    JS_SetPropertyStr(ctx, gl, "VERTEX_SHADER",    JS_NewUint32(ctx, GL_VERTEX_SHADER));
+    JS_SetPropertyStr(ctx, gl, "FRAGMENT_SHADER",  JS_NewUint32(ctx, GL_FRAGMENT_SHADER));
+    JS_SetPropertyStr(ctx, gl, "clearColor",       JS_NewCFunction(ctx, js_wgl_clear_color, "clearColor", 4));
+    JS_SetPropertyStr(ctx, gl, "clear",            JS_NewCFunction(ctx, js_wgl_clear, "clear", 1));
+    JS_SetPropertyStr(ctx, gl, "viewport",         JS_NewCFunction(ctx, js_wgl_viewport, "viewport", 4));
+    JS_SetPropertyStr(ctx, gl, "enable",           JS_NewCFunction(ctx, js_wgl_enable, "enable", 1));
+    JS_SetPropertyStr(ctx, gl, "disable",          JS_NewCFunction(ctx, js_wgl_disable, "disable", 1));
+    JS_SetPropertyStr(ctx, gl, "getParameter",     JS_NewCFunction(ctx, js_wgl_get_param, "getParameter", 1));
+    JS_SetPropertyStr(ctx, gl, "createShader",     JS_NewCFunction(ctx, js_wgl_create_shader, "createShader", 1));
+    JS_SetPropertyStr(ctx, gl, "shaderSource",     JS_NewCFunction(ctx, js_noop, "shaderSource", 2));
+    JS_SetPropertyStr(ctx, gl, "compileShader",    JS_NewCFunction(ctx, js_wgl_compile_shader, "compileShader", 1));
+    JS_SetPropertyStr(ctx, gl, "createProgram",    JS_NewCFunction(ctx, js_wgl_create_prog, "createProgram", 0));
+    JS_SetPropertyStr(ctx, gl, "attachShader",     JS_NewCFunction(ctx, js_noop, "attachShader", 2));
+    JS_SetPropertyStr(ctx, gl, "linkProgram",      JS_NewCFunction(ctx, js_wgl_link_prog, "linkProgram", 1));
+    JS_SetPropertyStr(ctx, gl, "useProgram",       JS_NewCFunction(ctx, js_wgl_use_prog, "useProgram", 1));
+    JS_SetPropertyStr(ctx, gl, "drawArrays",       JS_NewCFunction(ctx, js_wgl_draw_arrays, "drawArrays", 3));
+    JS_SetPropertyStr(ctx, gl, "flush",            JS_NewCFunction(ctx, js_wgl_flush, "flush", 0));
+    JS_SetPropertyStr(ctx, gl, "finish",           JS_NewCFunction(ctx, js_wgl_flush, "finish", 0));
+    return gl;
 }
 
 static JSValue js_doc_query(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -190,9 +417,9 @@ static JSValue js_make_element_d(JSContext *ctx, int node_idx, int depth) {
     JS_SetPropertyStr(ctx, el, "dataset", JS_NewObject(ctx));
     JSValue cl = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, cl, "__nodeIdx", JS_NewInt32(ctx, node_idx));
-    JS_SetPropertyStr(ctx, cl, "add", JS_NewCFunction(ctx, js_noop, "add", 1));
-    JS_SetPropertyStr(ctx, cl, "remove", JS_NewCFunction(ctx, js_noop, "remove", 1));
-    JS_SetPropertyStr(ctx, cl, "toggle", JS_NewCFunction(ctx, js_noop, "toggle", 1));
+    JS_SetPropertyStr(ctx, cl, "add", JS_NewCFunction(ctx, js_cl_add, "add", 1));
+    JS_SetPropertyStr(ctx, cl, "remove", JS_NewCFunction(ctx, js_cl_remove, "remove", 1));
+    JS_SetPropertyStr(ctx, cl, "toggle", JS_NewCFunction(ctx, js_cl_toggle, "toggle", 1));
     JS_SetPropertyStr(ctx, cl, "contains", JS_NewCFunction(ctx, js_cl_contains, "contains", 1));
     JS_SetPropertyStr(ctx, el, "classList", cl);
     JS_SetPropertyStr(ctx, el, "appendChild", JS_NewCFunction(ctx, js_el_return_arg0, "appendChild", 1));
@@ -206,6 +433,7 @@ static JSValue js_make_element_d(JSContext *ctx, int node_idx, int depth) {
     JS_SetPropertyStr(ctx, el, "addEventListener", JS_NewCFunction(ctx, js_noop, "addEventListener", 2));
     JS_SetPropertyStr(ctx, el, "getAttribute", JS_NewCFunction(ctx, js_el_get_attr, "getAttribute", 1));
     JS_SetPropertyStr(ctx, el, "setAttribute", JS_NewCFunction(ctx, js_el_set_attr, "setAttribute", 2));
+    JS_SetPropertyStr(ctx, el, "getContext",   JS_NewCFunction(ctx, js_el_get_context, "getContext", 1));
     return el;
 }
 
@@ -351,6 +579,45 @@ static JSValue js_wasm_run_i32(JSContext *ctx, JSValueConst this_val, int argc, 
     return JS_NewInt32(ctx, out_val);
 }
 
+static JSValue js_doc_get_by_class(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    JSValue arr = JS_NewArray(ctx);
+    if (!sc || !sc->tab || argc < 1) return arr;
+    const char *cls = JS_ToCString(ctx, argv[0]);
+    if (!cls) return arr;
+    char sel[160];
+    if (cls[0] == '.') snprintf(sel, sizeof(sel), "%s", cls);
+    else snprintf(sel, sizeof(sel), ".%s", cls);
+    JS_FreeCString(ctx, cls);
+    int idxs[64];
+    int cnt = aw_dom_find_all_selector(sc->tab, sel, idxs, 64);
+    for (int i = 0; i < cnt; i++) {
+        JS_SetPropertyUint32(ctx, arr, (uint32_t)i, js_make_element(ctx, idxs[i]));
+    }
+    return arr;
+}
+
+static JSValue js_doc_get_title(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    if (!sc || !sc->tab) return JS_NewString(ctx, "");
+    return JS_NewString(ctx, sc->tab->title);
+}
+
+static JSValue js_doc_set_title(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    if (!sc || !sc->tab || argc < 1) return JS_UNDEFINED;
+    const char *t = JS_ToCString(ctx, argv[0]);
+    if (t) {
+        snprintf(sc->tab->title, sizeof(sc->tab->title), "%.*s", (int)(AW_MAX_TITLE - 1), t);
+        if (sc->app) sc->app->dirty = true;
+        JS_FreeCString(ctx, t);
+    }
+    return JS_UNDEFINED;
+}
+
 static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc, JSContext **out_ctx) {
     JSRuntime *rt = JS_NewRuntime();
     if (!rt) return NULL;
@@ -372,12 +639,19 @@ static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc
     JS_SetPropertyStr(ctx, g, "console", con);
 
     JSValue doc = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, doc, "title", JS_NewString(ctx, tab->title));
+    {
+        JSAtom a_title = JS_NewAtom(ctx, "title");
+        JS_DefinePropertyGetSet(ctx, doc, a_title,
+            JS_NewCFunction(ctx, js_doc_get_title, "get_title", 0),
+            JS_NewCFunction(ctx, js_doc_set_title, "set_title", 1),
+            JS_PROP_CONFIGURABLE);
+        JS_FreeAtom(ctx, a_title);
+    }
     JS_SetPropertyStr(ctx, doc, "getElementById", JS_NewCFunction(ctx, js_doc_get_by_id, "getElementById", 1));
     JS_SetPropertyStr(ctx, doc, "querySelector", JS_NewCFunction(ctx, js_doc_query, "querySelector", 1));
     JS_SetPropertyStr(ctx, doc, "querySelectorAll", JS_NewCFunction(ctx, js_doc_query_all, "querySelectorAll", 1));
     JS_SetPropertyStr(ctx, doc, "getElementsByTagName", JS_NewCFunction(ctx, js_doc_query_all, "getElementsByTagName", 1));
-    JS_SetPropertyStr(ctx, doc, "getElementsByClassName", JS_NewCFunction(ctx, js_doc_query_all, "getElementsByClassName", 1));
+    JS_SetPropertyStr(ctx, doc, "getElementsByClassName", JS_NewCFunction(ctx, js_doc_get_by_class, "getElementsByClassName", 1));
     JS_SetPropertyStr(ctx, doc, "createElement", JS_NewCFunction(ctx, js_doc_create_el, "createElement", 1));
     JS_SetPropertyStr(ctx, doc, "createTextNode", JS_NewCFunction(ctx, js_doc_create_el, "createTextNode", 1));
     JS_SetPropertyStr(ctx, doc, "addEventListener", JS_NewCFunction(ctx, js_noop, "addEventListener", 2));
@@ -402,7 +676,7 @@ static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc
 
     static const char k_boot[] =
         "var window=globalThis,self=globalThis;"
-        "var navigator={userAgent:'AmigaWeb/2.0 (AmigaOS68k MC68060)',language:'en-US',languages:['en-US','en']};"
+        "var navigator={userAgent:'AmigaWeb/2.1 (AmigaOS68k MC68060)',language:'en-US',languages:['en-US','en']};"
         "window.addEventListener=function(){};"
         "window.matchMedia=function(q){var m=/prefers-color-scheme:\\s*light/i.test(String(q||''));return{matches:m,media:String(q||''),addListener:function(){},removeListener:function(){},addEventListener:function(){},removeEventListener:function(){}};};"
         "function WebSocket(u){this.url=u;this.onmessage=null;this.onopen=null;}"
@@ -455,6 +729,8 @@ static void aw_eval_js(JSRuntime *rt, JSContext *ctx, aw_app_t *app, const char 
         JS_FreeValue(ctx, exc);
     }
     JS_FreeValue(ctx, res);
+    JSContext *pctx = NULL;
+    for (int j = 0; j < 64 && JS_ExecutePendingJob(rt, &pctx) > 0; j++) {}
 }
 
 /* ==================== Lua 5.4 Bindings ==================== */

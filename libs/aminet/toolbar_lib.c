@@ -47,6 +47,8 @@ static struct Library *g_intbase = NULL;
 struct Library *tb_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 47;
+    lib->lib_Revision = 1;
     g_intbase = am_OpenLibrary("intuition.library", 39);
     return lib;
 }

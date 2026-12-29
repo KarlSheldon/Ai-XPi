@@ -1,4 +1,5 @@
 #include "ukernel.h"
+#include "wifi_drivers.h"
 
 /* Clean-room PCI Network Drivers: Intel PRO/1000 (e1000/e1000e) & VirtIO-Net (legacy I/O) */
 
@@ -690,44 +691,6 @@ static const char *eth_other_name(uint16_t vid, uint16_t did) {
     return NULL;
 }
 
-static const char *wifi_chip_name(uint16_t vid, uint16_t did) {
-    if (vid == 0x8086U) {
-        if (did == 0x2723U) return "Intel Wi-Fi 6 AX200";
-        if (did == 0x06F0U || did == 0x02F0U || did == 0xA0F0U || did == 0x43F0U || did == 0x34F0U)
-            return "Intel Wi-Fi 6 AX201";
-        if (did == 0x2725U) return "Intel Wi-Fi 6E AX210";
-        if (did == 0x51F0U || did == 0x51F1U || did == 0x7A70U || did == 0x7AF0U || did == 0x54F0U)
-            return "Intel Wi-Fi 6E AX211";
-        if (did == 0x272BU) return "Intel Wi-Fi 7 BE200";
-        if (did == 0x24FDU) return "Intel Dual Band Wireless-AC 8265";
-        if (did == 0x9DF0U || did == 0xA370U || did == 0x31DCU) return "Intel Wireless-AC 9560";
-        if (did == 0x2526U) return "Intel Wireless-AC 9260";
-        return "Intel Wireless 802.11";
-    }
-    if (vid == 0x10ECU) {
-        if (did == 0xC821U || did == 0xC822U) return "Realtek RTL8821CE/8822CE";
-        if (did == 0x8852U || did == 0xB852U || did == 0xC852U || did == 0xA85AU)
-            return "Realtek RTL8852 Wi-Fi 6/6E";
-        if (did == 0x8922U) return "Realtek RTL8922AE Wi-Fi 7";
-        return "Realtek Wireless 802.11";
-    }
-    if (vid == 0x14C3U) {
-        if (did == 0x0608U || did == 0x7961U) return "AMD RZ608 / MediaTek MT7921 Wi-Fi 6";
-        if (did == 0x0616U || did == 0x7922U) return "AMD RZ616 / MediaTek MT7922 Wi-Fi 6E";
-        if (did == 0x7925U) return "AMD RZ717 / MediaTek MT7925 Wi-Fi 7";
-        if (did == 0x6639U || did == 0x7927U) return "AMD RZ738 / MediaTek MT7927 Wi-Fi 7";
-        return "MediaTek/AMD RZ Wireless 802.11";
-    }
-    if (vid == 0x17CBU) {
-        if (did == 0x1103U) return "Qualcomm WCN6855 / AMD Wi-Fi 6E";
-        if (did == 0x1107U) return "Qualcomm FastConnect 7800 / NCM865 Wi-Fi 7";
-        return "Qualcomm Wireless 802.11";
-    }
-    if (vid == 0x168CU) return "Qualcomm Atheros Wi-Fi";
-    if (vid == 0x14E4U) return "Broadcom Wireless 802.11";
-    return "Generic PCIe Wi-Fi 802.11";
-}
-
 int net_driver_init(void) {
     int n = pci_dev_count();
     bool eth_ok = false;
@@ -735,9 +698,7 @@ int net_driver_init(void) {
         const pci_dev_t *d = pci_get_dev(i);
         if (!d || d->class_code != 0x02U) continue;
         if (d->subclass == 0x80U) {
-            kprintf("[WIFI] Detected %s (%02x:%02x.%u ven=%04x dev=%04x) — firmware/802.11 WPA2 stack required\n",
-                    wifi_chip_name(d->vendor_id, d->device_id),
-                    d->bus, d->dev, d->func, d->vendor_id, d->device_id);
+            (void)wifi_probe_pci(d);
             continue;
         }
         if (d->subclass != 0x00U || eth_ok) continue;

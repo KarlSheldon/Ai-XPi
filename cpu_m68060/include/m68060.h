@@ -240,7 +240,7 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_SYS_ROM_BASE    0x08 /* RO: 0x00F80000 */
 #define PV_SYS_ROM_SIZE    0x0C /* RO: 512KB */
 #define PV_SYS_EXT_BASE    0x10 /* RO: 0x00E00000 */
-#define PV_SYS_EXT_SIZE    0x14 /* RO: 1MB */
+#define PV_SYS_EXT_SIZE    0x14 /* RO: 1.5MB */
 #define PV_SYS_KMOD_COUNT  0x18 /* RO */
 #define PV_SYS_CMD         0x20 /* WO: 1=poweroff, 2=reboot, 3=kmod_info, 4=kmod_unload, 5=cpu_info */
 #define PV_SYS_ARG0        0x24
@@ -469,6 +469,23 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_X64_LEN            0x18U /* RW: buffer length (req_len in low 16, max in high 16 for MSG/AREXX) */
 #define PV_X64_RES            0x1CU /* RO: result (>=0 bytes, -1 err, -2 denied) */
 #define PV_X64_MAGIC_VAL      0x58363450U
+
+/* PV_USBSER ($FF010000): Host USB Serial (CDC-ACM/FTDI/CP210x/CH34x/PL2303 + Virtual) */
+#define PV_USBSER_BASE        0xFF010000U
+#define PV_USBSER_MAGIC       0x00U /* RO: 0x55534552 ("USER") */
+#define PV_USBSER_STATUS      0x04U /* RO: status bitmask for selected unit */
+#define PV_USBSER_BAUD        0x08U /* RW: baud rate (default 115200) */
+#define PV_USBSER_LINE        0x0CU /* RW: b0-7=bits, b8-15=parity, b16-23=stop, b24-31=modem */
+#define PV_USBSER_BUF_PA      0x10U /* RW: 68k guest phys buffer (< ram_size) */
+#define PV_USBSER_LEN         0x14U /* RW: transfer byte length */
+#define PV_USBSER_ARG0        0x18U /* RW: command arg (loopback 0/1, break_ms) */
+#define PV_USBSER_CMD         0x1CU /* WO: 1=WRITE,2=READ,3=SET_LINE,4=RESET,5=FLUSH,6=BREAK,7=INFO,8=LOOPBACK,9=TX_CAP,10=POLL */
+#define PV_USBSER_RES         0x20U /* RO: last command result */
+#define PV_USBSER_TX_CNT      0x24U /* RO: total TX bytes for unit */
+#define PV_USBSER_RX_CNT      0x28U /* RO: total RX bytes for unit */
+#define PV_USBSER_RX_AVAIL    0x2CU /* RO: unread RX FIFO bytes for unit */
+#define PV_USBSER_UNIT        0x30U /* RW: selected USB serial unit (0..3) */
+#define PV_USBSER_MAGIC_VAL   0x55534552U
 
 void m68060_set_compat_profile(m68060_cpu_t *cpu, uint32_t profile);
 

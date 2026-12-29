@@ -298,6 +298,11 @@ struct Menu *CreateMenusA(const struct NewMenu *nm, const struct TagItem *tags) 
             }
             sub->Flags = (UWORD)(ITEMTEXT | HIGHCOMP | ((nm[i].nm_Flags & NM_ITEMDISABLED) ? 0 : ITEMENABLED) |
                                  (nm[i].nm_Flags & (CHECKIT | CHECKED | MENUTOGGLE)));
+            sub->MutualExclude = (ULONG)nm[i].nm_MutualExclude;
+            if (nm[i].nm_CommKey && nm[i].nm_CommKey[0]) {
+                sub->Flags |= COMMSEQ;
+                sub->Command = (UBYTE)nm[i].nm_CommKey[0];
+            }
             if (!cur_it->SubItem) cur_it->SubItem = sub; else last_sub->NextItem = sub;
             last_sub = sub;
         }
@@ -354,6 +359,10 @@ APTR AllocAslRequest(ULONG reqType, const struct TagItem *tags) {
         const char *d = (const char *)GetTagData(ASLFR_InitialDrawer, (ULONG)(uintptr_t)"SYS:Samples", tags);
         const char *f = (const char *)GetTagData(ASLFR_InitialFile, (ULONG)(uintptr_t)"", tags);
         const char *p = (const char *)GetTagData(ASLFR_InitialPattern, (ULONG)(uintptr_t)"#?", tags);
+        if (!t) t = "Select File";
+        if (!d) d = "SYS:Samples";
+        if (!f) f = "";
+        if (!p) p = "#?";
         w->u.fr.fr_File = w->u.fr.fr_FileBuf;
         w->u.fr.fr_Drawer = w->u.fr.fr_DrawerBuf;
         w->u.fr.fr_Pattern = w->u.fr.fr_PatternBuf;
@@ -365,6 +374,8 @@ APTR AllocAslRequest(ULONG reqType, const struct TagItem *tags) {
     } else if (reqType == ASL_FontRequest) {
         const char *t = (const char *)GetTagData(ASLFO_TitleText, (ULONG)(uintptr_t)"Select Font", tags);
         const char *n = (const char *)GetTagData(ASLFO_InitialName, (ULONG)(uintptr_t)"DejaVuSans.ttf", tags);
+        if (!t) t = "Select Font";
+        if (!n) n = "DejaVuSans.ttf";
         wb_strncpy(w->u.fo.fo_Title, t, sizeof(w->u.fo.fo_Title) - 1);
         wb_strncpy(w->u.fo.fo_Name, n, sizeof(w->u.fo.fo_Name) - 1);
         w->u.fo.fo_Attr.ta_Name = w->u.fo.fo_Name;
@@ -372,6 +383,7 @@ APTR AllocAslRequest(ULONG reqType, const struct TagItem *tags) {
         w->u.fo.fo_Attr.ta_Style = (UBYTE)GetTagData(ASLFO_InitialStyle, 0, tags);
     } else {
         const char *t = (const char *)GetTagData(ASLSM_TitleText, (ULONG)(uintptr_t)"Select Screen Mode", tags);
+        if (!t) t = "Select Screen Mode";
         wb_strncpy(w->u.sm.sm_Title, t, sizeof(w->u.sm.sm_Title) - 1);
         w->u.sm.sm_DisplayWidth = 1024;
         w->u.sm.sm_DisplayHeight = 768;

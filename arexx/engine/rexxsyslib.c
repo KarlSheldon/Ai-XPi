@@ -8,8 +8,8 @@ _Static_assert(sizeof(struct RexxMsg) == 128, "struct RexxMsg must be exactly 12
 int  g_rx_global_trace = 0;
 int  g_rx_halt = 0;
 int  g_rx_trace_con = 0;
-char g_rx_libs[RX_MAX_LIBS][32];
-int  g_rx_lib_count = 0;
+rx_lib_entry_t g_rx_libs[RX_MAX_LIBS];
+int            g_rx_lib_count = 0;
 
 typedef struct {
     char name[32];
@@ -151,14 +151,14 @@ BOOL rxs_FillRexxMsg(struct RexxMsg *msgptr, ULONG count, ULONG mask) {
             char num[32];
             k68_snprintf(num, sizeof(num), "%d", (int)(LONG)(uintptr_t)msgptr->rm_Args[i]);
             STRPTR arg = rxs_CreateArgstring(num, (ULONG)k68_strlen(num));
-            if (!arg) return FALSE;
+            if (!arg) { rxs_ClearRexxMsg(msgptr, i); return FALSE; }
             msgptr->rm_Args[i] = arg;
         } else {
             /* Bit clear => slot holds a NUL-terminated C string pointer (NULL stays NULL) */
             const char *s = (const char *)msgptr->rm_Args[i];
             if (s) {
                 STRPTR arg = rxs_CreateArgstring(s, (ULONG)k68_strlen(s));
-                if (!arg) return FALSE;
+                if (!arg) { rxs_ClearRexxMsg(msgptr, i); return FALSE; }
                 msgptr->rm_Args[i] = arg;
             }
         }
@@ -244,31 +244,68 @@ void rx_clip_list(char *out, size_t osz) {
     }
 }
 
+static void rx_lib_sort(void) {
+    for (int i = 0; i < g_rx_lib_count; i++) {
+        for (int j = i + 1; j < g_rx_lib_count; j++) {
+            if (g_rx_libs[j].priority > g_rx_libs[i].priority) {
+                rx_lib_entry_t tmp = g_rx_libs[i];
+                g_rx_libs[i] = g_rx_libs[j];
+                g_rx_libs[j] = tmp;
+            }
+        }
+    }
+}
+
 int rx_lib_exists(const char *name) {
     if (!name || !name[0]) return 0;
     for (int i = 0; i < g_rx_lib_count; i++) {
-        if (k68_stricmp(g_rx_libs[i], name) == 0) return 1;
+        if (k68_stricmp(g_rx_libs[i].name, name) == 0) return 1;
     }
     return 0;
 }
 
-int rx_lib_add(const char *name) {
+int rx_lib_add_ex(const char *name, int prio, int offset, int ver) {
     if (!name || !name[0]) return 0;
-    if (rx_lib_exists(name)) return 1;
+    if (offset == 0) offset = -30;
+    if (ver < 0) ver = 0;
+    for (int i = 0; i < g_rx_lib_count; i++) {
+        if (k68_stricmp(g_rx_libs[i].name, name) == 0) {
+            g_rx_libs[i].priority = prio;
+            g_rx_libs[i].offset = offset;
+            g_rx_libs[i].version = ver;
+            rx_lib_sort();
+            return 1;
+        }
+    }
     if (g_rx_lib_count >= RX_MAX_LIBS) return 0;
-    k68_strncpy(g_rx_libs[g_rx_lib_count++], name, 31);
-    g_rx_libs[g_rx_lib_count - 1][31] = '\0';
+    rx_lib_entry_t *e = &g_rx_libs[g_rx_lib_count++];
+    k68_strncpy(e->name, name, 31);
+    e->name[31] = '\0';
+    e->priority = prio;
+    e->offset = offset;
+    e->version = ver;
+    e->handle = NULL;
+    rx_lib_sort();
     return 1;
+}
+
+int rx_lib_add(const char *name) {
+    return rx_lib_add_ex(name, 0, -30, 0);
 }
 
 int rx_lib_rem(const char *name) {
     if (!name || !name[0]) return 0;
     for (int i = 0; i < g_rx_lib_count; i++) {
-        if (k68_stricmp(g_rx_libs[i], name) == 0) {
+        if (k68_stricmp(g_rx_libs[i].name, name) == 0) {
+            if (g_rx_libs[i].handle) {
+                exec_close_library(g_rx_libs[i].handle);
+                g_rx_libs[i].handle = NULL;
+            }
             for (int j = i; j + 1 < g_rx_lib_count; j++) {
-                k68_strcpy(g_rx_libs[j], g_rx_libs[j + 1]);
+                g_rx_libs[j] = g_rx_libs[j + 1];
             }
             g_rx_lib_count--;
+            k68_memset(&g_rx_libs[g_rx_lib_count], 0, sizeof(g_rx_libs[0]));
             return 1;
         }
     }
@@ -279,35 +316,48 @@ int rx_lib_call_external(const char *fn, int argc, char **argv, char *out, size_
 #ifdef PFS3_FREESTANDING
     extern LONG k68_call_arexx_query(APTR lib, LONG lvo, APTR rm, APTR *res_out);
     if (!fn || !fn[0] || !out || !osz) return 0;
+    int narg = (argc < RX_MAX_ARGS) ? argc : RX_MAX_ARGS;
     for (int i = 0; i < g_rx_lib_count; i++) {
-        const char *ln = g_rx_libs[i];
-        if (k68_stricmp(ln, "rexxsupport.library") == 0 ||
-            k68_stricmp(ln, "rexxmathlib.library") == 0 ||
-            k68_stricmp(ln, "rexxdossupport.library") == 0 ||
-            k68_stricmp(ln, "rexxreqtools.library") == 0) {
-            continue;
+        rx_lib_entry_t *e = &g_rx_libs[i];
+        if (!e->handle) {
+            e->handle = exec_open_library(e->name, (ULONG)(e->version > 0 ? e->version : 0));
+            if (!e->handle) continue;
         }
-        struct Library *lib = exec_open_library(ln, 0);
-        if (!lib) continue;
         struct RexxMsg rm;
         k68_memset(&rm, 0, sizeof(rm));
-        rm.rm_Args[0] = (STRPTR)fn;
-        int narg = (argc < 15) ? argc : 15;
-        for (int a = 0; a < narg; a++) rm.rm_Args[a + 1] = (STRPTR)argv[a];
+        rm.rm_Node.mn_Node.ln_Type = 5; /* NT_MESSAGE */
+        rm.rm_Node.mn_Length = (UWORD)sizeof(struct RexxMsg);
+        rm.rm_TaskBlock = (APTR)g_sysbase->ThisTask;
+        rm.rm_LibBase = (APTR)rxs_lib_base();
+        rm.rm_Action = RXFUNC | (LONG)(narg & 0x0F);
+        rm.rm_Args[0] = rxs_CreateArgstring(fn, (ULONG)k68_strlen(fn));
+        if (!rm.rm_Args[0]) continue;
+        int ok_args = 1;
+        for (int a = 0; a < narg; a++) {
+            const char *av = argv[a] ? argv[a] : "";
+            rm.rm_Args[a + 1] = rxs_CreateArgstring(av, (ULONG)k68_strlen(av));
+            if (!rm.rm_Args[a + 1]) { ok_args = 0; break; }
+        }
+        if (!ok_args) {
+            rxs_ClearRexxMsg(&rm, (ULONG)(narg + 1));
+            continue;
+        }
         APTR res_arg = NULL;
-        LONG rc = k68_call_arexx_query(lib, -30, &rm, &res_arg);
+        LONG rc = k68_call_arexx_query(e->handle, (LONG)e->offset, &rm, &res_arg);
         if (rc == 0) {
+            if (!res_arg && rm.rm_Result2) res_arg = (APTR)(uintptr_t)rm.rm_Result2;
             if (res_arg) {
                 k68_strncpy(out, (const char *)res_arg, osz);
                 rxs_DeleteArgstring((STRPTR)res_arg);
             } else {
                 out[0] = '\0';
             }
-            exec_close_library(lib);
+            rxs_ClearRexxMsg(&rm, (ULONG)(narg + 1));
             return 1;
         }
         if (res_arg) rxs_DeleteArgstring((STRPTR)res_arg);
-        exec_close_library(lib);
+        else if (rm.rm_Result2) rxs_DeleteArgstring((STRPTR)(uintptr_t)rm.rm_Result2);
+        rxs_ClearRexxMsg(&rm, (ULONG)(narg + 1));
     }
 #else
     (void)fn; (void)argc; (void)argv; (void)out; (void)osz;
@@ -315,16 +365,21 @@ int rx_lib_call_external(const char *fn, int argc, char **argv, char *out, size_
     return 0;
 }
 
-void rx_lib_list(char *out, size_t osz) {
+void rx_lib_list_sep(char *out, size_t osz, char sep) {
     if (!out || !osz) return;
     out[0] = '\0';
+    char sbuf[2]; sbuf[0] = sep ? sep : ' '; sbuf[1] = '\0';
     for (int i = 0; i < g_rx_lib_count; i++) {
         size_t cur = k68_strlen(out);
-        size_t add = k68_strlen(g_rx_libs[i]) + (cur ? 1 : 0);
+        size_t add = k68_strlen(g_rx_libs[i].name) + (cur ? 1 : 0);
         if (cur + add >= osz) break;
-        if (cur) k68_strcat(out, " ");
-        k68_strcat(out, g_rx_libs[i]);
+        if (cur) k68_strcat(out, sbuf);
+        k68_strcat(out, g_rx_libs[i].name);
     }
+}
+
+void rx_lib_list(char *out, size_t osz) {
+    rx_lib_list_sep(out, osz, ' ');
 }
 
 /* ==================== Resident Host Port Dispatch ==================== */
@@ -821,7 +876,7 @@ struct MsgPort *arexx_register_port(const char *name, arexx_port_handler_fn fn, 
     if (slot < 0) return NULL;
     k68_strncpy(g_rx_hosts[slot].name, name, sizeof(g_rx_hosts[slot].name) - 1U);
     g_rx_hosts[slot].name[sizeof(g_rx_hosts[slot].name) - 1U] = '\0';
-    g_rx_hosts[slot].mp = exec_create_port(g_rx_hosts[slot].name, 0);
+    g_rx_hosts[slot].mp = exec_create_sys_port(g_rx_hosts[slot].name, 0);
     g_rx_hosts[slot].fn = fn;
     g_rx_hosts[slot].user_data = user_data;
     g_rx_hosts[slot].is_async = 0;
@@ -1038,6 +1093,13 @@ int arexx_send_to_port(const char *port_name, const char *cmd, char *reply_out, 
 }
 
 void arexx_init(void) {
+    for (int i = 0; i < g_rx_lib_count; i++) {
+        if (g_rx_libs[i].handle) {
+            exec_close_library(g_rx_libs[i].handle);
+            g_rx_libs[i].handle = NULL;
+        }
+    }
+    k68_memset(g_rx_libs, 0, sizeof(g_rx_libs));
     g_rx_lib_count = 0;
     g_rx_global_trace = 0;
     g_rxs_lock_cnt = 0;
@@ -1089,7 +1151,14 @@ int rx_cli_rx(const char *args) {
     /* Direct inline keyword shorthand */
     if (k68_strnicmp(args, "SAY ", 4) == 0 || k68_strnicmp(args, "OPTIONS ", 8) == 0 ||
         k68_strnicmp(args, "ADDRESS ", 8) == 0 || k68_strnicmp(args, "RETURN ", 7) == 0 ||
-        k68_strnicmp(args, "EXIT ", 5) == 0) {
+        k68_strnicmp(args, "EXIT ", 5) == 0 || k68_strnicmp(args, "PARSE ", 6) == 0 ||
+        k68_strnicmp(args, "CALL ", 5) == 0 || k68_strnicmp(args, "DO ", 3) == 0 ||
+        k68_strnicmp(args, "IF ", 3) == 0 || k68_strnicmp(args, "SIGNAL ", 7) == 0 ||
+        k68_strnicmp(args, "TRACE ", 6) == 0 || k68_strnicmp(args, "NUMERIC ", 8) == 0 ||
+        k68_strnicmp(args, "PUSH ", 5) == 0 || k68_strnicmp(args, "QUEUE ", 6) == 0 ||
+        k68_strnicmp(args, "PULL ", 5) == 0 || k68_strnicmp(args, "ARG ", 4) == 0 ||
+        k68_strnicmp(args, "UPPER ", 6) == 0 || k68_strnicmp(args, "ECHO ", 5) == 0 ||
+        k68_strnicmp(args, "SHELL ", 6) == 0) {
         return arexx_exec_string(args, "", res, sizeof(res));
     }
 
@@ -1105,12 +1174,34 @@ int rx_cli_rx(const char *args) {
     return arexx_exec_file(path, rest, res, sizeof(res));
 }
 
+static int rx_cli_rxlib_add_parse(const char *name, const char *rest) {
+    int prio = 0, offset = -30, ver = 0;
+    char tok[32];
+    if (rest && rest[0]) {
+        rxs_split_cmd(rest, tok, sizeof(tok), &rest);
+        if (tok[0]) prio = k68_atoi(tok);
+    }
+    if (rest && rest[0]) {
+        rxs_split_cmd(rest, tok, sizeof(tok), &rest);
+        if (tok[0]) offset = k68_atoi(tok);
+    }
+    if (rest && rest[0]) {
+        rxs_split_cmd(rest, tok, sizeof(tok), &rest);
+        if (tok[0]) ver = k68_atoi(tok);
+    }
+    return rx_lib_add_ex(name, prio, offset, ver) ? 0 : 10;
+}
+
 int rx_cli_rxlib(const char *args) {
     char trimmed[160];
     rxs_copy_trim(args, trimmed, sizeof(trimmed));
     if (!trimmed[0]) {
         kcon_puts("Resident ARexx Function Libraries:\n");
-        for (int i = 0; i < g_rx_lib_count; i++) kcon_printf("  %s\n", g_rx_libs[i]);
+        for (int i = 0; i < g_rx_lib_count; i++) {
+            kcon_printf("  %-24s %4d %5d %3d\n",
+                        g_rx_libs[i].name, g_rx_libs[i].priority,
+                        g_rx_libs[i].offset, g_rx_libs[i].version);
+        }
         return 0;
     }
     char verb[32]; const char *rest;
@@ -1118,15 +1209,15 @@ int rx_cli_rxlib(const char *args) {
     if (k68_stricmp(verb, "ADD") == 0 && rest[0]) {
         char name[32]; const char *r2;
         rxs_split_cmd(rest, name, sizeof(name), &r2);
-        return rx_lib_add(name) ? 0 : 10;
+        return rx_cli_rxlib_add_parse(name, r2);
     }
     if ((k68_stricmp(verb, "REM") == 0 || k68_stricmp(verb, "DEL") == 0) && rest[0]) {
         char name[32]; const char *r2;
         rxs_split_cmd(rest, name, sizeof(name), &r2);
         return rx_lib_rem(name) ? 0 : 5;
     }
-    /* Standard AmigaDOS RXLIB <name> <offset> <prio> <ver> */
-    return rx_lib_add(verb) ? 0 : 10;
+    /* Standard AmigaDOS RXLIB <name> [prio [offset [ver]]] */
+    return rx_cli_rxlib_add_parse(verb, rest);
 }
 
 int rx_cli_rxset(const char *args) {
@@ -1155,11 +1246,15 @@ int rx_cli_rxset(const char *args) {
     return rx_clip_set(name, val) ? 0 : 10;
 }
 
+static int rxc_is_sep(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\0' || c == ';';
+}
+
 int rx_cli_rxc(const char *args) {
     char trimmed[128];
     rxs_copy_trim(args, trimmed, sizeof(trimmed));
     if (trimmed[0] && k68_stricmp(trimmed, "CLOSE") != 0 && k68_stricmp(trimmed, "STOP") != 0) {
-        /* If passed a script path, validate it exists & check basic DO/SELECT/END balance */
+        /* If passed a script path, validate it exists & check quote/comment-aware DO/SELECT/END balance */
         uint8_t *buf = NULL;
         fs_stat_t st;
         if (vfs_stat(trimmed, &st) == 0 && (st.mode & FS_MODE_IFREG) && st.size < 262144U) {
@@ -1168,18 +1263,50 @@ int rx_cli_rxc(const char *args) {
                 uint32_t got = 0;
                 if (vfs_read_all(trimmed, buf, st.size, &got) == 0) {
                     buf[got] = '\0';
-                    int depth = 0, lines = 0;
+                    int depth = 0, lines = 1, cdepth = 0;
+                    char q = 0;
+                    int at_clause = 1;
                     const char *s = (const char *)buf;
                     while (*s) {
-                        while (*s == ' ' || *s == '\t' || *s == '\r') s++;
-                        if (k68_strnicmp(s, "DO", 2) == 0 && (s[2] == ' ' || s[2] == '\t' || s[2] == '\r' || s[2] == '\n' || s[2] == '\0' || s[2] == ';')) depth++;
-                        else if (k68_strnicmp(s, "SELECT", 6) == 0 && (s[6] == ' ' || s[6] == '\t' || s[6] == '\r' || s[6] == '\n' || s[6] == '\0' || s[6] == ';')) depth++;
-                        else if (k68_strnicmp(s, "END", 3) == 0 && (s[3] == ' ' || s[3] == '\t' || s[3] == '\r' || s[3] == '\n' || s[3] == '\0' || s[3] == ';')) depth--;
-                        while (*s && *s != '\n') s++;
-                        if (*s == '\n') s++;
-                        lines++;
+                        if (*s == '\n') { lines++; at_clause = 1; s++; continue; }
+                        if (cdepth > 0) {
+                            if (s[0] == '/' && s[1] == '*') { cdepth++; s += 2; continue; }
+                            if (s[0] == '*' && s[1] == '/') { cdepth--; s += 2; continue; }
+                            s++; continue;
+                        }
+                        if (q) {
+                            if (*s == q) { if (s[1] == q) { s += 2; continue; } q = 0; }
+                            s++; continue;
+                        }
+                        if (s[0] == '/' && s[1] == '*') { cdepth = 1; s += 2; continue; }
+                        if (*s == '\'' || *s == '"') { q = *s++; at_clause = 0; continue; }
+                        if (*s == ';') { at_clause = 1; s++; continue; }
+                        if (*s == ' ' || *s == '\t' || *s == '\r') { s++; continue; }
+                        if (at_clause) {
+                            if (k68_strnicmp(s, "DO", 2) == 0 && rxc_is_sep(s[2])) { depth++; s += 2; at_clause = 0; continue; }
+                            if (k68_strnicmp(s, "SELECT", 6) == 0 && rxc_is_sep(s[6])) { depth++; s += 6; at_clause = 0; continue; }
+                            if (k68_strnicmp(s, "END", 3) == 0 && rxc_is_sep(s[3])) { depth--; s += 3; at_clause = 0; continue; }
+                        }
+                        if (k68_strnicmp(s, "THEN", 4) == 0 && rxc_is_sep(s[4]) &&
+                            (s == (const char *)buf || rxc_is_sep(s[-1]))) {
+                            at_clause = 1; s += 4; continue;
+                        }
+                        if (k68_strnicmp(s, "ELSE", 4) == 0 && rxc_is_sep(s[4]) &&
+                            (s == (const char *)buf || rxc_is_sep(s[-1]))) {
+                            at_clause = 1; s += 4; continue;
+                        }
+                        at_clause = 0;
+                        s++;
                     }
                     k68_free(buf);
+                    if (cdepth != 0) {
+                        kcon_printf("RXC: %s: unterminated comment\n", trimmed);
+                        return 10;
+                    }
+                    if (q != 0) {
+                        kcon_printf("RXC: %s: unmatched quote\n", trimmed);
+                        return 10;
+                    }
                     if (depth != 0) {
                         kcon_printf("RXC: %s: unbalanced DO/SELECT/END (delta %d)\n", trimmed, depth);
                         return 10;
@@ -1239,6 +1366,7 @@ int rx_cli_waitforport(const char *args) {
             if (exec_find_port(name)) return 0;
             int ch = kcon_try_getc();
             if (ch == 0x03) { kcon_puts("***Break\n"); return 5; }
+            (void)exec_yield();
         }
     }
     return exec_find_port(name) ? 0 : 5;

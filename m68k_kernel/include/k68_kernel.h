@@ -40,6 +40,37 @@
 #define K_X64_CAP_IPC   (1U << 4)
 #define K_X64_CAP_ARX   (1U << 5)
 
+#define KPV_CHIPSET_BASE   0xFF00F000U
+#define KPV_CS_CMD         0x00U
+#define KPV_CS_CTL         0x04U
+#define KPV_CS_STATUS      0x08U
+#define KPV_CS_VBEAM       0x0CU
+#define KPV_CS_JOY0        0x10U
+#define KPV_CS_JOY1        0x14U
+#define KPV_CS_LASTKEY     0x18U
+#define KPV_CS_KEYMAP0     0x1CU
+#define KPV_CS_ARG0        0x2CU
+#define KPV_CS_ARG1        0x30U
+#define KPV_CS_ARG2        0x34U
+#define KPV_CS_ARG3        0x38U
+#define KPV_CS_RES         0x3CU
+
+#define KPV_USBSER_BASE      0xFF010000U
+#define KPV_USBSER_MAGIC     0x00U
+#define KPV_USBSER_STATUS    0x04U
+#define KPV_USBSER_BAUD      0x08U
+#define KPV_USBSER_LINE      0x0CU
+#define KPV_USBSER_BUF_PA    0x10U
+#define KPV_USBSER_LEN       0x14U
+#define KPV_USBSER_ARG0      0x18U
+#define KPV_USBSER_CMD       0x1CU
+#define KPV_USBSER_RES       0x20U
+#define KPV_USBSER_TX_CNT    0x24U
+#define KPV_USBSER_RX_CNT    0x28U
+#define KPV_USBSER_RX_AVAIL  0x2CU
+#define KPV_USBSER_UNIT      0x30U
+#define KPV_USBSER_MAGIC_VAL 0x55534552U
+
 #define KPV_CPUCTL_MAGIC     0x00U
 #define KPV_CPUCTL_PROFILE   0x04U
 #define KPV_CPUCTL_COMPAT    0x08U
@@ -163,8 +194,10 @@ void kcon_capture_push(char *buf, size_t cap, size_t *out_len, int discard_only)
 void kcon_capture_pop(void);
 void kcon_input_push(const char *buf, size_t len);
 void kcon_input_pop(void);
+int  kcon_capture_active(void);
 int  kcon_input_active(void);
 int  kcon_input_read_all(char *out, size_t cap, size_t *out_len);
+void kcon_putc_direct(char c);
 
 /* Exec Core Lists, Ports, Messages, Libraries, Devices */
 void exec_init(void);
@@ -177,6 +210,7 @@ struct Task *exec_find_task(const char *name);
 BYTE exec_set_task_pri(struct Task *t, LONG pri);
 void exec_signal_task(struct Task *t, ULONG sigSet);
 struct MsgPort *exec_create_port(const char *name, BYTE pri);
+struct MsgPort *exec_create_sys_port(const char *name, BYTE pri);
 void exec_delete_port(struct MsgPort *mp);
 void exec_put_msg(struct MsgPort *mp, struct Message *msg);
 struct Message *exec_get_msg(struct MsgPort *mp);
@@ -264,7 +298,16 @@ int  dos_mounted_dev_get(int idx, dos_mount_spec_t *out);
 int  dos_find_mounted_dev(const char *dev_name, dos_mount_spec_t *out);
 
 /* Device/Resource dispatch hooks implemented in sys_libs_devices.c / os32_libs_ext.c */
+void sys_dev_init_base(const char *devName, struct Device *dev);
+LONG sys_dev_open_unit(const char *devName, struct Device *dev, ULONG unitNum, struct IORequest *ior, ULONG flags);
+void sys_dev_close_unit(const char *devName, struct Device *dev, struct IORequest *ior);
+ULONG sys_dev_unit_num(const struct Unit *u);
 LONG sys_dev_dispatch(const char *devName, struct IORequest *ior);
+ULONG timer_ReadEClock(struct EClockVal *dest);
+void  timer_GetSysTime(struct k68_timeval *dest);
+void audio_dev_close(struct IORequest *ior);
+LONG audio_dev_abort_io(struct IORequest *ior);
+void exec_begin_io(struct IORequest *ior);
 void sys_libs_register_all(void);
 int  tf_unit_rw(int unit, int is_write, uint64_t byte_off, void *buf, uint32_t len, uint32_t *out_done);
 int  tf_unit_get_info(int unit, int *has_media, int *is_ro, uint32_t *media_size, uint32_t *chgnum);
@@ -608,6 +651,10 @@ BPTR            dos_Input(void);
 BPTR            dos_Output(void);
 BPTR            dos_Lock(const char *name, LONG type);
 void            dos_UnLock(BPTR lock);
+BOOL            dos_Examine(BPTR lock, APTR fib);
+BOOL            dos_ExNext(BPTR lock, APTR fib);
+LONG            dos_DeleteFile(const char *name);
+ULONG           dos_CheckSignal(ULONG mask);
 BPTR            dos_CurrentDir(BPTR lock);
 BPTR            dos_LoadSeg(const char *name);
 BOOL            dos_UnLoadSeg(BPTR seg);

@@ -7,6 +7,7 @@
 #include <strings.h>
 #include <unistd.h>
 #include <time.h>
+#include <setjmp.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <png.h>
@@ -55,16 +56,20 @@ typedef struct aw_glyph_entry {
     uint32_t slab_off;
 } aw_glyph_entry_t;
 
-static aw_glyph_entry_t g_glyph_tab[AW_GLYPH_SETS][AW_GLYPH_WAYS];
-static uint8_t          g_glyph_lru[AW_GLYPH_SETS];
-static uint8_t         *g_glyph_slab = NULL;
-static size_t           g_glyph_used = 0;
-static uint32_t         g_glyph_hits = 0;
-static uint32_t         g_glyph_misses = 0;
+static aw_glyph_entry_t        g_glyph_tab[AW_GLYPH_SETS][AW_GLYPH_WAYS];
+static uint8_t                 g_glyph_lru[AW_GLYPH_SETS];
+static const aw_glyph_entry_t *g_ascii_cache[AW_FACE_COUNT][96];
+static int                     g_ascii_px[AW_FACE_COUNT];
+static uint8_t                *g_glyph_slab = NULL;
+static size_t                  g_glyph_used = 0;
+static uint32_t                g_glyph_hits = 0;
+static uint32_t                g_glyph_misses = 0;
 
 void aw_glyph_cache_clear(void) {
     memset(g_glyph_tab, 0, sizeof(g_glyph_tab));
     memset(g_glyph_lru, 0, sizeof(g_glyph_lru));
+    memset(g_ascii_cache, 0, sizeof(g_ascii_cache));
+    memset(g_ascii_px, 0, sizeof(g_ascii_px));
     g_glyph_used = 0;
 }
 
@@ -208,6 +213,7 @@ static void aw_img_free_slot(aw_app_t *app, int i) {
     app->img_cache[i].h = 0;
     app->img_cache[i].bytes = 0;
     app->img_cache[i].last_tick = 0;
+    app->img_cache[i].opaque = false;
 }
 
 void aw_img_cache_clear(aw_app_t *app) {
@@ -277,11 +283,17 @@ int aw_img_cache_put(aw_app_t *app, const char *key, uint32_t *argb, int w, int 
     }
     app->img_cache[slot].key = strdup(key);
     if (!app->img_cache[slot].key) { free(argb); return -1; }
+    bool opaque = true;
+    size_t npix = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < npix; i++) {
+        if ((argb[i] >> 24) != 255U) { opaque = false; break; }
+    }
     app->img_cache[slot].argb = argb;
     app->img_cache[slot].w = w;
     app->img_cache[slot].h = h;
     app->img_cache[slot].bytes = bytes;
     app->img_cache[slot].last_tick = ++app->img_cache_tick;
+    app->img_cache[slot].opaque = opaque;
     app->img_cache_bytes += bytes;
     return slot;
 }
@@ -397,7 +409,7 @@ static void aw_draw_rect(uint32_t *fb, int fw, int fh, int x, int y, int w, int 
 }
 
 static void aw_blit_img(uint32_t *fb, int fw, int fh, int dx, int dy,
-                        const uint32_t *src, int sw, int sh, int clip_y0, int clip_y1) {
+                        const uint32_t *src, int sw, int sh, bool opaque, int clip_y0, int clip_y1) {
     if (!src || sw <= 0 || sh <= 0) return;
     int y0 = dy < clip_y0 ? clip_y0 : dy;
     if (y0 < 0) y0 = 0;
@@ -409,20 +421,80 @@ static void aw_blit_img(uint32_t *fb, int fw, int fh, int dx, int dy,
     if (x1 > fw) x1 = fw;
     if (x0 >= x1 || y0 >= y1) return;
     int sx0 = x0 - dx;
+    int n = x1 - x0;
+    if (opaque) {
+        size_t row_bytes = (size_t)n * 4U;
+        for (int py = y0; py < y1; py++) {
+            const uint32_t *sr = src + (size_t)(py - dy) * (size_t)sw + (size_t)sx0;
+            uint32_t *dr = fb + (size_t)py * (size_t)fw + (size_t)x0;
+            memcpy(dr, sr, row_bytes);
+        }
+        return;
+    }
     for (int py = y0; py < y1; py++) {
         const uint32_t *sr = src + (size_t)(py - dy) * (size_t)sw + (size_t)sx0;
         uint32_t *dr = fb + (size_t)py * (size_t)fw + (size_t)x0;
-        int n = x1 - x0;
         for (int i = 0; i < n; i++) {
             uint32_t c = sr[i];
-            if ((c >> 24) == 255U) dr[i] = c;
-            else if (c >> 24) aw_put_px_fast(&dr[i], c);
+            uint32_t a = c >> 24;
+            if (a == 255U) dr[i] = c;
+            else if (a) aw_put_px_fast(&dr[i], c);
+        }
+    }
+}
+
+static void aw_blit_img_scaled(uint32_t *fb, int fw, int fh, int dx, int dy, int dw, int dh,
+                               const uint32_t *src, int sw, int sh, bool opaque, int clip_y0, int clip_y1) {
+    if (!src || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    if (dw == sw && dh == sh) {
+        aw_blit_img(fb, fw, fh, dx, dy, src, sw, sh, opaque, clip_y0, clip_y1);
+        return;
+    }
+    int y0 = dy < clip_y0 ? clip_y0 : dy;
+    if (y0 < 0) y0 = 0;
+    int y1 = dy + dh;
+    if (y1 > clip_y1) y1 = clip_y1;
+    if (y1 > fh) y1 = fh;
+    int x0 = dx < 0 ? 0 : dx;
+    int x1 = dx + dw;
+    if (x1 > fw) x1 = fw;
+    if (x0 >= x1 || y0 >= y1) return;
+    uint32_t step_x = (uint32_t)(((uint64_t)(uint32_t)sw << 16) / (uint32_t)dw);
+    uint32_t step_y = (uint32_t)(((uint64_t)(uint32_t)sh << 16) / (uint32_t)dh);
+    uint32_t start_fx = (uint32_t)(x0 - dx) * step_x;
+    uint32_t fy = (uint32_t)(y0 - dy) * step_y;
+    int n = x1 - x0;
+    for (int py = y0; py < y1; py++, fy += step_y) {
+        int sy = (int)(fy >> 16);
+        if (sy >= sh) sy = sh - 1;
+        const uint32_t *sr = src + (size_t)sy * (size_t)sw;
+        uint32_t *dr = fb + (size_t)py * (size_t)fw + (size_t)x0;
+        uint32_t fx = start_fx;
+        if (opaque) {
+            for (int i = 0; i < n; i++, fx += step_x) {
+                int sx = (int)(fx >> 16);
+                if (sx >= sw) sx = sw - 1;
+                dr[i] = sr[sx];
+            }
+        } else {
+            for (int i = 0; i < n; i++, fx += step_x) {
+                int sx = (int)(fx >> 16);
+                if (sx >= sw) sx = sw - 1;
+                uint32_t c = sr[sx];
+                uint32_t a = c >> 24;
+                if (a == 255U) dr[i] = c;
+                else if (a) aw_put_px_fast(&dr[i], c);
+            }
         }
     }
 }
 
 static const aw_glyph_entry_t *aw_glyph_get(int face_idx, int px, uint32_t ch) {
     if (face_idx < 0 || face_idx >= AW_FACE_COUNT) face_idx = AW_FACE_SANS_REG;
+    if (ch >= 32U && ch < 128U && g_ascii_px[face_idx] == px) {
+        const aw_glyph_entry_t *ae = g_ascii_cache[face_idx][ch - 32U];
+        if (ae) { g_glyph_hits++; return ae; }
+    }
     FT_Face face = g_faces[face_idx];
     if (!face) return NULL;
     uint32_t key = ((uint32_t)(face_idx & 0x0F) << 24) | ((uint32_t)(px & 0xFF) << 16) | (ch & 0xFFFFU);
@@ -432,11 +504,25 @@ static const aw_glyph_entry_t *aw_glyph_get(int face_idx, int px, uint32_t ch) {
         if (g_glyph_tab[set][0].key == key) {
             g_glyph_hits++;
             g_glyph_lru[set] = 1U;
+            if (ch >= 32U && ch < 128U) {
+                if (g_ascii_px[face_idx] != px) {
+                    memset(g_ascii_cache[face_idx], 0, sizeof(g_ascii_cache[face_idx]));
+                    g_ascii_px[face_idx] = px;
+                }
+                g_ascii_cache[face_idx][ch - 32U] = &g_glyph_tab[set][0];
+            }
             return &g_glyph_tab[set][0];
         }
         if (g_glyph_tab[set][1].key == key) {
             g_glyph_hits++;
             g_glyph_lru[set] = 0U;
+            if (ch >= 32U && ch < 128U) {
+                if (g_ascii_px[face_idx] != px) {
+                    memset(g_ascii_cache[face_idx], 0, sizeof(g_ascii_cache[face_idx]));
+                    g_ascii_px[face_idx] = px;
+                }
+                g_ascii_cache[face_idx][ch - 32U] = &g_glyph_tab[set][1];
+            }
             return &g_glyph_tab[set][1];
         }
     }
@@ -461,6 +547,15 @@ static const aw_glyph_entry_t *aw_glyph_get(int face_idx, int px, uint32_t ch) {
                   ((g_glyph_tab[set][1].key == 0U) ? 1U : g_glyph_lru[set]);
     g_glyph_lru[set] = (uint8_t)(way ^ 1U);
     aw_glyph_entry_t *e = &g_glyph_tab[set][way];
+    /* Invalidate any stale ASCII direct-cache pointer referencing this evicted slot */
+    if (e->key) {
+        int ef = (int)((e->key >> 24) & 0x0FU);
+        int ep = (int)((e->key >> 16) & 0xFFU);
+        uint32_t ec = e->key & 0xFFFFU;
+        if (ef < AW_FACE_COUNT && ec >= 32U && ec < 128U && g_ascii_px[ef] == ep && g_ascii_cache[ef][ec - 32U] == e) {
+            g_ascii_cache[ef][ec - 32U] = NULL;
+        }
+    }
     e->key = key;
     e->bmp_left = (int16_t)g->bitmap_left;
     e->bmp_top = (int16_t)g->bitmap_top;
@@ -468,6 +563,13 @@ static const aw_glyph_entry_t *aw_glyph_get(int face_idx, int px, uint32_t ch) {
     e->h = (uint16_t)gh;
     e->adv_x = (int16_t)(g->advance.x >> 6);
     e->slab_off = off;
+    if (ch >= 32U && ch < 128U) {
+        if (g_ascii_px[face_idx] != px) {
+            memset(g_ascii_cache[face_idx], 0, sizeof(g_ascii_cache[face_idx]));
+            g_ascii_px[face_idx] = px;
+        }
+        g_ascii_cache[face_idx][ch - 32U] = e;
+    }
     return e;
 }
 
@@ -536,6 +638,11 @@ static int aw_draw_text_styled(uint32_t *fb, int fw, int fh, int x, int y, const
                                int px_size, uint32_t color, uint16_t font_flags,
                                int max_w, int clip_y0, int clip_y1) {
     if (!s || !s[0]) return 0;
+    int px = px_size > 8 ? px_size : 12;
+    if (px > 48) px = 48;
+    int cy0 = clip_y0 < 0 ? 0 : clip_y0;
+    int cy1 = clip_y1 > fh ? fh : clip_y1;
+    if (y - px - 4 > cy1 || y + (px / 2) + 4 < cy0) return 0;
     int fidx = aw_pick_face_idx(font_flags);
     if (!g_faces[fidx]) {
         int cx = x;
@@ -545,13 +652,9 @@ static int aw_draw_text_styled(uint32_t *fb, int fw, int fh, int x, int y, const
         }
         return cx - x;
     }
-    int px = px_size > 8 ? px_size : 12;
-    if (px > 48) px = 48;
     uint32_t opaque_c = 0xFF000000U | (color & 0x00FFFFFFU);
     uint32_t fg_rb = color & 0x00FF00FFU;
     uint32_t fg_g  = color & 0x0000FF00U;
-    int cy0 = clip_y0 < 0 ? 0 : clip_y0;
-    int cy1 = clip_y1 > fh ? fh : clip_y1;
     int cx = x;
     const char *p = s;
     while (*p) {
@@ -609,6 +712,8 @@ static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const c
     const char *p = s;
     int row = 0;
     while (*p && row < 200) {
+        int ly = y + row * lh;
+        if (ly > clip_y1) break;
         const char *nl = strchr(p, '\n');
         size_t seg_len = nl ? (size_t)(nl - p) : strlen(p);
         if (seg_len == 0 && nl) { row++; p = nl + 1; continue; }
@@ -630,11 +735,13 @@ static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const c
         }
         if (take < seg_len && last_sp > 0 && !(font_flags & AW_FONT_MONO)) take = last_sp;
         if (take == 0) take = seg_len < 16 ? seg_len : 16;
-        char line[512];
-        size_t cp = take < sizeof(line) - 1 ? take : sizeof(line) - 1;
-        memcpy(line, p, cp);
-        line[cp] = 0;
-        aw_draw_text_styled(fb, fw, fh, x, y + row * lh + px_size, line, px_size, color, font_flags, max_w + 8, clip_y0, clip_y1);
+        if (ly + lh >= clip_y0) {
+            char line[512];
+            size_t cp = take < sizeof(line) - 1 ? take : sizeof(line) - 1;
+            memcpy(line, p, cp);
+            line[cp] = 0;
+            aw_draw_text_styled(fb, fw, fh, x, ly + px_size, line, px_size, color, font_flags, max_w + 8, clip_y0, clip_y1);
+        }
         p += take;
         if (take == seg_len && nl) p = nl + 1;
         else while (*p == ' ') p++;
@@ -694,10 +801,30 @@ static int aw_dec_png(const uint8_t *d, size_t len, uint32_t **out, int *ow, int
     return 0;
 }
 
+struct aw_jpeg_err {
+    struct jpeg_error_mgr pub;
+    jmp_buf jb;
+};
+
+static void aw_jpeg_error_exit(j_common_ptr cinfo) {
+    struct aw_jpeg_err *e = (struct aw_jpeg_err *)cinfo->err;
+    longjmp(e->jb, 1);
+}
+
 static int aw_dec_jpeg(const uint8_t *d, size_t len, uint32_t **out, int *ow, int *oh) {
     struct jpeg_decompress_struct cinfo;
-    struct jpeg_error_mgr jerr;
-    cinfo.err = jpeg_std_error(&jerr);
+    struct aw_jpeg_err jerr;
+    uint32_t * volatile argb = NULL;
+    uint8_t * volatile row = NULL;
+    memset(&cinfo, 0, sizeof(cinfo));
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = aw_jpeg_error_exit;
+    if (setjmp(jerr.jb)) {
+        free(row);
+        free(argb);
+        jpeg_destroy_decompress(&cinfo);
+        return -1;
+    }
     jpeg_create_decompress(&cinfo);
     jpeg_mem_src(&cinfo, d, len);
     if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) { jpeg_destroy_decompress(&cinfo); return -1; }
@@ -715,22 +842,29 @@ static int aw_dec_jpeg(const uint8_t *d, size_t len, uint32_t **out, int *ow, in
 
     jpeg_start_decompress(&cinfo);
     int w = (int)cinfo.output_width, h = (int)cinfo.output_height;
-    uint32_t *argb = (uint32_t *)malloc((size_t)w * (size_t)h * 4U);
-    uint8_t *row = (uint8_t *)malloc((size_t)w * 3U);
-    if (!argb || !row) { free(argb); free(row); jpeg_destroy_decompress(&cinfo); return -1; }
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+        jpeg_destroy_decompress(&cinfo);
+        return -1;
+    }
+    uint32_t *argb_buf = (uint32_t *)malloc((size_t)w * (size_t)h * 4U);
+    uint8_t *row_buf = (uint8_t *)malloc((size_t)w * 3U);
+    argb = argb_buf;
+    row = row_buf;
+    if (!argb_buf || !row_buf) { free(argb_buf); free(row_buf); jpeg_destroy_decompress(&cinfo); return -1; }
     while (cinfo.output_scanline < cinfo.output_height) {
         int y = (int)cinfo.output_scanline;
-        JSAMPROW rp = row;
+        JSAMPROW rp = row_buf;
         jpeg_read_scanlines(&cinfo, &rp, 1);
         for (int x = 0; x < w; x++) {
-            argb[y * w + x] = aw_argb(255, row[x * 3], row[x * 3 + 1], row[x * 3 + 2]);
+            argb_buf[y * w + x] = aw_argb(255, row_buf[x * 3], row_buf[x * 3 + 1], row_buf[x * 3 + 2]);
         }
     }
-    free(row);
+    free(row_buf);
+    row = NULL;
     jpeg_finish_decompress(&cinfo);
     jpeg_destroy_decompress(&cinfo);
-    aw_downscale_argb_inplace(&argb, &w, &h, AW_IMG_MAX_W, AW_IMG_MAX_H);
-    *out = argb; *ow = w; *oh = h;
+    aw_downscale_argb_inplace(&argb_buf, &w, &h, AW_IMG_MAX_W, AW_IMG_MAX_H);
+    *out = argb_buf; *ow = w; *oh = h;
     return 0;
 }
 
@@ -1091,6 +1225,23 @@ int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
 int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
     if (!tab) return -1;
     int sy = vy + tab->scroll_y;
+    bool use_chunks = (tab->chunk_min_y && tab->chunk_max_y && tab->chunk_count > 0);
+    if (use_chunks) {
+        for (int c = tab->chunk_count - 1; c >= 0; c--) {
+            if (sy < tab->chunk_min_y[c] || sy >= tab->chunk_max_y[c]) continue;
+            int i0 = c * AW_BOX_CHUNK;
+            int i1 = i0 + AW_BOX_CHUNK;
+            if (i1 > tab->box_count) i1 = tab->box_count;
+            for (int i = i1 - 1; i >= i0; i--) {
+                aw_layout_box_t *b = &tab->boxes[i];
+                if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK)) &&
+                    vx >= b->x && vx < b->x + b->w && sy >= b->y && sy < b->y + b->h) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
     for (int i = tab->box_count - 1; i >= 0; i--) {
         aw_layout_box_t *b = &tab->boxes[i];
         if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK)) &&
@@ -1140,46 +1291,6 @@ static void aw_draw_line_px(uint32_t *fb, int W, int H, int x0, int y0, int x1, 
     }
 }
 
-/* 16x16 centered icons (cx, cy = top-left of 16x16 box) */
-static void aw_icon_back(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
-    aw_fill_rect(fb, W, H, x + 4, y + 7, 9, 2, col);
-    aw_draw_line_px(fb, W, H, x + 3, y + 7, x + 8, y + 2, col);
-    aw_draw_line_px(fb, W, H, x + 4, y + 7, x + 8, y + 3, col);
-    aw_draw_line_px(fb, W, H, x + 3, y + 8, x + 8, y + 13, col);
-    aw_draw_line_px(fb, W, H, x + 4, y + 8, x + 8, y + 12, col);
-}
-
-static void aw_icon_fwd(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
-    aw_fill_rect(fb, W, H, x + 3, y + 7, 9, 2, col);
-    aw_draw_line_px(fb, W, H, x + 12, y + 7, x + 7, y + 2, col);
-    aw_draw_line_px(fb, W, H, x + 11, y + 7, x + 7, y + 3, col);
-    aw_draw_line_px(fb, W, H, x + 12, y + 8, x + 7, y + 13, col);
-    aw_draw_line_px(fb, W, H, x + 11, y + 8, x + 7, y + 12, col);
-}
-
-static void aw_icon_reload(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
-    aw_fill_rect(fb, W, H, x + 5, y + 2, 6, 2, col);
-    aw_fill_rect(fb, W, H, x + 5, y + 12, 6, 2, col);
-    aw_fill_rect(fb, W, H, x + 2, y + 5, 2, 6, col);
-    aw_fill_rect(fb, W, H, x + 12, y + 7, 2, 4, col);
-    aw_px(fb, W, H, x + 4, y + 4, col); aw_px(fb, W, H, x + 4, y + 11, col);
-    aw_px(fb, W, H, x + 11, y + 11, col);
-    /* Top-right arrowhead */
-    aw_fill_rect(fb, W, H, x + 9, y + 5, 5, 2, col);
-    aw_fill_rect(fb, W, H, x + 11, y + 1, 2, 5, col);
-}
-
-static void aw_icon_home(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
-    aw_draw_line_px(fb, W, H, x + 7, y + 2, x + 1, y + 8, col);
-    aw_draw_line_px(fb, W, H, x + 8, y + 2, x + 14, y + 8, col);
-    aw_draw_line_px(fb, W, H, x + 7, y + 3, x + 2, y + 8, col);
-    aw_draw_line_px(fb, W, H, x + 8, y + 3, x + 13, y + 8, col);
-    aw_fill_rect(fb, W, H, x + 3, y + 8, 2, 6, col);
-    aw_fill_rect(fb, W, H, x + 11, y + 8, 2, 6, col);
-    aw_fill_rect(fb, W, H, x + 3, y + 12, 10, 2, col);
-    aw_fill_rect(fb, W, H, x + 6, y + 9, 4, 3, col);
-}
-
 static void aw_icon_lock(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
     /* Shackle */
     aw_fill_rect(fb, W, H, x + 3, y + 1, 4, 1, col);
@@ -1220,30 +1331,6 @@ static void aw_icon_star(uint32_t *fb, int W, int H, int x, int y, uint32_t col,
     }
 }
 
-static void aw_icon_favourites(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
-    aw_fill_rect(fb, W, H, x + 3, y + 2, 10, 2, col);
-    aw_fill_rect(fb, W, H, x + 3, y + 4, 2, 10, col);
-    aw_fill_rect(fb, W, H, x + 11, y + 4, 2, 10, col);
-    aw_draw_line_px(fb, W, H, x + 3, y + 13, x + 7, y + 9, col);
-    aw_draw_line_px(fb, W, H, x + 12, y + 13, x + 8, y + 9, col);
-    aw_fill_rect(fb, W, H, x + 5, y + 4, 6, 4, col);
-}
-
-static void aw_icon_save(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
-    aw_draw_rrect(fb, W, H, x + 2, y + 2, 12, 12, col);
-    aw_fill_rect(fb, W, H, x + 4, y + 2, 7, 4, col);
-    aw_fill_rect(fb, W, H, x + 5, y + 8, 6, 5, col);
-    aw_px(fb, W, H, x + 9, y + 3, 0xFF263042U);
-}
-
-static void aw_icon_print(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
-    aw_fill_rect(fb, W, H, x + 4, y + 2, 8, 3, col);      /* top paper */
-    aw_fill_rrect(fb, W, H, x + 1, y + 5, 14, 6, col);    /* printer body */
-    aw_fill_rect(fb, W, H, x + 4, y + 9, 8, 5, 0xFFE2E8F0U); /* output sheet */
-    aw_draw_rect(fb, W, H, x + 4, y + 9, 8, 5, 1, col);
-    aw_px(fb, W, H, x + 12, y + 7, 0xFF22C55EU);          /* status LED */
-}
-
 static void aw_icon_downloads(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
     aw_fill_rect(fb, W, H, x + 7, y + 2, 2, 7, col);
     aw_draw_line_px(fb, W, H, x + 4, y + 6, x + 7, y + 9, col);
@@ -1253,14 +1340,6 @@ static void aw_icon_downloads(uint32_t *fb, int W, int H, int x, int y, uint32_t
     aw_fill_rect(fb, W, H, x + 2, y + 11, 2, 3, col);
     aw_fill_rect(fb, W, H, x + 12, y + 11, 2, 3, col);
     aw_fill_rect(fb, W, H, x + 2, y + 12, 12, 2, col);
-}
-
-static void aw_icon_devtools(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
-    aw_draw_line_px(fb, W, H, x + 5, y + 4, x + 1, y + 8, col);
-    aw_draw_line_px(fb, W, H, x + 1, y + 8, x + 5, y + 12, col);
-    aw_draw_line_px(fb, W, H, x + 10, y + 4, x + 14, y + 8, col);
-    aw_draw_line_px(fb, W, H, x + 14, y + 8, x + 10, y + 12, col);
-    aw_draw_line_px(fb, W, H, x + 9, y + 3, x + 6, y + 13, col);
 }
 
 static void aw_draw_shadow(uint32_t *fb, int W, int H, int x, int y, int w, int h) {
@@ -1274,281 +1353,305 @@ void aw_render_frame(aw_app_t *app) {
     uint32_t *fb = app->fb;
     int W = app->win_w, H = app->win_h;
     aw_tab_t *tab = &app->tabs[app->active_tab];
-    static const char *const menu_titles[AW_MENU_COUNT] = {
-        "File", "Edit", "View", "Favourites", "Tools", "Help"
-    };
 
-    /* 0. Modern Top Menu Bar */
-    aw_fill_rect(fb, W, H, 0, 0, W, AW_MENUBAR_H, 0xFF121722U);
-    aw_fill_rect(fb, W, H, 0, AW_MENUBAR_H - 1, W, 1, 0xFF273247U);
-    for (int m = 0; m < AW_MENU_COUNT; m++) {
-        bool act = (app->open_menu == m);
-        if (act) aw_fill_rrect(fb, W, H, AW_MENU_X[m], 2, AW_MENU_W[m], AW_MENUBAR_H - 4, 0xFF2563EBU);
-        aw_draw_text(fb, W, H, AW_MENU_X[m] + 8, 16, menu_titles[m], 11,
-                     act ? 0xFFFFFFFFU : 0xFFCBD5E1U, false, AW_MENU_W[m] - 8, 0, AW_MENUBAR_H);
-    }
+    /* 1. Dynamic-width Tab Strip (y = 0 .. AW_TABBAR_H; native menus & toolbar live in toolbar.library chrome above GZZ client) */
+    aw_fill_rect(fb, W, H, 0, 0, W, AW_TABBAR_H, 0xFF161C28U);
+    aw_fill_rect(fb, W, H, 0, AW_TABBAR_H - 1, W, 1, 0xFF273247U);
     {
-        char mright[96];
-        snprintf(mright, sizeof(mright), "Search: %s  |  AmigaWeb 2.0", aw_search_engine_name(app->search_engine));
-        aw_draw_text(fb, W, H, W - 220, 16, mright, 10, 0xFF94A3B8U, false, 212, 0, AW_MENUBAR_H);
-    }
-
-    /* 1. Modern Tab Strip */
-    int ty0 = AW_MENUBAR_H;
-    aw_fill_rect(fb, W, H, 0, ty0, W, AW_TABBAR_H, 0xFF1A202CU);
-    int tx = 6, tw = 156;
-    for (int i = 0; i < app->tab_count; i++) {
-        bool act = (i == app->active_tab);
-        aw_fill_rrect(fb, W, H, tx, ty0 + 4, tw - 4, AW_TABBAR_H - 4, act ? 0xFF263042U : 0xFF1E2533U);
-        if (act) aw_fill_rect(fb, W, H, tx + 1, ty0 + 4, tw - 6, 2, 0xFF38BDF8U);
-        uint32_t dot = app->tabs[i].is_tls ? 0xFF22C55EU : 0xFF64748BU;
-        aw_fill_rrect(fb, W, H, tx + 7, ty0 + 13, 6, 6, dot);
-        aw_draw_text(fb, W, H, tx + 17, ty0 + 21, app->tabs[i].title[0] ? app->tabs[i].title : "New Tab",
-                     11, act ? 0xFFFFFFFFU : 0xFF94A3B8U, false, tw - 42, ty0, ty0 + AW_TABBAR_H);
-        aw_draw_text(fb, W, H, tx + tw - 20, ty0 + 20, "x", 11, 0xFF94A3B8U, true, 16, ty0, ty0 + AW_TABBAR_H);
-        tx += tw;
-    }
-    aw_fill_rrect(fb, W, H, tx + 2, ty0 + 6, 24, 20, 0xFF263042U);
-    aw_draw_text(fb, W, H, tx + 9, ty0 + 21, "+", 14, 0xFFE2E8F0U, true, 16, ty0, ty0 + AW_TABBAR_H);
-
-    /* 2. Modern Icon Toolbar */
-    int ny0 = AW_MENUBAR_H + AW_TABBAR_H;
-    aw_fill_rect(fb, W, H, 0, ny0, W, AW_NAVBAR_H, 0xFF263042U);
-    aw_fill_rect(fb, W, H, 0, AW_CHROME_TOP - 1, W, 1, 0xFF3B4861U);
-
-    bool can_back = (tab->hist_pos > 1);
-    bool can_fwd  = (tab->hist_pos < tab->hist_len);
-    for (int i = 0; i < 4; i++) {
-        int bx = AW_NAV_BTN_X(i), by = AW_TB_BTN_Y;
-        aw_fill_rrect(fb, W, H, bx, by, AW_TB_BTN_S, AW_TB_BTN_S, 0xFF334155U);
-        aw_draw_rrect(fb, W, H, bx, by, AW_TB_BTN_S, AW_TB_BTN_S, 0xFF475569U);
-        uint32_t ic = 0xFFE2E8F0U;
-        if (i == 0) { if (!can_back) ic = 0xFF64748BU; aw_icon_back(fb, W, H, bx + 6, by + 6, ic); }
-        else if (i == 1) { if (!can_fwd) ic = 0xFF64748BU; aw_icon_fwd(fb, W, H, bx + 6, by + 6, ic); }
-        else if (i == 2) aw_icon_reload(fb, W, H, bx + 6, by + 6, ic);
-        else aw_icon_home(fb, W, H, bx + 6, by + 6, ic);
-    }
-
-    /* Center Modern Omnibox (Protocol Badge | Search Engine Pill | URL/Search | Star) */
-    int ux = AW_OMNI_X, uw = AW_OMNI_W(W), uy = AW_TB_BTN_Y;
-    aw_fill_rrect(fb, W, H, ux, uy, uw, AW_TB_BTN_S, 0xFF121722U);
-    aw_draw_rrect(fb, W, H, ux, uy, uw, AW_TB_BTN_S, app->url_focused ? 0xFF38BDF8U : 0xFF475569U);
-
-    bool is_ftp = (strncasecmp(tab->url, "ftp://", 6) == 0);
-    bool is_http = (strncasecmp(tab->url, "http://", 7) == 0);
-    bool is_about = (strncasecmp(tab->url, "about:", 6) == 0);
-    const char *badge = tab->is_tls ? "TLS" : (is_ftp ? "FTP" : (is_http ? "WEB" : (is_about ? "SYS" : "FILE")));
-    uint32_t bcol = tab->is_tls ? 0xFF15803DU : (is_ftp ? 0xFF2563EBU : 0xFF334155U);
-    aw_fill_rrect(fb, W, H, ux + 4, uy + 4, AW_OMNI_PROTO_W, 20, bcol);
-    if (tab->is_tls) aw_icon_lock(fb, W, H, ux + 7, uy + 8, 0xFFBBF7D0U);
-    else aw_icon_globe(fb, W, H, ux + 7, uy + 9, 0xFFCBD5E1U);
-    aw_draw_text(fb, W, H, ux + 20, uy + 18, badge, 9, 0xFFFFFFFFU, true, 30, uy, uy + AW_TB_BTN_S);
-
-    static const uint32_t eng_cols[AW_SEARCH_COUNT] = {
-        0xFF2563EBU, /* Google */
-        0xFFD97706U, /* DuckDuckGo */
-        0xFF7C3AEDU, /* Aminet */
-        0xFF475569U  /* Wikipedia */
-    };
-    int se = (app->search_engine >= 0 && app->search_engine < AW_SEARCH_COUNT) ? app->search_engine : 0;
-    aw_fill_rrect(fb, W, H, ux + AW_OMNI_ENG_OFF, uy + 4, AW_OMNI_ENG_W, 20, eng_cols[se]);
-    const char *etag = aw_search_engine_tag(se);
-    aw_draw_text(fb, W, H, ux + AW_OMNI_ENG_OFF + ((int)strlen(etag) == 1 ? 13 : 6), uy + 18,
-                 etag, 10, 0xFFFFFFFFU, true, AW_OMNI_ENG_W - 6, uy, uy + AW_TB_BTN_S);
-
-    int text_x = ux + AW_OMNI_ENG_OFF + AW_OMNI_ENG_W + 8;
-    int text_w = uw - (AW_OMNI_ENG_OFF + AW_OMNI_ENG_W + 8) - AW_OMNI_STAR_W - 4;
-    if (app->url_focused && !app->url_edit[0]) {
-        aw_draw_text(fb, W, H, text_x, uy + 19, "Search or enter web address...", 11,
-                     0xFF64748BU, false, text_w, uy, uy + AW_TB_BTN_S);
-        aw_fill_rect(fb, W, H, text_x, uy + 6, 2, 16, 0xFF38BDF8U);
-    } else {
-        const char *ot = app->url_focused ? app->url_edit : tab->url;
-        int tw_px = aw_draw_text(fb, W, H, text_x, uy + 19, ot, 12,
-                                 0xFFE2E8F0U, true, text_w, uy, uy + AW_TB_BTN_S);
-        if (app->url_focused) aw_fill_rect(fb, W, H, text_x + tw_px + 1, uy + 6, 2, 16, 0xFF38BDF8U);
-    }
-
-    /* Inline Favourite Star */
-    bool is_fav = aw_is_favourite(app, tab->url);
-    aw_icon_star(fb, W, H, ux + uw - 20, uy + 8, is_fav ? 0xFFFACC15U : 0xFF94A3B8U, is_fav);
-
-    /* Right 5 Action Icon Buttons: Favourites | Save | Print | Downloads | DevTools */
-    for (int i = 0; i < 5; i++) {
-        int bx = AW_ACT_BTN_X(W, i), by = AW_TB_BTN_Y;
-        bool hi = (i == 0 && app->show_bookmarks) ||
-                  (i == 3 && app->show_downloads) ||
-                  (i == 4 && app->show_devtools);
-        aw_fill_rrect(fb, W, H, bx, by, AW_TB_BTN_S, AW_TB_BTN_S, hi ? 0xFF2563EBU : 0xFF334155U);
-        aw_draw_rrect(fb, W, H, bx, by, AW_TB_BTN_S, AW_TB_BTN_S, hi ? 0xFF60A5FAU : 0xFF475569U);
-        uint32_t ic = hi ? 0xFFFFFFFFU : 0xFFE2E8F0U;
-        if (i == 0) aw_icon_favourites(fb, W, H, bx + 6, by + 6, ic);
-        else if (i == 1) aw_icon_save(fb, W, H, bx + 6, by + 6, ic);
-        else if (i == 2) aw_icon_print(fb, W, H, bx + 6, by + 6, ic);
-        else if (i == 3) {
-            aw_icon_downloads(fb, W, H, bx + 6, by + 6, ic);
-            if (app->download_count > 0) {
-                char nb[8];
-                snprintf(nb, sizeof(nb), "%d", app->download_count > 9 ? 9 : app->download_count);
-                aw_fill_rrect(fb, W, H, bx + 16, by - 2, 14, 13, 0xFF16A34AU);
-                aw_draw_text(fb, W, H, bx + 20, by + 8, nb, 9, 0xFFFFFFFFU, true, 12, by - 2, by + 12);
+        int tw = app->tab_count > 0 ? (W - 44) / app->tab_count : 176;
+        if (tw > 176) tw = 176;
+        if (tw < 68) tw = 68;
+        int tx = 6;
+        for (int i = 0; i < app->tab_count; i++) {
+            bool act = (i == app->active_tab);
+            aw_fill_rrect(fb, W, H, tx, 4, tw - 4, AW_TABBAR_H - 4, act ? 0xFF263042U : 0xFF1E2533U);
+            if (act) aw_fill_rect(fb, W, H, tx + 1, 4, tw - 6, 2, 0xFF38BDF8U);
+            uint32_t dot = app->tabs[i].is_tls ? 0xFF22C55EU : 0xFF64748BU;
+            aw_fill_rrect(fb, W, H, tx + 7, 13, 6, 6, dot);
+            aw_draw_text(fb, W, H, tx + 17, 21, app->tabs[i].title[0] ? app->tabs[i].title : "New Tab",
+                         11, act ? 0xFFFFFFFFU : 0xFF94A3B8U, false, tw - 44, 0, AW_TABBAR_H);
+            if (app->tab_count > 1) {
+                aw_draw_text(fb, W, H, tx + tw - 20, 20, "x", 11, 0xFF94A3B8U, true, 16, 0, AW_TABBAR_H);
             }
-        } else {
-            aw_icon_devtools(fb, W, H, bx + 6, by + 6, ic);
+            tx += tw;
         }
+        aw_fill_rrect(fb, W, H, tx + 2, 5, 24, 19, 0xFF263042U);
+        aw_draw_text(fb, W, H, tx + 9, 20, "+", 14, 0xFFE2E8F0U, true, 16, 0, AW_TABBAR_H);
     }
 
-    /* 3. Viewport (respects page's body background color!) */
+    /* 2. Full-width Omnibox Bar (y = AW_TABBAR_H .. AW_CHROME_TOP) */
+    aw_fill_rect(fb, W, H, 0, AW_TABBAR_H, W, AW_NAVBAR_H, 0xFF263042U);
+    aw_fill_rect(fb, W, H, 0, AW_CHROME_TOP - 1, W, 1, 0xFF3B4861U);
+    {
+        int ux = AW_OMNI_X, uy = AW_OMNI_Y, uw = AW_OMNI_W(W);
+        aw_fill_rrect(fb, W, H, ux, uy, uw, AW_OMNI_H, 0xFF121722U);
+        aw_draw_rrect(fb, W, H, ux, uy, uw, AW_OMNI_H, app->url_focused ? 0xFF38BDF8U : 0xFF475569U);
+
+        bool is_ftp = (strncasecmp(tab->url, "ftp://", 6) == 0);
+        bool is_http = (strncasecmp(tab->url, "http://", 7) == 0);
+        bool is_about = (strncasecmp(tab->url, "about:", 6) == 0);
+        const char *badge = tab->is_tls ? "TLS" : (is_ftp ? "FTP" : (is_http ? "WEB" : (is_about ? "SYS" : "FILE")));
+        uint32_t bcol = tab->is_tls ? 0xFF15803DU : (is_ftp ? 0xFF2563EBU : 0xFF334155U);
+        aw_fill_rrect(fb, W, H, ux + 4, uy + 4, AW_OMNI_PROTO_W, 20, bcol);
+        if (tab->is_tls) aw_icon_lock(fb, W, H, ux + 7, uy + 8, 0xFFBBF7D0U);
+        else aw_icon_globe(fb, W, H, ux + 7, uy + 9, 0xFFCBD5E1U);
+        aw_draw_text(fb, W, H, ux + 20, uy + 18, badge, 9, 0xFFFFFFFFU, true, 30, uy, uy + AW_OMNI_H);
+
+        static const uint32_t eng_cols[AW_SEARCH_COUNT] = {
+            0xFF2563EBU, /* Google */
+            0xFFD97706U, /* DuckDuckGo */
+            0xFF7C3AEDU, /* Aminet */
+            0xFF475569U  /* Wikipedia */
+        };
+        int se = (app->search_engine >= 0 && app->search_engine < AW_SEARCH_COUNT) ? app->search_engine : 0;
+        aw_fill_rrect(fb, W, H, ux + AW_OMNI_ENG_OFF, uy + 4, AW_OMNI_ENG_W, 20, eng_cols[se]);
+        const char *etag = aw_search_engine_tag(se);
+        aw_draw_text(fb, W, H, ux + AW_OMNI_ENG_OFF + ((int)strlen(etag) == 1 ? 13 : 6), uy + 18,
+                     etag, 10, 0xFFFFFFFFU, true, AW_OMNI_ENG_W - 6, uy, uy + AW_OMNI_H);
+
+        int text_x = ux + AW_OMNI_ENG_OFF + AW_OMNI_ENG_W + 8;
+        int text_w = uw - (AW_OMNI_ENG_OFF + AW_OMNI_ENG_W + 8) - AW_OMNI_GO_W - AW_OMNI_STAR_W - 6;
+        if (text_w < 20) text_w = 20;
+        if (app->url_focused && !app->url_edit[0]) {
+            aw_draw_text(fb, W, H, text_x, uy + 19, "Search or enter web address...", 11,
+                         0xFF64748BU, false, text_w, uy, uy + AW_OMNI_H);
+            aw_fill_rect(fb, W, H, text_x, uy + 6, 2, 16, 0xFF38BDF8U);
+        } else {
+            const char *ot = app->url_focused ? app->url_edit : tab->url;
+            int tw_px = aw_draw_text(fb, W, H, text_x, uy + 19, ot, 12,
+                                     0xFFE2E8F0U, true, text_w, uy, uy + AW_OMNI_H);
+            if (app->url_focused) aw_fill_rect(fb, W, H, text_x + tw_px + 1, uy + 6, 2, 16, 0xFF38BDF8U);
+        }
+
+        /* Inline Favourite Star */
+        bool is_fav = aw_is_favourite(app, tab->url);
+        int star_x = ux + uw - AW_OMNI_GO_W - AW_OMNI_STAR_W + 5;
+        aw_icon_star(fb, W, H, star_x, uy + 8, is_fav ? 0xFFFACC15U : 0xFF94A3B8U, is_fav);
+
+        /* Inline Go Button */
+        int go_x = ux + uw - AW_OMNI_GO_W;
+        aw_fill_rrect(fb, W, H, go_x, uy + 3, AW_OMNI_GO_W - 3, AW_OMNI_H - 6, 0xFF2563EBU);
+        aw_draw_text(fb, W, H, go_x + 7, uy + 18, "Go", 10, 0xFFFFFFFFU, true, AW_OMNI_GO_W - 6, uy, uy + AW_OMNI_H);
+    }
+
+    /* 2b. Optional Find-in-Page Bar (y = AW_CHROME_TOP .. vy0) */
+    int vy0 = aw_viewport_top(app);
+    if (app->show_find) {
+        int fy = AW_CHROME_TOP;
+        aw_fill_rect(fb, W, H, 0, fy, W, AW_FINDBAR_H, 0xFF1E293BU);
+        aw_fill_rect(fb, W, H, 0, vy0 - 1, W, 1, 0xFF38BDF8U);
+        aw_draw_text(fb, W, H, 10, fy + 19, "Find:", 11, 0xFF94A3B8U, true, 40, fy, vy0);
+        int ix = 48, iw = W - 270;
+        if (iw < 80) iw = 80;
+        aw_fill_rrect(fb, W, H, ix, fy + 4, iw, 22, 0xFF0F172AU);
+        aw_draw_rrect(fb, W, H, ix, fy + 4, iw, 22, app->find_focused ? 0xFF38BDF8U : 0xFF475569U);
+        if (!app->find_query[0]) {
+            aw_draw_text(fb, W, H, ix + 8, fy + 19, "Type to search page...", 11,
+                         0xFF64748BU, false, iw - 14, fy, vy0);
+            if (app->find_focused) aw_fill_rect(fb, W, H, ix + 7, fy + 7, 2, 16, 0xFF38BDF8U);
+        } else {
+            int ftw = aw_draw_text(fb, W, H, ix + 8, fy + 19, app->find_query, 11,
+                                   0xFFE2E8F0U, true, iw - 14, fy, vy0);
+            if (app->find_focused) aw_fill_rect(fb, W, H, ix + 9 + ftw, fy + 7, 2, 16, 0xFF38BDF8U);
+        }
+        char fcnt[32];
+        snprintf(fcnt, sizeof(fcnt), "%d/%d", app->find_cur, app->find_matches);
+        aw_draw_text(fb, W, H, W - 212, fy + 19, fcnt, 10,
+                     app->find_matches > 0 ? 0xFF4ADE80U : 0xFF94A3B8U, true, 76, fy, vy0);
+        aw_fill_rrect(fb, W, H, W - 130, fy + 4, 44, 22, 0xFF334155U);
+        aw_draw_text(fb, W, H, W - 122, fy + 19, "Prev", 10, 0xFFFFFFFFU, true, 36, fy, vy0);
+        aw_fill_rrect(fb, W, H, W - 82, fy + 4, 46, 22, 0xFF334155U);
+        aw_draw_text(fb, W, H, W - 74, fy + 19, "Next", 10, 0xFFFFFFFFU, true, 38, fy, vy0);
+        aw_fill_rrect(fb, W, H, W - 32, fy + 4, 24, 22, 0xFF475569U);
+        aw_draw_text(fb, W, H, W - 24, fy + 19, "X", 10, 0xFFFFFFFFU, true, 16, fy, vy0);
+    }
+
+    /* 3. Viewport (respects page's body background color + 64-box chunk culling) */
     int dt_h = app->show_devtools ? AW_DEVTOOLS_H : 0;
     int sh_h = (app->download_count > 0) ? AW_SHELF_H : 0;
-    int vy0 = AW_CHROME_TOP;
     int vy1 = H - dt_h - sh_h - AW_STATUS_H;
     uint32_t vbg = tab->page_bg ? tab->page_bg : 0xFF101C2EU;
     aw_fill_rect(fb, W, H, 0, vy0, W, vy1 - vy0, vbg);
 
-    for (int i = 0; i < tab->box_count; i++) {
-        aw_layout_box_t *b = &tab->boxes[i];
-        int dy = vy0 + b->y - tab->scroll_y;
-        if (dy + b->h < vy0 || dy >= vy1) continue;
-        uint32_t op = b->opacity ? b->opacity : 255U;
-        if (b->flags & AW_BOX_HAS_BG) {
-            uint32_t bg = b->bg;
-            if (op < 255U) {
-                uint32_t a = (((bg >> 24) & 255U) * op) / 255U;
-                bg = (a << 24) | (bg & 0x00FFFFFFU);
+    int vis_top = tab->scroll_y;
+    int vis_bot = tab->scroll_y + (vy1 - vy0);
+    bool use_chunks = (tab->chunk_min_y && tab->chunk_max_y && tab->chunk_count > 0);
+    int c_end = use_chunks ? tab->chunk_count : 1;
+    bool find_active = (app->show_find && app->find_query[0] != '\0');
+
+    for (int c = 0; c < c_end; c++) {
+        if (use_chunks && (tab->chunk_max_y[c] < vis_top || tab->chunk_min_y[c] >= vis_bot)) continue;
+        int i0 = use_chunks ? (c * AW_BOX_CHUNK) : 0;
+        int i1 = use_chunks ? (i0 + AW_BOX_CHUNK) : tab->box_count;
+        if (i1 > tab->box_count) i1 = tab->box_count;
+        for (int i = i0; i < i1; i++) {
+            aw_layout_box_t *b = &tab->boxes[i];
+            int dy = vy0 + b->y - tab->scroll_y;
+            if (dy + b->h < vy0 || dy >= vy1) continue;
+            uint32_t op = b->opacity ? b->opacity : 255U;
+            if (b->flags & AW_BOX_HAS_BG) {
+                uint32_t bg = b->bg;
+                if (op < 255U) {
+                    uint32_t a = (((bg >> 24) & 255U) * op) / 255U;
+                    bg = (a << 24) | (bg & 0x00FFFFFFU);
+                }
+                if (b->border_radius >= 2 && dy >= vy0 && dy + b->h <= vy1) {
+                    aw_fill_rrect(fb, W, H, b->x, dy, b->w, b->h, bg);
+                } else {
+                    int y_top = dy < vy0 ? vy0 : dy;
+                    int y_bot = dy + b->h > vy1 ? vy1 : dy + b->h;
+                    aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, bg);
+                }
             }
-            if (b->border_radius >= 2 && dy >= vy0 && dy + b->h <= vy1) {
-                aw_fill_rrect(fb, W, H, b->x, dy, b->w, b->h, bg);
-            } else {
+            if (find_active && b->text && b->text[0] && strcasestr(b->text, app->find_query) != NULL) {
                 int y_top = dy < vy0 ? vy0 : dy;
                 int y_bot = dy + b->h > vy1 ? vy1 : dy + b->h;
-                aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, bg);
-            }
-        }
-        if (b->flags & AW_BOX_HAS_BORDER) {
-            uint32_t bc = b->border_color;
-            if ((b->flags & AW_BOX_IS_INPUT) && tab->focused_field == b->img_idx) bc = 0xFF38BDF8U;
-            int bt = b->border_top ? b->border_top : b->border_w;
-            int br = b->border_right ? b->border_right : b->border_w;
-            int bb = b->border_bottom ? b->border_bottom : b->border_w;
-            int bl = b->border_left ? b->border_left : b->border_w;
-            /* If per-side borders were explicitly specified, honor zeros */
-            if (b->border_top || b->border_right || b->border_bottom || b->border_left) {
-                bt = b->border_top; br = b->border_right; bb = b->border_bottom; bl = b->border_left;
-            }
-            if (b->border_radius >= 2 && bt == 1 && br == 1 && bb == 1 && bl == 1 && dy >= vy0 && dy + b->h <= vy1) {
-                aw_draw_rrect(fb, W, H, b->x, dy, b->w, b->h, bc);
-            } else {
-                if (bt > 0 && dy >= vy0 && dy < vy1) aw_fill_rect(fb, W, H, b->x, dy, b->w, bt, bc);
-                if (bb > 0 && dy + b->h - bb >= vy0 && dy + b->h - bb < vy1)
-                    aw_fill_rect(fb, W, H, b->x, dy + b->h - bb, b->w, bb, bc);
-                if (bl > 0) {
-                    int yt = dy < vy0 ? vy0 : dy, yb = dy + b->h > vy1 ? vy1 : dy + b->h;
-                    if (yb > yt) aw_fill_rect(fb, W, H, b->x, yt, bl, yb - yt, bc);
-                }
-                if (br > 0) {
-                    int yt = dy < vy0 ? vy0 : dy, yb = dy + b->h > vy1 ? vy1 : dy + b->h;
-                    if (yb > yt) aw_fill_rect(fb, W, H, b->x + b->w - br, yt, br, yb - yt, bc);
+                if (y_bot > y_top) {
+                    uint32_t hcol = (i == app->find_box_idx) ? 0x99F59E0BU : 0x55FACC15U;
+                    aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, hcol);
                 }
             }
-        }
-        if (b->flags & AW_BOX_IS_INPUT) {
-            const char *val = (tab->forms && b->img_idx >= 0 && b->img_idx < tab->form_count)
-                              ? tab->forms[b->img_idx].value : "";
-            bool is_pw = (tab->forms && b->img_idx >= 0 && b->img_idx < tab->form_count)
-                         && tab->forms[b->img_idx].is_password;
-            char mask[192];
-            if (is_pw) {
-                size_t ml = strlen(val);
-                if (ml >= sizeof(mask)) ml = sizeof(mask) - 1;
-                memset(mask, '*', ml);
-                mask[ml] = 0;
-                val = mask;
-            }
-            int fs = b->font_size ? b->font_size : 13;
-            int by = dy + (b->h + fs) / 2 - 2;
-            uint32_t tc = b->fg;
-            if (!val[0] && b->text && b->text[0]) { val = b->text; tc = 0xFF94A3B8U; }
-            int tw_px = aw_draw_text_styled(fb, W, H, b->x + 8, by, val, fs, tc, b->font_flags, b->w - 16, vy0, vy1);
-            if (tab->focused_field == b->img_idx && dy + 5 >= vy0 && dy + b->h - 4 < vy1) {
-                aw_fill_rect(fb, W, H, b->x + 9 + tw_px, dy + 5, 2, b->h - 10, 0xFF0F172AU);
-            }
-        } else if (b->flags & AW_BOX_IS_BUTTON) {
-            const char *lbl = b->text ? b->text : "Submit";
-            int fs = b->font_size ? b->font_size : 13;
-            int tw = aw_measure_text(lbl, strlen(lbl), fs, b->font_flags);
-            int lx = b->x + (b->w > tw ? (b->w - tw) / 2 : 6);
-            int by = dy + (b->h + fs) / 2 - 2;
-            aw_draw_text_styled(fb, W, H, lx, by, lbl, fs, b->fg, b->font_flags, b->w - 6, vy0, vy1);
-        } else if ((b->flags & AW_BOX_IS_IMAGE) && b->img_idx >= 0 && b->img_idx < AW_IMG_CACHE_SLOTS) {
-            aw_img_entry_t *im = &app->img_cache[b->img_idx];
-            if (im->argb) aw_blit_img(fb, W, H, b->x, dy, im->argb, im->w, im->h, vy0, vy1);
-        } else if ((b->flags & AW_BOX_INLINE_RUN) && b->text && b->text[0]) {
-            int fs = b->font_size ? b->font_size : 14;
-            uint16_t ff = b->font_flags;
-            if (b->flags & AW_BOX_BOLD) ff |= AW_FONT_BOLD;
-            if (b->flags & AW_BOX_MONO) ff |= AW_FONT_MONO;
-            int base_y = dy + (b->h + fs) / 2 - 2;
-            int adv = aw_draw_text_styled(fb, W, H, b->x, base_y, b->text, fs, b->fg, ff, b->w + 6, vy0, vy1);
-            bool want_ul = ((b->flags & AW_BOX_UNDERLINE) != 0) ||
-                           (((b->flags & AW_BOX_IS_LINK) != 0) && ((b->flags & AW_BOX_NO_UNDERLINE) == 0));
-            if (want_ul && adv > 1 && base_y + 2 >= vy0 && base_y + 2 < vy1) {
-                aw_fill_rect(fb, W, H, b->x, base_y + 2, adv, 1, b->fg);
-            }
-            if ((b->flags & AW_BOX_STRIKE) && adv > 1 && base_y - fs / 3 >= vy0 && base_y - fs / 3 < vy1) {
-                aw_fill_rect(fb, W, H, b->x, base_y - fs / 3, adv, 1, b->fg);
-            }
-        } else if (b->text && b->text[0]) {
-            int fs = b->font_size ? b->font_size : 13;
-            uint16_t ff = b->font_flags;
-            if (b->flags & AW_BOX_BOLD) ff |= AW_FONT_BOLD;
-            if (b->flags & AW_BOX_MONO) ff |= AW_FONT_MONO;
-            int tx_draw = b->x;
-            if (b->flags & (AW_BOX_CENTER | AW_BOX_RIGHT)) {
-                int est = aw_measure_text(b->text, strlen(b->text), fs, ff);
-                if (est < b->w) {
-                    if (b->flags & AW_BOX_CENTER) tx_draw = b->x + (b->w - est) / 2;
-                    else tx_draw = b->x + b->w - est - 2;
+            if (b->flags & AW_BOX_HAS_BORDER) {
+                uint32_t bc = b->border_color;
+                if ((b->flags & AW_BOX_IS_INPUT) && tab->focused_field == b->img_idx) bc = 0xFF38BDF8U;
+                int bt = b->border_top ? b->border_top : b->border_w;
+                int br = b->border_right ? b->border_right : b->border_w;
+                int bb = b->border_bottom ? b->border_bottom : b->border_w;
+                int bl = b->border_left ? b->border_left : b->border_w;
+                /* If per-side borders were explicitly specified, honor zeros */
+                if (b->border_top || b->border_right || b->border_bottom || b->border_left) {
+                    bt = b->border_top; br = b->border_right; bb = b->border_bottom; bl = b->border_left;
+                }
+                if (b->border_radius >= 2 && bt == 1 && br == 1 && bb == 1 && bl == 1 && dy >= vy0 && dy + b->h <= vy1) {
+                    aw_draw_rrect(fb, W, H, b->x, dy, b->w, b->h, bc);
+                } else {
+                    if (bt > 0 && dy >= vy0 && dy < vy1) aw_fill_rect(fb, W, H, b->x, dy, b->w, bt, bc);
+                    if (bb > 0 && dy + b->h - bb >= vy0 && dy + b->h - bb < vy1)
+                        aw_fill_rect(fb, W, H, b->x, dy + b->h - bb, b->w, bb, bc);
+                    if (bl > 0) {
+                        int yt = dy < vy0 ? vy0 : dy, yb = dy + b->h > vy1 ? vy1 : dy + b->h;
+                        if (yb > yt) aw_fill_rect(fb, W, H, b->x, yt, bl, yb - yt, bc);
+                    }
+                    if (br > 0) {
+                        int yt = dy < vy0 ? vy0 : dy, yb = dy + b->h > vy1 ? vy1 : dy + b->h;
+                        if (yb > yt) aw_fill_rect(fb, W, H, b->x + b->w - br, yt, br, yb - yt, bc);
+                    }
                 }
             }
-            aw_draw_text_wrap(fb, W, H, tx_draw, dy, b->text, fs,
-                              b->fg, ff, b->w - (tx_draw - b->x), vy0, vy1);
+            if (b->flags & AW_BOX_IS_INPUT) {
+                const char *val = (tab->forms && b->img_idx >= 0 && b->img_idx < tab->form_count)
+                                  ? tab->forms[b->img_idx].value : "";
+                bool is_pw = (tab->forms && b->img_idx >= 0 && b->img_idx < tab->form_count)
+                             && tab->forms[b->img_idx].is_password;
+                char mask[192];
+                if (is_pw) {
+                    size_t ml = strlen(val);
+                    if (ml >= sizeof(mask)) ml = sizeof(mask) - 1;
+                    memset(mask, '*', ml);
+                    mask[ml] = 0;
+                    val = mask;
+                }
+                int fs = b->font_size ? b->font_size : 13;
+                int by = dy + (b->h + fs) / 2 - 2;
+                uint32_t tc = b->fg;
+                if (!val[0] && b->text && b->text[0]) { val = b->text; tc = 0xFF94A3B8U; }
+                int tw_px = aw_draw_text_styled(fb, W, H, b->x + 8, by, val, fs, tc, b->font_flags, b->w - 16, vy0, vy1);
+                if (tab->focused_field == b->img_idx && dy + 5 >= vy0 && dy + b->h - 4 < vy1) {
+                    aw_fill_rect(fb, W, H, b->x + 9 + tw_px, dy + 5, 2, b->h - 10, 0xFF0F172AU);
+                }
+            } else if (b->flags & AW_BOX_IS_BUTTON) {
+                const char *lbl = b->text ? b->text : "Submit";
+                int fs = b->font_size ? b->font_size : 13;
+                int tw = aw_measure_text(lbl, strlen(lbl), fs, b->font_flags);
+                int lx = b->x + (b->w > tw ? (b->w - tw) / 2 : 6);
+                int by = dy + (b->h + fs) / 2 - 2;
+                aw_draw_text_styled(fb, W, H, lx, by, lbl, fs, b->fg, b->font_flags, b->w - 6, vy0, vy1);
+            } else if ((b->flags & AW_BOX_IS_IMAGE) && b->img_idx >= 0 && b->img_idx < AW_IMG_CACHE_SLOTS) {
+                aw_img_entry_t *im = &app->img_cache[b->img_idx];
+                if (im->argb) {
+                    aw_blit_img_scaled(fb, W, H, b->x, dy, b->w, b->h, im->argb, im->w, im->h, im->opaque, vy0, vy1);
+                }
+            } else if ((b->flags & AW_BOX_INLINE_RUN) && b->text && b->text[0]) {
+                int fs = b->font_size ? b->font_size : 14;
+                uint16_t ff = b->font_flags;
+                if (b->flags & AW_BOX_BOLD) ff |= AW_FONT_BOLD;
+                if (b->flags & AW_BOX_MONO) ff |= AW_FONT_MONO;
+                int base_y = dy + (b->h + fs) / 2 - 2;
+                int adv = aw_draw_text_styled(fb, W, H, b->x, base_y, b->text, fs, b->fg, ff, b->w + 6, vy0, vy1);
+                bool want_ul = ((b->flags & AW_BOX_UNDERLINE) != 0) ||
+                               (((b->flags & AW_BOX_IS_LINK) != 0) && ((b->flags & AW_BOX_NO_UNDERLINE) == 0));
+                if (want_ul && adv > 1 && base_y + 2 >= vy0 && base_y + 2 < vy1) {
+                    aw_fill_rect(fb, W, H, b->x, base_y + 2, adv, 1, b->fg);
+                }
+                if ((b->flags & AW_BOX_STRIKE) && adv > 1 && base_y - fs / 3 >= vy0 && base_y - fs / 3 < vy1) {
+                    aw_fill_rect(fb, W, H, b->x, base_y - fs / 3, adv, 1, b->fg);
+                }
+            } else if (b->text && b->text[0]) {
+                int fs = b->font_size ? b->font_size : 13;
+                uint16_t ff = b->font_flags;
+                if (b->flags & AW_BOX_BOLD) ff |= AW_FONT_BOLD;
+                if (b->flags & AW_BOX_MONO) ff |= AW_FONT_MONO;
+                int tx_draw = b->x;
+                if (b->flags & (AW_BOX_CENTER | AW_BOX_RIGHT)) {
+                    int est = aw_measure_text(b->text, strlen(b->text), fs, ff);
+                    if (est < b->w) {
+                        if (b->flags & AW_BOX_CENTER) tx_draw = b->x + (b->w - est) / 2;
+                        else tx_draw = b->x + b->w - est - 2;
+                    }
+                }
+                aw_draw_text_wrap(fb, W, H, tx_draw, dy, b->text, fs,
+                                  b->fg, ff, b->w - (tx_draw - b->x), vy0, vy1);
+            }
         }
     }
 
-    /* Proportional vertical scrollbar */
+    /* Interactive 10px proportional vertical scrollbar */
     {
         int vh = vy1 - vy0;
         if (vh > 16 && tab->content_h > vh) {
-            int track_x = W - 8, track_y = vy0 + 2, track_h = vh - 4;
-            aw_fill_rect(fb, W, H, track_x, track_y, 6, track_h, 0xFF2A3140U);
+            int track_x = W - 11, track_y = vy0 + 2, track_h = vh - 4;
+            aw_fill_rrect(fb, W, H, track_x, track_y, 9, track_h, 0xFF1F2736U);
             int thumb_h = (int)(((int64_t)track_h * (int64_t)vh) / (int64_t)tab->content_h);
-            if (thumb_h < 20) thumb_h = 20;
+            if (thumb_h < 22) thumb_h = 22;
             if (thumb_h > track_h) thumb_h = track_h;
             int max_scroll = tab->content_h - vh;
             int sy = tab->scroll_y;
             if (sy < 0) sy = 0;
             if (sy > max_scroll) sy = max_scroll;
             int thumb_y = track_y + (max_scroll > 0 ? (int)(((int64_t)(track_h - thumb_h) * (int64_t)sy) / (int64_t)max_scroll) : 0);
-            aw_fill_rect(fb, W, H, track_x + 1, thumb_y, 4, thumb_h, 0xFF38BDF8U);
+            aw_fill_rrect(fb, W, H, track_x + 1, thumb_y, 7, thumb_h, app->sb_dragging ? 0xFF7DD3FCU : 0xFF38BDF8U);
         }
     }
 
-    /* 3b. Bottom Status Bar */
+    /* 3b. Bottom Status Bar (toast | hover URL | current URL + perf) */
+    uint32_t render_ms = aw_ren_now_ms() - t_r0;
     {
         int sty = vy1;
         aw_fill_rect(fb, W, H, 0, sty, W, AW_STATUS_H, 0xFF161C28U);
         aw_fill_rect(fb, W, H, 0, sty, W, 1, 0xFF2D3748U);
         bool show_toast = (app->toast_msg[0] && aw_ren_now_ms() < app->toast_until_ms);
-        const char *lmsg = show_toast ? app->toast_msg : (tab->url[0] ? tab->url : "Ready");
-        aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10,
-                     show_toast ? 0xFF4ADE80U : 0xFF94A3B8U, false, W - 300, sty, sty + AW_STATUS_H);
-        char rmsg[128];
-        snprintf(rmsg, sizeof(rmsg), "Zoom: %d%%  |  Search: %s  |  %s",
+        char hbuf[200];
+        const char *lmsg;
+        uint32_t lcol;
+        if (show_toast) {
+            lmsg = app->toast_msg;
+            lcol = 0xFF4ADE80U;
+        } else if (app->hover_url[0]) {
+            snprintf(hbuf, sizeof(hbuf), "-> %s", app->hover_url);
+            lmsg = hbuf;
+            lcol = 0xFF38BDF8U;
+        } else {
+            lmsg = tab->url[0] ? tab->url : "Ready";
+            lcol = 0xFF94A3B8U;
+        }
+        aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10, lcol, false, W - 332, sty, sty + AW_STATUS_H);
+        char rmsg[144];
+        snprintf(rmsg, sizeof(rmsg), "Zoom: %d%% | %s | %s | %ums",
                  app->zoom_pct ? app->zoom_pct : 100,
                  aw_search_engine_name(app->search_engine),
-                 app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"));
-        aw_draw_text(fb, W, H, W - 280, sty + 15, rmsg, 10, 0xFF94A3B8U, true, 272, sty, sty + AW_STATUS_H);
+                 app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"),
+                 (unsigned)render_ms);
+        aw_draw_text(fb, W, H, W - 314, sty + 15, rmsg, 10, 0xFF94A3B8U, true, 306, sty, sty + AW_STATUS_H);
     }
 
     /* 4. Downloads Shelf */
@@ -1582,7 +1685,7 @@ void aw_render_frame(aw_app_t *app) {
         aw_fill_rrect(fb, W, H, W - 70, dy + 2, 62, 20, 0xFF15803DU);
         aw_draw_text(fb, W, H, W - 56, dy + 16, "Trim", 11, 0xFFFFFFFFU, true, 50, dy, dy + 24);
         char info[192];
-        snprintf(info, sizeof(info), "AmigaWeb 2.0 | DL: %s", app->downloads_dir_amiga);
+        snprintf(info, sizeof(info), "AmigaWeb 2.1 | DL: %s", app->downloads_dir_amiga);
         aw_draw_text(fb, W, H, 248, dy + 16, info, 11, 0xFF94A3B8U, true, W - 328, dy, dy + 24);
 
         int ry = dy + 40;
@@ -1615,7 +1718,7 @@ void aw_render_frame(aw_app_t *app) {
         } else {
             aw_mem_stats_t ms;
             aw_collect_mem_stats(app, &ms);
-            uint32_t frame_ms = ms.last_render_ms ? ms.last_render_ms : (aw_ren_now_ms() - t_r0);
+            uint32_t frame_ms = ms.last_render_ms ? ms.last_render_ms : render_ms;
             char lines[7][160];
             snprintf(lines[0], sizeof(lines[0]), "App struct : %lu B (was 8,353,032 B | %.1fx smaller) | Frame: %ums Blit: %ums",
                      (unsigned long)ms.app_struct_bytes,
@@ -1630,8 +1733,8 @@ void aw_render_frame(aw_app_t *app) {
             snprintf(lines[3], sizeof(lines[3]), "HTTP cache : %lu/%lu B (%d/%d, hits=%u, rad=%u, miss=%u, ev=%u)",
                      (unsigned long)ms.http_cache_bytes, (unsigned long)app->http_cache_budget,
                      ms.http_slots_used, AW_HTTP_CACHE_SLOTS, ms.http_hits, ms.rad_hits, ms.http_misses, ms.http_evictions);
-            snprintf(lines[4], sizeof(lines[4]), "Glyph cache: %lu/98304 B (2-way UTF8, hits=%u, miss=%u) | heap=%lu free=%lu",
-                     (unsigned long)ms.glyph_cache_bytes, ms.glyph_hits, ms.glyph_misses,
+            snprintf(lines[4], sizeof(lines[4]), "Glyph cache: %lu/%u B (ASCII direct + 2-way, hits=%u, miss=%u) | heap=%lu free=%lu",
+                     (unsigned long)ms.glyph_cache_bytes, (unsigned)AW_GLYPH_SLAB_BYTES, ms.glyph_hits, ms.glyph_misses,
                      (unsigned long)ms.heap_used, (unsigned long)ms.heap_free);
             snprintf(lines[5], sizeof(lines[5]), "68060/HMEM : Exec=%lu KiB | HighMem=%u/%u MiB | RAD=%u | Tabs=%d/%d",
                      (unsigned long)(ms.exec_free_bytes / 1024U),
@@ -1655,7 +1758,7 @@ void aw_render_frame(aw_app_t *app) {
 
     /* 6. Floating Favourites List Panel */
     if (app->show_bookmarks) {
-        int px = W - AW_FAV_PANEL_W - 10, py = AW_CHROME_TOP + 4;
+        int px = W - AW_FAV_PANEL_W - 10, py = vy0 + 4;
         int ph = 36 + (app->bookmark_count > 0 ? app->bookmark_count : 1) * AW_FAV_ROW_H + 8;
         if (ph > AW_FAV_PANEL_MAX_H) ph = AW_FAV_PANEL_MAX_H;
         aw_draw_shadow(fb, W, H, px, py, AW_FAV_PANEL_W, ph);
@@ -1692,7 +1795,7 @@ void aw_render_frame(aw_app_t *app) {
 
     /* 7. Floating Downloads List Panel */
     if (app->show_downloads) {
-        int px = W - AW_DL_PANEL_W - 10, py = AW_CHROME_TOP + 4;
+        int px = W - AW_DL_PANEL_W - 10, py = vy0 + 4;
         int rows = app->download_count > 0 ? app->download_count : 1;
         int ph = 36 + rows * AW_DL_ROW_H + 8;
         if (ph > AW_DL_PANEL_MAX_H) ph = AW_DL_PANEL_MAX_H;
@@ -1738,48 +1841,26 @@ void aw_render_frame(aw_app_t *app) {
         }
     }
 
-    /* 8. Open Top Dropdown Menu */
-    if (app->open_menu >= 0 && app->open_menu < AW_MENU_COUNT) {
-        int m = app->open_menu;
-        int cnt = aw_menu_item_count(app, m);
-        int mx = AW_MENU_X[m], my = AW_MENUBAR_H;
-        if (mx + AW_MENU_W_DROP > W - 4) mx = W - AW_MENU_W_DROP - 4;
-        int mh = cnt * AW_MENU_ROW_H + 8;
-        aw_draw_shadow(fb, W, H, mx, my, AW_MENU_W_DROP, mh);
-        aw_fill_rrect(fb, W, H, mx, my, AW_MENU_W_DROP, mh, 0xFF1A2232U);
-        aw_draw_rrect(fb, W, H, mx, my, AW_MENU_W_DROP, mh, 0xFF38BDF8U);
-        for (int i = 0; i < cnt; i++) {
-            char lbuf[96];
-            const char *lbl = aw_menu_item_label(app, m, i, lbuf, sizeof(lbuf));
-            int ry = my + 4 + i * AW_MENU_ROW_H;
-            if (strcmp(lbl, "-") == 0) {
-                aw_fill_rect(fb, W, H, mx + 8, ry + AW_MENU_ROW_H / 2, AW_MENU_W_DROP - 16, 1, 0xFF334155U);
-            } else {
-                aw_draw_text(fb, W, H, mx + 12, ry + 16, lbl, 11, 0xFFE2E8F0U, false, AW_MENU_W_DROP - 20, my, my + mh);
-            }
-        }
-    }
-
-    /* 9. About AmigaWeb 2.0 Modal Card */
+    /* 8. About AmigaWeb 2.1 Modal Card */
     if (app->show_about) {
-        int mw = 420, mh = 196;
+        int mw = 440, mh = 204;
         int mx = (W - mw) / 2, my = (H - mh) / 2;
         aw_draw_shadow(fb, W, H, mx, my, mw, mh);
         aw_fill_rrect(fb, W, H, mx, my, mw, mh, 0xFF1A2232U);
         aw_draw_rrect(fb, W, H, mx, my, mw, mh, 0xFF38BDF8U);
         aw_fill_rect(fb, W, H, mx + 1, my + 1, mw - 2, 34, 0xFF243044U);
         aw_icon_globe(fb, W, H, mx + 14, my + 12, 0xFF38BDF8U);
-        aw_draw_text(fb, W, H, mx + 32, my + 23, "About AmigaWeb 2.0", 13, 0xFFFFFFFFU, false, mw - 48, my, my + 35);
+        aw_draw_text(fb, W, H, mx + 32, my + 23, "About AmigaWeb 2.1", 13, 0xFFFFFFFFU, false, mw - 48, my, my + 35);
         char a1[128], a2[128], a3[128];
-        snprintf(a1, sizeof(a1), "Native MC68060 Web Browser (libcurl / mbedTLS / Lexbor / FreeType)");
-        snprintf(a2, sizeof(a2), "Profile: %s  |  Search: %s  |  TLS CA: %s",
+        snprintf(a1, sizeof(a1), "Native MC68060 Browser (libcurl / mbedTLS / Lexbor / FreeType)");
+        snprintf(a2, sizeof(a2), "Chrome: toolbar.library v47.1 menus & docked icon toolbar");
+        snprintf(a3, sizeof(a3), "Profile: %s | Search: %s | TLS CA: %s | Print: LVO op 26",
                  app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"),
                  aw_search_engine_name(app->search_engine),
                  app->use_full_ca ? "full" : "fast");
-        snprintf(a3, sizeof(a3), "Engine: QuickJS-NG / MuJS / Wasm3 / Lua 5.4  |  Print: LVO op 26");
         aw_draw_text(fb, W, H, mx + 18, my + 62, a1, 11, 0xFFE2E8F0U, false, mw - 36, my, my + mh);
-        aw_draw_text(fb, W, H, mx + 18, my + 88, a2, 11, 0xFF9AE6B4U, false, mw - 36, my, my + mh);
-        aw_draw_text(fb, W, H, mx + 18, my + 114, a3, 11, 0xFF94A3B8U, false, mw - 36, my, my + mh);
+        aw_draw_text(fb, W, H, mx + 18, my + 88, a2, 11, 0xFF38BDF8U, false, mw - 36, my, my + mh);
+        aw_draw_text(fb, W, H, mx + 18, my + 114, a3, 11, 0xFF9AE6B4U, false, mw - 36, my, my + mh);
         aw_fill_rrect(fb, W, H, mx + mw / 2 - 44, my + mh - 42, 88, 28, 0xFF2563EBU);
         aw_draw_text(fb, W, H, mx + mw / 2 - 10, my + mh - 23, "OK", 12, 0xFFFFFFFFU, true, 40, my, my + mh);
     }

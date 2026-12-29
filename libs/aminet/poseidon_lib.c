@@ -21,6 +21,8 @@ static const psd_dev_t g_psd_devs[5] = {
 struct Library *psd_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 4;
+    lib->lib_Revision = 5;
     return lib;
 }
 

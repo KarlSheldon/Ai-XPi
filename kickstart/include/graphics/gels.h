@@ -19,6 +19,7 @@
 #define BOBUPDATE       0x0200U
 #define GELGONE         0x0400U
 #define VSOVERFLOW      0x0800U
+#define VSF_ALPHA_BLEND 0x4000U /* Clean-room extension: per-pixel ARGB32 alpha blending */
 
 /* Bob Flags */
 #define BUSERFLAGS      0x00FFU

@@ -28,6 +28,8 @@ static struct Library *g_dos = NULL;
 struct Library *aio_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
     g_sysbase = sysbase;
+    lib->lib_Version  = 40;
+    lib->lib_Revision = 6;
     g_dos = am_OpenLibrary("dos.library", 36);
     return lib;
 }

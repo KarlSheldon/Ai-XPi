@@ -94,6 +94,10 @@ void kcon_input_pop(void) {
     if (g_in_depth > 0) g_in_depth--;
 }
 
+int kcon_capture_active(void) {
+    return g_cap_depth > 0;
+}
+
 int kcon_input_active(void) {
     return g_in_depth > 0;
 }
@@ -110,14 +114,7 @@ int kcon_input_read_all(char *out, size_t cap, size_t *out_len) {
     return 0;
 }
 
-void kcon_putc(char c) {
-    if (g_cap_depth > 0) {
-        kcon_cap_t *cf = &g_cap_stk[g_cap_depth - 1];
-        if (!cf->discard_only && cf->buf && cf->out_len && *cf->out_len < cf->cap) {
-            cf->buf[(*cf->out_len)++] = c;
-        }
-        return;
-    }
+void kcon_putc_direct(char c) {
     kcon_serial_putc_raw(c);
     if (g_gui_putc) {
         g_gui_putc(c);
@@ -128,6 +125,17 @@ void kcon_putc(char c) {
     pv_w32(KPV_FB_BASE + 0x24, g_con_bg);
     pv_w32(KPV_FB_BASE + 0x28, (uint8_t)c);
     pv_w32(KPV_FB_BASE + 0x0C, 5); /* console_putc */
+}
+
+void kcon_putc(char c) {
+    if (g_cap_depth > 0) {
+        kcon_cap_t *cf = &g_cap_stk[g_cap_depth - 1];
+        if (!cf->discard_only && cf->buf && cf->out_len && *cf->out_len < cf->cap) {
+            cf->buf[(*cf->out_len)++] = c;
+        }
+        return;
+    }
+    kcon_putc_direct(c);
 }
 
 void kcon_puts(const char *s) {

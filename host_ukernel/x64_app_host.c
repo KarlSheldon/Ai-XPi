@@ -1,4 +1,5 @@
 #include "ukernel.h"
+#include "mesa_bridge.h"
 
 /* Supervised Native x86_64 App Host & Inter-CPU 2-Way Message Port Bridge.
  * Strictly C11 / MSVC-compatible.
@@ -32,6 +33,15 @@ typedef struct {
 
 static x64_app_entry_t g_x64_apps[X64_MAX_APPS];
 static int g_x64_cnt = 0;
+
+static void x64_sync_mesa_auth(int idx) {
+    if (idx == 4 && idx < g_x64_cnt) {
+        const x64_app_entry_t *a = &g_x64_apps[idx];
+        bool ok = a->authorized && !a->suspended &&
+                  ((a->caps & (X64_CAP_SCREEN | X64_CAP_IPC)) == (X64_CAP_SCREEN | X64_CAP_IPC));
+        mesa_bridge_refresh_auth(ok);
+    }
+}
 
 static uint32_t x64_crc32(const char *s, size_t len) {
     uint32_t crc = 0xFFFFFFFFU;
@@ -80,6 +90,7 @@ static int x64_set_auth(int idx, bool auth) {
     if (auth && g_x64_apps[idx].caps == 0U) {
         g_x64_apps[idx].caps = g_x64_apps[idx].default_caps;
     }
+    x64_sync_mesa_auth(idx);
     kprintf("[X64] App '%s' %s (caps=0x%x)\n",
             g_x64_apps[idx].name, auth ? "AUTHORIZED" : "REVOKED", g_x64_apps[idx].caps);
     return 0;
@@ -88,12 +99,14 @@ static int x64_set_auth(int idx, bool auth) {
 static int x64_set_caps(int idx, uint32_t caps) {
     if (idx < 0 || idx >= g_x64_cnt) return -1;
     g_x64_apps[idx].caps = caps & 0x3FU;
+    x64_sync_mesa_auth(idx);
     return 0;
 }
 
 static int x64_set_suspend(int idx, bool susp) {
     if (idx < 0 || idx >= g_x64_cnt) return -1;
     g_x64_apps[idx].suspended = susp;
+    x64_sync_mesa_auth(idx);
     kprintf("[X64] App '%s' %s\n", g_x64_apps[idx].name, susp ? "SUSPENDED" : "RESUMED");
     return 0;
 }
@@ -138,11 +151,19 @@ static int x64_send_msg(int idx, uint32_t op, char *buf, uint32_t req_len, uint3
         ksnprintf(reply, sizeof(reply),
                   "X64-OK [%s] IPC echo='%s' msgs=%u",
                   a->port, buf[0] ? buf : "PING", a->msg_count);
-    } else { /* audio_dsp.x64 */
+    } else if (idx == 3) { /* audio_dsp.x64 */
         if (!(a->caps & X64_CAP_SOUND)) { a->denied_count++; return -2; }
         ksnprintf(reply, sizeof(reply),
                   "X64-OK [%s] dsp_frames=%u gain=0dB host=x86_64",
                   a->port, (unsigned)(slen ? slen : 256U));
+    } else { /* mesa3d.x64 */
+        if (!(a->caps & X64_CAP_SCREEN)) { a->denied_count++; return -2; }
+        const mesa_bridge_state_t *ms = mesa_bridge_get_state();
+        ksnprintf(reply, sizeof(reply),
+                  "X64-OK [%s] drv=%s mode=%u hw_ops=%lu sw_ops=%lu vk_ops=%lu",
+                  a->port, ms->drv_short, ms->mode,
+                  (unsigned long)ms->hw_ops, (unsigned long)ms->sw_ops,
+                  (unsigned long)ms->vk_ops);
     }
 
     size_t rlen = x64_cstrnlen(reply, sizeof(reply) - 1);
@@ -219,6 +240,8 @@ void x64_host_init(void) {
             X64_CAP_SYSTEM | X64_CAP_IPC | X64_CAP_AREXX);
     x64_reg("audio_dsp.x64",     "SYS.AUDIO",     "Native x64 PCM/DSP audio helper",
             X64_CAP_SOUND | X64_CAP_IPC | X64_CAP_AREXX);
+    x64_reg("mesa3d.x64",        "SYS.MESA3D",    "Mesa 3D/OpenGL/GLES/Vulkan/Warp3D bridge",
+            X64_CAP_SYSTEM | X64_CAP_SCREEN | X64_CAP_IPC | X64_CAP_AREXX);
     uk_x64_register(&g_x64_ops);
     kprintf("[X64] Supervised host bridge ready: %d native helpers (default UNAUTHORIZED until approved in x86Apps).\n",
             g_x64_cnt);
