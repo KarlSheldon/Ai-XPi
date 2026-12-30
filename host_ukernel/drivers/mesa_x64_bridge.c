@@ -165,12 +165,22 @@ void mesa_bridge_refresh_auth(bool authorized) {
     g_mesa.authorized = authorized;
 }
 
+void mesa_bridge_refresh_x11wl_auth(bool authorized) {
+    if (!g_mesa_inited) mesa_bridge_init();
+    g_mesa.x11wl_authorized = authorized;
+}
+
 void mesa_bridge_set_config(uint32_t mode, uint32_t pref_drv, uint32_t flags) {
     if (!g_mesa_inited) mesa_bridge_init();
     if (mode <= MESA_MODE_SELECTED) g_mesa.mode = mode;
     if (pref_drv <= MESA_DRV_SW) g_mesa.pref_drv = pref_drv;
     g_mesa.flags = flags;
     mb_select_driver();
+}
+
+void mesa_bridge_set_x11wl_cfg(uint32_t cfg) {
+    if (!g_mesa_inited) mesa_bridge_init();
+    g_mesa.x11wl_cfg = cfg;
 }
 
 const mesa_bridge_state_t *mesa_bridge_get_state(void) {
@@ -206,12 +216,16 @@ int mesa_bridge_query_info(char *out_buf, uint32_t max_len) {
               "flags=%u\n"
               "caps=%u\n"
               "auth=%d\n"
+              "x11wl_auth=%d\n"
+              "x11wl_cfg=%u\n"
               "hw_enc=%d\n",
               g_mesa.drv_short, g_mesa.gl_renderer, g_mesa.vk_device,
               g_mesa.gpu_vid, g_mesa.gpu_did,
               g_mesa.mode, g_mesa.pref_drv, g_mesa.active_drv,
               g_mesa.flags, g_mesa.caps,
               g_mesa.authorized ? 1 : 0,
+              g_mesa.x11wl_authorized ? 1 : 0,
+              g_mesa.x11wl_cfg,
               g_mesa.hw_encoder_ready ? 1 : 0);
     size_t n = 0;
     while (n < max_len && out_buf[n]) n++;
@@ -223,15 +237,128 @@ int mesa_bridge_get_stats(char *out_buf, uint32_t max_len) {
     if (!out_buf || max_len < 32) return -1;
     ksnprintf(out_buf, max_len,
               "frames=%lu\ntris=%lu\npixels=%lu\nhw_ops=%lu\nsw_ops=%lu\n"
-              "wb_ops=%lu\nw3d_ops=%lu\nvk_ops=%lu\nbench_us=%u\ntris_s=%u\n",
+              "wb_ops=%lu\nw3d_ops=%lu\nvk_ops=%lu\nx11_ops=%lu\nwl_ops=%lu\nbench_us=%u\ntris_s=%u\n",
               (unsigned long)g_mesa.frames, (unsigned long)g_mesa.tris,
               (unsigned long)g_mesa.pixels, (unsigned long)g_mesa.hw_ops,
               (unsigned long)g_mesa.sw_ops, (unsigned long)g_mesa.wb_ops,
               (unsigned long)g_mesa.w3d_ops, (unsigned long)g_mesa.vk_ops,
+              (unsigned long)g_mesa.x11_ops, (unsigned long)g_mesa.wl_ops,
               g_mesa.last_bench_us, g_mesa.last_tris_s);
     size_t n = 0;
     while (n < max_len && out_buf[n]) n++;
     return (int)n;
+}
+
+int mesa_bridge_x11wl_blit_be(uint8_t *dst_be, uint32_t dst_w, uint32_t dst_h,
+                              const uint8_t *src_be, uint32_t src_w, uint32_t src_h,
+                              int32_t dst_x, int32_t dst_y,
+                              uint32_t blit_w, uint32_t blit_h,
+                              int32_t src_x, int32_t src_y,
+                              uint32_t flags, uint32_t solid_argb) {
+    if (!g_mesa_inited) mesa_bridge_init();
+    if (!dst_be || dst_w == 0 || dst_h == 0 || blit_w == 0 || blit_h == 0) return -1;
+    int32_t x0 = dst_x, y0 = dst_y;
+    int32_t x1 = dst_x + (int32_t)blit_w;
+    int32_t y1 = dst_y + (int32_t)blit_h;
+    int32_t sx0 = src_x, sy0 = src_y;
+    if (x0 < 0) { if (!(flags & MESA_BLIT_SCALE)) sx0 -= x0; x0 = 0; }
+    if (y0 < 0) { if (!(flags & MESA_BLIT_SCALE)) sy0 -= y0; y0 = 0; }
+    if (x1 > (int32_t)dst_w) x1 = (int32_t)dst_w;
+    if (y1 > (int32_t)dst_h) y1 = (int32_t)dst_h;
+    if (x0 >= x1 || y0 >= y1) return 0;
+
+    if (flags & MESA_BLIT_SOLID) {
+        uint8_t a = (uint8_t)(solid_argb >> 24), r = (uint8_t)(solid_argb >> 16);
+        uint8_t g = (uint8_t)(solid_argb >> 8),  b = (uint8_t)(solid_argb);
+        uint32_t be_px = ((uint32_t)b << 24) | ((uint32_t)g << 16) | ((uint32_t)r << 8) | a;
+        if ((flags & MESA_BLIT_ALPHA) && a < 255U) {
+            uint32_t inv = 255U - a;
+            for (int32_t y = y0; y < y1; y++) {
+                uint8_t *row = dst_be + ((size_t)y * dst_w + (size_t)x0) * 4U;
+                for (int32_t x = x0; x < x1; x++, row += 4) {
+                    row[0] = 0xFFU;
+                    row[1] = (uint8_t)((r * a + row[1] * inv) / 255U);
+                    row[2] = (uint8_t)((g * a + row[2] * inv) / 255U);
+                    row[3] = (uint8_t)((b * a + row[3] * inv) / 255U);
+                }
+            }
+        } else {
+            for (int32_t y = y0; y < y1; y++) {
+                uint32_t *row = (uint32_t *)(dst_be + ((size_t)y * dst_w + (size_t)x0) * 4U);
+                for (int32_t x = 0; x < x1 - x0; x++) row[x] = be_px;
+            }
+        }
+        bool hw = mb_emit_vendor_fill((uint32_t)x0, (uint32_t)y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0), dst_w, solid_argb);
+        if (hw) g_mesa.hw_ops++; else g_mesa.sw_ops++;
+    } else if (src_be && src_w > 0 && src_h > 0) {
+        if (flags & MESA_BLIT_SCALE) {
+            uint32_t sx_step = (src_w << 16) / blit_w;
+            uint32_t sy_step = (src_h << 16) / blit_h;
+            uint32_t sy_fp = (uint32_t)(y0 - dst_y) * sy_step;
+            uint32_t sx_init = (uint32_t)(x0 - dst_x) * sx_step;
+            for (int32_t y = y0; y < y1; y++, sy_fp += sy_step) {
+                uint32_t sy = sy_fp >> 16; if (sy >= src_h) sy = src_h - 1U;
+                const uint8_t *srow = src_be + (size_t)sy * src_w * 4U;
+                uint8_t *drow = dst_be + ((size_t)y * dst_w + (size_t)x0) * 4U;
+                uint32_t sx_fp = sx_init;
+                for (int32_t x = x0; x < x1; x++, sx_fp += sx_step, drow += 4) {
+                    uint32_t sx = sx_fp >> 16; if (sx >= src_w) sx = src_w - 1U;
+                    const uint8_t *sp = srow + (size_t)sx * 4U;
+                    if (flags & MESA_BLIT_ALPHA) {
+                        uint32_t sa = sp[0];
+                        if (sa == 0U) continue;
+                        if (sa == 255U) { drow[0]=0xFF; drow[1]=sp[1]; drow[2]=sp[2]; drow[3]=sp[3]; }
+                        else {
+                            uint32_t inv = 255U - sa;
+                            drow[0] = 0xFFU;
+                            drow[1] = (uint8_t)((sp[1] * sa + drow[1] * inv) / 255U);
+                            drow[2] = (uint8_t)((sp[2] * sa + drow[2] * inv) / 255U);
+                            drow[3] = (uint8_t)((sp[3] * sa + drow[3] * inv) / 255U);
+                        }
+                    } else {
+                        drow[0] = 0xFFU; drow[1] = sp[1]; drow[2] = sp[2]; drow[3] = sp[3];
+                    }
+                }
+            }
+        } else {
+            if (sx0 < 0) { x0 -= sx0; sx0 = 0; }
+            if (sy0 < 0) { y0 -= sy0; sy0 = 0; }
+            int32_t cw = x1 - x0, ch = y1 - y0;
+            if (sx0 + cw > (int32_t)src_w) cw = (int32_t)src_w - sx0;
+            if (sy0 + ch > (int32_t)src_h) ch = (int32_t)src_h - sy0;
+            if (cw <= 0 || ch <= 0) return 0;
+            for (int32_t r = 0; r < ch; r++) {
+                const uint8_t *srow = src_be + ((size_t)(sy0 + r) * src_w + (size_t)sx0) * 4U;
+                uint8_t *drow = dst_be + ((size_t)(y0 + r) * dst_w + (size_t)x0) * 4U;
+                if (flags & MESA_BLIT_ALPHA) {
+                    for (int32_t c = 0; c < cw; c++, srow += 4, drow += 4) {
+                        uint32_t sa = srow[0];
+                        if (sa == 0U) continue;
+                        if (sa == 255U) { drow[0]=0xFF; drow[1]=srow[1]; drow[2]=srow[2]; drow[3]=srow[3]; }
+                        else {
+                            uint32_t inv = 255U - sa;
+                            drow[0] = 0xFFU;
+                            drow[1] = (uint8_t)((srow[1] * sa + drow[1] * inv) / 255U);
+                            drow[2] = (uint8_t)((srow[2] * sa + drow[2] * inv) / 255U);
+                            drow[3] = (uint8_t)((srow[3] * sa + drow[3] * inv) / 255U);
+                        }
+                    }
+                } else {
+                    kmemcpy(drow, srow, (size_t)cw * 4U);
+                }
+            }
+        }
+        bool hw = mb_emit_vendor_copy((uint32_t)(sx0 < 0 ? 0 : sx0), (uint32_t)(sy0 < 0 ? 0 : sy0),
+                                      (uint32_t)x0, (uint32_t)y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0), dst_w);
+        if (hw) g_mesa.hw_ops++; else g_mesa.sw_ops++;
+    } else {
+        return -1;
+    }
+
+    if (flags & MESA_BLIT_WL_TAG) g_mesa.wl_ops++;
+    else g_mesa.x11_ops++;
+    g_mesa.pixels += (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
+    return 0;
 }
 
 int mesa_bridge_clear_argb_be(uint8_t *color_be, uint8_t *zbuf_be,

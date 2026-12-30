@@ -138,7 +138,7 @@ def main():
 
         with open(os.path.join(sys_dir, "S", "Startup-Sequence"), "w") as f:
             f.write(
-                "; Ai XBench 64 v0.7 / Ai X Rom v.07 Startup-Sequence (Kickstart/Workbench 3.1/3.2 + AmigaDOS compatible)\n"
+                "; AmI x64 v0.7 / AmI x64 Rom v.07 Startup-Sequence (Kickstart/Workbench 3.1/3.2 + AmigaDOS compatible)\n"
                 "SetPatch QUIET\n"
                 "If NOT EXISTS RAM:T\n  MakeDir RAM:T\nEndIf\n"
                 "If NOT EXISTS RAM:Clipboards\n  MakeDir RAM:Clipboards\nEndIf\n"
@@ -148,6 +148,10 @@ def main():
                 "Assign MUI: SYS:MUI\n"
                 "Assign LIBS: SYS:Classes ADD\n"
                 "Assign LIBS: MUI:Libs ADD\n"
+                "Assign AmiTCP: SYS:AmiTCP\n"
+                "Assign Miami: SYS:Miami\n"
+                "Assign AmiSSL: SYS:AmiSSL\n"
+                "Assign LIBS: SYS:Libs/AmiSSL ADD\n"
                 "Assign NDK: SYS:NDK\n"
                 "Assign INCLUDE: NDK:Include_H\n"
                 "Assign INCLUDE_I: NDK:Include_I\n"
@@ -168,7 +172,7 @@ def main():
         with open(os.path.join(sys_dir, "S", "User-Startup"), "w") as f:
             f.write("; User-Startup\n")
         with open(os.path.join(sys_dir, "S", "Shell-Startup"), "w") as f:
-            f.write("; Ai X Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
+            f.write("; AmI x64 Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
         with open(os.path.join(sys_dir, "S", "Ed-Startup"), "w") as f:
             f.write("; AmigaOS68k Ed Startup\n")
         for sname, sbody in [
@@ -234,7 +238,7 @@ def main():
         with open(os.path.join(sys_dir, "Plugins", "hello_cmd.plugin"), "w") as f:
             f.write("AMPL\nNAME=HelloCmd\nVERSION=1.0\nKIND=DOS\nCMD=HelloPlug\nEXEC=Echo \"[Plugin HelloCmd] Dynamic AMPL DOS plugin active!\"\n")
         with open(os.path.join(sys_dir, "Plugins", "iff_meta.plugin"), "w") as f:
-            f.write("AMPL\nNAME=IFFMeta\nVERSION=1.0\nKIND=DATATYPE\nCMD=IFFInfo\nEXEC=Echo \"[Plugin IFFMeta] EA IFF-85 ILBM/8SVX DataType ready!\"\n")
+            f.write("AMPL\nNAME=IFFMeta\nVERSION=2.0\nKIND=DATATYPE\nCMD=IFFInfo\nEXEC=/usr/bin/iffinfo\n")
         with open(os.path.join(sys_dir, "Plugins", "rexx_math.plugin"), "w") as f:
             f.write("AMPL\nNAME=RexxMath\nVERSION=1.0\nKIND=AREXX\nCMD=RxSquare\nEXEC=SAY 'ARexx Plugin OK! 12*12=' || 12*12\n")
         with open(os.path.join(sys_dir, "Plugins", "web_accel.plugin"), "w") as f:
@@ -356,7 +360,7 @@ def main():
 
         # Copy Amiga Hunk LVO test & m68k POSIX ELF test binaries
         shutil.copy2(os.path.join(build_dir, "hunk_lvo_test"), os.path.join(sys_dir, "Tests", "hunk_lvo_test"))
-        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test", "wave3_dev_test", "port_redir_test"]:
+        for extra_t in ["wb_lvo_test", "bsdsocket_lvo_test", "amiga32_lvo_test", "rexx_lvo_test", "rexx_class_test", "setcpu_test", "aminet_libs_test", "aminet_libs_wave3_test", "wave3_dev_test", "port_redir_test", "aminet_dev_handler_test"]:
             tp = os.path.join(build_dir, extra_t)
             if os.path.exists(tp):
                 shutil.copy2(tp, os.path.join(sys_dir, "Tests", extra_t))
@@ -377,28 +381,103 @@ def main():
                     os.chmod(dp, 0o644)
                     copied_al += 1
             print(f"[mkusbimg] Staged {copied_al} on-disk Aminet Hunk .library files in SYS:Libs/")
-        # Stage custom 68k Hunk redirection .device drivers (0 B ROM cost)
+        # Stage custom 68k Hunk redirection & SANA-II .device drivers (0 B ROM cost)
         rd_dir = os.path.join(build_dir, "redir_devs")
         if os.path.isdir(rd_dir):
-            os.makedirs(os.path.join(sys_dir, "Devs"), exist_ok=True)
+            os.makedirs(os.path.join(sys_dir, "Devs", "Networks"), exist_ok=True)
             copied_rd = 0
-            for fn in sorted(os.listdir(rd_dir)):
-                if not fn.endswith(".device"):
-                    continue
-                sp = os.path.join(rd_dir, fn)
-                dp = os.path.join(sys_dir, "Devs", fn)
-                shutil.copy2(sp, dp)
-                os.chmod(dp, 0o644)
-                copied_rd += 1
+            for root_r, _, files in os.walk(rd_dir):
+                for fn in sorted(files):
+                    if not fn.endswith(".device"):
+                        continue
+                    sp = os.path.join(root_r, fn)
+                    rel = os.path.relpath(sp, rd_dir)
+                    dp = os.path.join(sys_dir, "Devs", rel)
+                    os.makedirs(os.path.dirname(dp), exist_ok=True)
+                    shutil.copy2(sp, dp)
+                    os.chmod(dp, 0o644)
+                    copied_rd += 1
             print(f"[mkusbimg] Staged {copied_rd} on-disk 68k Hunk .device driver(s) in SYS:Devs/")
+        # Stage Roadshow / AmiTCP / Miami / AmiSSL directories, configs, CA bundle, and DOSDrivers
+        inet_dir = os.path.join(sys_dir, "Devs", "Internet")
+        ni_dir = os.path.join(sys_dir, "Devs", "NetInterfaces")
+        atcp_db = os.path.join(sys_dir, "AmiTCP", "db")
+        miami_dir = os.path.join(sys_dir, "Miami")
+        amissl_certs = os.path.join(sys_dir, "AmiSSL", "Certs")
+        dd_dir = os.path.join(sys_dir, "Devs", "DOSDrivers")
+        for d in (inet_dir, ni_dir, atcp_db, miami_dir, amissl_certs, dd_dir,
+                  os.path.join(sys_dir, "Libs", "AmiSSL"),
+                  os.path.join(sys_dir, "AmiSSL", "Libs")):
+            os.makedirs(d, exist_ok=True)
+        hosts_txt = "127.0.0.1 localhost\n10.0.2.15 amiga060 amiga060.localdomain\n10.0.2.2 gateway\n10.0.2.3 dns\n"
+        services_txt = (
+            "echo 7/tcp\necho 7/udp\nftp-data 20/tcp\nftp 21/tcp\nssh 22/tcp\n"
+            "telnet 23/tcp\nsmtp 25/tcp\ndomain 53/udp\ndomain 53/tcp\n"
+            "http 80/tcp www\npop3 110/tcp\nnntp 119/tcp\nntp 123/udp\n"
+            "imap 143/tcp\nhttps 443/tcp\nsmtps 465/tcp\nldaps 636/tcp\n"
+            "imaps 993/tcp\npop3s 995/tcp\nirc 6667/tcp\nircs 6697/tcp\n"
+        )
+        protos_txt = "ip 0 IP\nicmp 1 ICMP\nigmp 2 IGMP\ntcp 6 TCP\nudp 17 UDP\nipv6 41 IPv6\nraw 255 RAW\n"
+        nets_txt = "loopback 127\nlocalnet 10.0.2\n"
+        passwd_txt = "root:*:0:0:Superuser:SYS::SYS:C/Shell\namiga:*:1000:100:Amiga User:SYS::SYS:C/Shell\nnobody:*:65534:65534:Unprivileged:RAM::\n"
+        group_txt = "wheel:*:0:root\nusers:*:100:amiga\nnogroup:*:65534:nobody\n"
+        for base_d in (inet_dir, atcp_db):
+            with open(os.path.join(base_d, "hosts"), "w") as f: f.write(hosts_txt)
+            with open(os.path.join(base_d, "services"), "w") as f: f.write(services_txt)
+            with open(os.path.join(base_d, "protocols"), "w") as f: f.write(protos_txt)
+            with open(os.path.join(base_d, "networks"), "w") as f: f.write(nets_txt)
+        with open(os.path.join(inet_dir, "name_resolution"), "w") as f:
+            f.write("nameserver 10.0.2.3\nnameserver 8.8.8.8\ndomain localdomain\n")
+        with open(os.path.join(inet_dir, "routes"), "w") as f:
+            f.write("default 10.0.2.2\n")
+        with open(os.path.join(inet_dir, "servers"), "w") as f:
+            f.write("; Roadshow internet superserver table\n")
+        with open(os.path.join(inet_dir, "users"), "w") as f: f.write(passwd_txt)
+        with open(os.path.join(inet_dir, "groups"), "w") as f: f.write(group_txt)
+        with open(os.path.join(atcp_db, "passwd"), "w") as f: f.write(passwd_txt)
+        with open(os.path.join(atcp_db, "group"), "w") as f: f.write(group_txt)
+        with open(os.path.join(atcp_db, "resolv.conf"), "w") as f:
+            f.write("nameserver 10.0.2.3\nnameserver 8.8.8.8\n")
+        with open(os.path.join(atcp_db, "inet.access"), "w") as f:
+            f.write("* * allow\n")
+        with open(os.path.join(ni_dir, "eth0"), "w") as f:
+            f.write("device=Networks/e1000e.device\nunit=0\nconfigure=dhcp\n")
+        with open(os.path.join(miami_dir, "Miami.default"), "w") as f:
+            f.write("# MiamiDX default config (AmI x64 compat)\nINTERFACE=eth0\nDEVICE=DEVS:Networks/e1000e.device\nUNIT=0\nIP=10.0.2.15\nNETMASK=255.255.255.0\nGATEWAY=10.0.2.2\nDNS=10.0.2.3\n")
+        ca_src = "/etc/ssl/certs/ca-certificates.crt"
+        if os.path.isfile(ca_src):
+            shutil.copy2(ca_src, os.path.join(amissl_certs, "ca-bundle.crt"))
+        else:
+            with open(os.path.join(amissl_certs, "ca-bundle.crt"), "w") as f:
+                f.write("")
+        for drv_name, drv_handler in [("TCP", "L:TCP-Handler"), ("INET", "L:Inet-Handler"),
+                                      ("SSL", "L:SSL-Handler"), ("TLS", "L:TLS-Handler"),
+                                      ("UDP", "L:UDP-Handler"), ("PROC", "L:Proc-Handler"),
+                                      ("SYSLOG", "L:Syslog-Handler"), ("DBG", "L:Debug-Handler"),
+                                      ("HASH", "L:Hash-Handler"), ("B64", "L:Base64-Handler"),
+                                      ("SORT", "L:Sort-Handler"), ("CRYPT", "L:Crypt-Handler"),
+                                      ("XFH", "L:XFH-Handler"), ("GZ", "L:GZip-Handler"),
+                                      ("ARC", "L:ARC-Handler"), ("TAR", "L:TAR-Handler"),
+                                      ("TAPE", "L:Tape-Handler"), ("TEE", "L:Tee-Handler"),
+                                      ("BLA", "L:BLA-Handler"), ("CMD", "L:CMD-Handler"),
+                                      ("TIME", "L:Time-Handler"), ("EMPTY", "L:Empty-Handler"),
+                                      ("NULL", "L:Null-Handler"), ("NPAR", "L:NPAR-Handler"),
+                                      ("WEBDAV", "L:WebDAV-Handler"), ("PLAY", "L:Play-Handler"),
+                                      ("PLOT", "L:Plot-Handler"), ("PSPRT", "L:PsPrt-Handler"),
+                                      ("TTY", "L:TTY-Handler"), ("STDIO", "L:StdIO-Handler"),
+                                      ("RAWDISK", "L:RawDisk-Handler"), ("DBOX", "L:DropBox-Handler")]:
+            with open(os.path.join(dd_dir, drv_name), "w") as f:
+                f.write(f"Handler = {drv_handler}\nStackSize = 16384\nPriority = 5\nGlobVec = -1\n")
         shutil.copy2(os.path.join(build_dir, "posix_test.elf"), os.path.join(sys_dir, "Tests", "posix_test.elf"))
         for gt in ["glibc_compliance_test_static", "glibc_compliance_test_dyn", "libglt_plugin.so",
                    "test_libstdcxx", "test_libcxx", "test_compression",
                    "test_openssl", "test_libressl", "test_gnutls", "test_libxml2", "test_ncurses",
-                   "test_mesa3d"]:
+                   "test_mesa3d", "test_x11_wayland"]:
             gp = os.path.join(build_dir, gt)
             if os.path.exists(gp):
                 shutil.copy2(gp, os.path.join(sys_dir, "Tests", gt))
+        os.makedirs(os.path.join(sys_dir, "tmp", ".X11-unix"), exist_ok=True)
+        os.chmod(os.path.join(sys_dir, "tmp", ".X11-unix"), 0o777)
         aw_bin = os.path.join(build_dir, "amigaweb")
         if os.path.isfile(aw_bin):
             aw_dst = os.path.join(sys_dir, "usr", "bin", "amigaweb")
@@ -410,7 +489,7 @@ def main():
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
                        "aminetsearch", "aixdev", "amigaconv", "aixasm",
                        "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
-                       "amigithub", "mesa3ddemo"):
+                       "amigithub", "mesa3ddemo", "aixpacker", "aixopus", "iffcheck", "aerion", "clipman", "clipprefs"):
             sp = os.path.join(build_dir, aw_app)
             if os.path.isfile(sp):
                 dp = os.path.join(sys_dir, "usr", "bin", aw_app)
@@ -460,6 +539,79 @@ def main():
                 if os.path.lexists(sp):
                     os.unlink(sp)
                 os.symlink("mesa3ddemo", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "aixpacker")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("AiXPacker", "lha", "lhz", "lzh", "zip", "unzip",
+                           "7zip", "7z", "rar", "unrar", "dms", "powerpacker",
+                           "pp", "pp20", "xpk"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("aixpacker", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "aixopus")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("AiXOpus", "dopus", "DOpus", "opus", "filemanager"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("aixopus", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "iffcheck")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("IFFCheck", "IFFInfo", "iffinfo"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("iffcheck", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "aerion")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("Aerion", "mail", "email"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("aerion", sp)
+        rexx_dir_ae = os.path.join(sys_dir, "REXX")
+        os.makedirs(rexx_dir_ae, exist_ok=True)
+        with open(os.path.join(rexx_dir_ae, "aerion_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
+            rf.write(
+                "/* Aerion Email Client ARexx Automation Demo */\n"
+                "OPTIONS RESULTS\n"
+                "IF SHOW('P', 'AERION.1') THEN DO\n"
+                "  ADDRESS 'AERION.1'\n"
+                "  GETSTATUS; SAY 'STATUS:' RESULT\n"
+                "  LIST_ACCOUNTS; SAY 'ACCOUNTS:' RESULT\n"
+                "  LIST_FOLDERS; SAY 'FOLDERS:' RESULT\n"
+                "  GET_CONTACTS; SAY 'CONTACTS:' RESULT\n"
+                "  ATTACH_PREVIEW 0; SAY 'DT_PREVIEW:' RESULT\n"
+                "END\n"
+                "ELSE SAY 'Aerion is not running (launch SYS:Tools/Aerion first).'\n"
+            )
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "clipman")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("ClipManager", "clip", "pbcopy"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("clipman", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "clipprefs")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("ClipboardPrefs", "ClipPrefs"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("clipprefs", sp)
+        with open(os.path.join(rexx_dir_ae, "clipboard_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
+            rf.write(
+                "/* AmI x64 Enhanced Clipboard Manager ARexx Demo */\n"
+                "OPTIONS RESULTS\n"
+                "IF SHOW('P', 'CLIPMAN.1') THEN DO\n"
+                "  ADDRESS 'CLIPMAN.1'\n"
+                "  LIST; SAY 'LIST:' RESULT\n"
+                "  INFO; SAY 'INFO:' RESULT\n"
+                "  PUT 'Hello from ARexx CLIPMAN.1!'\n"
+                "  GET; SAY 'GET:' RESULT\n"
+                "END\n"
+                "ELSE SAY 'ClipManager is not running (launch SYS:Tools/ClipManager first).'\n"
+            )
         if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "git")):
             c_dir = os.path.join(sys_dir, "C")
             os.makedirs(c_dir, exist_ok=True)
@@ -480,29 +632,131 @@ def main():
             dst_ex = os.path.join(sys_dir, "Examples", "Asm")
             copy_tree_symlinks(asm_ex_src, dst_ex)
             print("[mkusbimg] Staged 68060 assembly examples -> SYS:Examples/Asm/")
+        # Stage KarlSheldon MC68060 Application Suite in dedicated SYS:Apps/<Repo>/ folders
+        _suite_specs = [
+            ("AiWriter", "AiWriter", "suite_AiWriter", (55, 115, 195),
+             ["aiwriter", "AiWriter", "aiwiter"]),
+            ("AmigaBasic", "AmigaBasic", "suite_AmigaBasic", (60, 155, 115),
+             ["amigabasic", "AmigaBasic"]),
+            ("AiSheet", "AiSheet", "suite_AiSheet", (50, 145, 85),
+             ["aisheet", "AiSheet"]),
+            ("AiPage", "AiPage", "suite_AiPage", (155, 85, 175),
+             ["aipage", "AiPage"]),
+            ("Ai-Basic", "ABasiC", "suite_ABasiC", (45, 140, 165),
+             ["abasic", "ABasiC", "ai-basic", "aibasic"]),
+            ("AmiGimp", "AmiGimp", "suite_AmiGimp", (205, 120, 55),
+             ["amigimp", "AmiGimp"]),
+        ]
+        _img_dir = os.path.dirname(os.path.abspath(__file__))
+        if _img_dir not in sys.path:
+            sys.path.insert(0, _img_dir)
+        from build_wb_assets import build_info_bytes as _build_info_bytes
+        _suite_root = os.path.join(_repo_root_asm, "apps", "suite")
+        _ub_dir = os.path.join(sys_dir, "usr", "bin")
+        os.makedirs(_ub_dir, exist_ok=True)
+        _apps_root = os.path.join(sys_dir, "Apps")
+        os.makedirs(_apps_root, exist_ok=True)
+        if not os.path.isfile(os.path.join(sys_dir, "Apps.info")):
+            with open(os.path.join(sys_dir, "Apps.info"), "wb") as _f:
+                _f.write(_build_info_bytes(2, (55, 130, 210), drawer_pos=(90, 60, 560, 340)))
+        _staged_apps = 0
+        _staged_docs = 0
+        for _repo, _bin_name, _build_name, _col, _syms in _suite_specs:
+            _src_repo = os.path.join(_suite_root, _repo)
+            _src_bin = os.path.join(build_dir, _build_name)
+            if not os.path.isdir(_src_repo) or not os.path.isfile(_src_bin):
+                continue
+            _dst_app = os.path.join(_apps_root, _repo)
+            os.makedirs(_dst_app, exist_ok=True)
+            with open(os.path.join(_apps_root, f"{_repo}.info"), "wb") as _f:
+                _f.write(_build_info_bytes(2, _col, drawer_pos=(110, 75, 560, 340)))
+            _dst_bin = os.path.join(_dst_app, _bin_name)
+            shutil.copy2(_src_bin, _dst_bin)
+            os.chmod(_dst_bin, 0o755)
+            with open(f"{_dst_bin}.info", "wb") as _f:
+                _f.write(_build_info_bytes(3, _col))
+            for _top_doc in ("README.md", "LICENSE"):
+                _sd = os.path.join(_src_repo, _top_doc)
+                if os.path.isfile(_sd):
+                    _dd = os.path.join(_dst_app, _top_doc)
+                    shutil.copy2(_sd, _dd)
+                    with open(f"{_dd}.info", "wb") as _f:
+                        _f.write(_build_info_bytes(4, (195, 165, 85), default_tool="MultiView"))
+                    _staged_docs += 1
+            for _sub, _sub_col in (("docs", (210, 165, 55)), ("examples", (75, 155, 120)), ("support", (110, 130, 185))):
+                _sd = os.path.join(_src_repo, _sub)
+                if not os.path.isdir(_sd):
+                    continue
+                _dd = os.path.join(_dst_app, _sub)
+                copy_tree_symlinks(_sd, _dd)
+                with open(f"{_dd}.info", "wb") as _f:
+                    _f.write(_build_info_bytes(2, _sub_col, drawer_pos=(130, 90, 520, 320)))
+                if _sub == "docs":
+                    for _dr, _, _dfs in os.walk(_dd):
+                        for _fn in _dfs:
+                            if _fn.endswith(".info"):
+                                continue
+                            _fp = os.path.join(_dr, _fn)
+                            _dt = "AmigaGuide" if _fn.lower().endswith(".guide") else "MultiView"
+                            _dc = (210, 160, 50) if _dt == "AmigaGuide" else (180, 150, 85)
+                            with open(f"{_fp}.info", "wb") as _f:
+                                _f.write(_build_info_bytes(4, _dc, default_tool=_dt))
+                            _staged_docs += 1
+                elif _sub == "examples":
+                    for _fn in os.listdir(_dd):
+                        _fp = os.path.join(_dd, _fn)
+                        if os.path.isfile(_fp) and not _fn.endswith(".info"):
+                            with open(f"{_fp}.info", "wb") as _f:
+                                _f.write(_build_info_bytes(4, (85, 170, 120), default_tool="MultiView"))
+                            _staged_docs += 1
+                elif _sub == "support":
+                    for _sn in os.listdir(_dd):
+                        _sp = os.path.join(_dd, _sn)
+                        if os.path.isdir(_sp):
+                            with open(f"{_sp}.info", "wb") as _f:
+                                _f.write(_build_info_bytes(2, (125, 140, 195), drawer_pos=(140, 95, 500, 300)))
+                            if _sn.lower() == "docs":
+                                for _fn in os.listdir(_sp):
+                                    _fp = os.path.join(_sp, _fn)
+                                    if os.path.isfile(_fp) and not _fn.endswith(".info"):
+                                        _dt = "AmigaGuide" if _fn.lower().endswith(".guide") else "MultiView"
+                                        with open(f"{_fp}.info", "wb") as _f:
+                                            _f.write(_build_info_bytes(4, (200, 160, 60), default_tool=_dt))
+                                        _staged_docs += 1
+            for _sym in _syms:
+                _sp = os.path.join(_ub_dir, _sym)
+                if os.path.lexists(_sp):
+                    os.unlink(_sp)
+                os.symlink(f"/sys/Apps/{_repo}/{_bin_name}", _sp)
+            _staged_apps += 1
+        _up_json = os.path.join(_suite_root, "UPSTREAM_APPS.json")
+        if os.path.isfile(_up_json):
+            shutil.copy2(_up_json, os.path.join(_apps_root, "UPSTREAM_APPS.json"))
+        if _staged_apps:
+            print(f"[mkusbimg] Staged {_staged_apps} KarlSheldon apps -> SYS:Apps/ ({_staged_docs} docs/manuals/examples with icons)")
         rexx_dir = os.path.join(sys_dir, "REXX")
         os.makedirs(rexx_dir, exist_ok=True)
         with open(os.path.join(rexx_dir, "aixasm_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
             rf.write(
-                "/* AiXAsm 1.0 ARexx Automation Demo */\n"
+                "/* AmI x64 Asm 1.0 ARexx Automation Demo */\n"
                 "OPTIONS RESULTS\n"
                 "IF SHOW('P', 'AIXASM.1') THEN DO\n"
                 "  ADDRESS 'AIXASM.1'\n"
-                "  'STATUS'; SAY 'AiXAsm status:' RESULT\n"
+                "  'STATUS'; SAY 'AmI x64 Asm status:' RESULT\n"
                 "  'ASSEMBLE'; SAY 'Assemble:' RESULT\n"
                 "  'PROFILE'; SAY 'Profile:' RESULT\n"
                 "  'AISEARCH 68060 pOEP pairing'; SAY 'AI:' RESULT\n"
                 "END\n"
                 "ELSE DO\n"
                 "  ADDRESS COMMAND\n"
-                "  '/usr/bin/aixasm --rexx-cmd \"STATUS\"'; SAY 'AiXAsm status:' RESULT\n"
+                "  '/usr/bin/aixasm --rexx-cmd \"STATUS\"'; SAY 'AmI x64 Asm status:' RESULT\n"
                 "  '/usr/bin/aixasm --rexx-cmd \"ASSEMBLE\"'; SAY 'Assemble:' RESULT\n"
                 "  '/usr/bin/aixasm --rexx-cmd \"PROFILE\"'; SAY 'Profile:' RESULT\n"
                 "  '/usr/bin/aixasm --rexx-cmd \"AISEARCH 68060 pOEP pairing\"'; SAY 'AI:' RESULT\n"
                 "END\n"
                 "EXIT 0\n"
             )
-        # Stage all 10 PDF manuals + catalog.txt for AiXHelp & AmigaPDF
+        # Stage all 10 PDF manuals + catalog.txt for AmI x64 Help & AmigaPDF
         _repo_root_pdf = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         pdf_src_dir = os.path.join(_repo_root_pdf, "docs", "pdf")
         if os.path.isdir(pdf_src_dir):

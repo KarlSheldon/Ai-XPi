@@ -11,7 +11,7 @@ void k68_main(void) {
     kcon_init();
     kcon_puts("\n");
     kcon_puts("  ______________________________________________________________ \n");
-    kcon_puts(" |  Ai X Rom v.07 (Kickstart 3.1/3.2 compat) | Ai X Shell     |\n");
+    kcon_puts(" |  AmI x64 Rom v.07 (Kickstart 3.1/3.2 compat) | AmI x64 Shell     |\n");
     kcon_puts(" |  CPU: MC68060 + 68060FPU + 68060MMU | POSIX+Exec Dual Kernel |\n");
     kcon_puts(" |______________________________________________________________|\n\n");
 
@@ -61,7 +61,7 @@ void k68_main(void) {
     if (vfs_stat("S:Startup-Sequence", &st) == 0) {
         dos_run_command_line("Execute S:Startup-Sequence");
     } else {
-        kcon_puts("Ai X Shell (No S:Startup-Sequence found; entering emergency Ai X Shell)\n");
+        kcon_puts("AmI x64 Shell (No S:Startup-Sequence found; entering emergency AmI x64 Shell)\n");
     }
 
     /* 6. Interactive AmigaDOS 3.1 Shell (USB HID keyboard + Serial console) */

@@ -1,4 +1,4 @@
-/* Project manifest & multi-language build runner for AiXDev IDE. */
+/* Project manifest & multi-language build runner for AmI x64 Dev IDE. */
 #define _POSIX_C_SOURCE 200809L
 #include "aixdev.h"
 #include <stdio.h>

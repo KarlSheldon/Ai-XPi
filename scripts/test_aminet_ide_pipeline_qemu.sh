@@ -35,14 +35,14 @@ def main():
             print("FAIL: AminetSearch did not emit READY")
             failures += 1
 
-        # 2. Launch AiXDev IDE with the converted project from AminetSearch
+        # 2. Launch AmI x64 Dev IDE with the converted project from AminetSearch
         q.send("AiXDev --import /sys/Downloads/Aminet/HelloWB_src /tmp/hellowb_aix --hold-ms 3000")
         out_ix, ok_ix = q.read_until("[AIXDEV-READY]", 45)
         time.sleep(0.8)
         q.screenshot(DEFAULT_PNG_DIR, "aixdev_ide_gui")
         q.read_until("1.SYS:>", 30)
         if not ok_ix:
-            print("FAIL: AiXDev did not emit READY")
+            print("FAIL: AmI x64 Dev did not emit READY")
             failures += 1
 
         # 3. Verify amigaconv CLI exists and works on-guest

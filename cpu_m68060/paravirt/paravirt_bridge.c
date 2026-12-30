@@ -348,6 +348,10 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
             case PV_MESA_VK_OPS:        return (uint32_t)ms->vk_ops;
             case PV_MESA_LAST_BENCH_US: return ms->last_bench_us;
             case PV_MESA_LAST_TRIS_S:   return ms->last_tris_s;
+            case PV_MESA_X11WL_CFG:     return ms->x11wl_cfg;
+            case PV_MESA_X11WL_AUTH:    return ms->x11wl_authorized ? 1U : 0U;
+            case PV_MESA_X11_OPS:       return (uint32_t)ms->x11_ops;
+            case PV_MESA_WL_OPS:        return (uint32_t)ms->wl_ops;
             default: return 0U;
         }
     }
@@ -1295,9 +1299,19 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
             default: break;
         }
     } else if (page == PV_MESA_BASE) {
-        static uint8_t s_mesa_col[512U * 512U * 4U];
+        enum { MESA_COL_BYTES = 1024U * 768U * 4U, MESA_SRC_BYTES = 1024U * 768U * 4U };
+        static uint8_t *s_mesa_col = NULL;
+        static uint8_t *s_mesa_src = NULL;
         static uint8_t s_mesa_z[512U * 512U * 4U];
         static uint8_t s_mesa_pkt[256U * 1024U];
+        if (!s_mesa_col) {
+            uint64_t pa = pmm_alloc_pages((MESA_COL_BYTES + 4095U) / 4096U);
+            if (pa) s_mesa_col = (uint8_t *)(uintptr_t)pa;
+        }
+        if (!s_mesa_src) {
+            uint64_t pa = pmm_alloc_pages((MESA_SRC_BYTES + 4095U) / 4096U);
+            if (pa) s_mesa_src = (uint8_t *)(uintptr_t)pa;
+        }
         const mesa_bridge_state_t *ms = mesa_bridge_get_state();
         bool sup = (g_cpu.sr & 0x2000U) != 0U;
         switch (off) {
@@ -1309,6 +1323,9 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 break;
             case PV_MESA_FLAGS:
                 mesa_bridge_set_config(ms->mode, ms->pref_drv, val);
+                break;
+            case PV_MESA_X11WL_CFG:
+                mesa_bridge_set_x11wl_cfg(val);
                 break;
             case PV_MESA_BUF_PA:  s->mesa_buf_pa  = val; break;
             case PV_MESA_ZBUF_PA: s->mesa_zbuf_pa = val; break;
@@ -1395,7 +1412,7 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                         uint32_t w = s->mesa_arg0, h = s->mesa_arg1;
                         uint32_t stride = s->mesa_arg2 ? s->mesa_arg2 : w;
                         uint32_t bytes = stride * h * 4U;
-                        if (w && h && bytes <= sizeof(s_mesa_col) && s->mesa_buf_pa) {
+                        if (w && h && bytes <= (s_mesa_col ? MESA_COL_BYTES : 0U) && s->mesa_buf_pa) {
                             int ok = 0;
                             rc = mesa_bridge_clear_argb_be(s_mesa_col, s->mesa_zbuf_pa ? s_mesa_z : NULL,
                                                            w, h, stride, s->mesa_arg5, s->mesa_arg4,
@@ -1411,7 +1428,7 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                     } else if (val == MESA_CMD_FILL_RECT) {
                         uint32_t bw = s->mesa_arg4, bh = s->mesa_pkt_len;
                         uint32_t bytes = bw * bh * 4U;
-                        if (bw && bh && bytes <= sizeof(s_mesa_col) && s->mesa_buf_pa) {
+                        if (bw && bh && bytes <= (s_mesa_col ? MESA_COL_BYTES : 0U) && s->mesa_buf_pa) {
                             int ok = 0;
                             MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, bytes, ok);
                             if (ok) {
@@ -1431,7 +1448,7 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                         uint32_t stride = s->mesa_arg3 ? s->mesa_arg3 : w;
                         uint32_t cbytes = stride * h * 4U;
                         uint32_t pbytes = n_tris * (uint32_t)sizeof(mesa_tri_pkt_t);
-                        if (w && h && n_tris && cbytes <= sizeof(s_mesa_col) &&
+                        if (w && h && n_tris && cbytes <= (s_mesa_col ? MESA_COL_BYTES : 0U) &&
                             pbytes <= sizeof(s_mesa_pkt) && s->mesa_buf_pa && s->mesa_pkt_pa) {
                             int ok = 0, ok_p = 0, ok_z = 1;
                             MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, cbytes, ok);
@@ -1460,7 +1477,7 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                         uint32_t n_lines = s->mesa_pkt_len;
                         uint32_t cbytes = stride * h * 4U;
                         uint32_t pbytes = n_lines * (uint32_t)sizeof(mesa_line_pkt_t);
-                        if (w && h && n_lines && cbytes <= sizeof(s_mesa_col) &&
+                        if (w && h && n_lines && cbytes <= (s_mesa_col ? MESA_COL_BYTES : 0U) &&
                             pbytes <= sizeof(s_mesa_pkt) && s->mesa_buf_pa && s->mesa_pkt_pa) {
                             int ok = 0, ok_p = 0;
                             MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, cbytes, ok);
@@ -1477,12 +1494,49 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                         uint32_t sw = s->mesa_arg0, sh = s->mesa_arg1;
                         uint32_t stride = s->mesa_arg4 ? s->mesa_arg4 : sw;
                         uint32_t cbytes = stride * sh * 4U;
-                        if (sw && sh && cbytes <= sizeof(s_mesa_col) && s->mesa_buf_pa) {
+                        if (sw && sh && cbytes <= (s_mesa_col ? MESA_COL_BYTES : 0U) && s->mesa_buf_pa) {
                             int ok = 0;
                             MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, cbytes, ok);
                             if (ok) {
                                 rc = mesa_bridge_present_be(s_mesa_col, sw, sh, stride,
                                                             (int32_t)s->mesa_arg2, (int32_t)s->mesa_arg3);
+                            }
+                        }
+                    }
+                } else if (val == MESA_CMD_X11WL_BLIT) {
+                    if (!ms->x11wl_authorized) {
+                        rc = -2;
+                    } else {
+                        uint32_t dw = (s->mesa_arg0 >> 16) & 0xFFFFU, dh = s->mesa_arg0 & 0xFFFFU;
+                        uint32_t sw = (s->mesa_arg1 >> 16) & 0xFFFFU, sh = s->mesa_arg1 & 0xFFFFU;
+                        int32_t  dx = (int32_t)(int16_t)((s->mesa_arg2 >> 16) & 0xFFFFU);
+                        int32_t  dy = (int32_t)(int16_t)(s->mesa_arg2 & 0xFFFFU);
+                        uint32_t bw = (s->mesa_arg3 >> 16) & 0xFFFFU, bh = s->mesa_arg3 & 0xFFFFU;
+                        int32_t  sx = (int32_t)(int16_t)((s->mesa_arg4 >> 16) & 0xFFFFU);
+                        int32_t  sy = (int32_t)(int16_t)(s->mesa_arg4 & 0xFFFFU);
+                        uint32_t bflags = s->mesa_arg5;
+                        uint32_t solid_argb = s->mesa_pkt_len;
+                        uint32_t dbytes = dw * dh * 4U;
+                        uint32_t sbytes = sw * sh * 4U;
+                        if (dw && dh && bw && bh && dbytes <= (s_mesa_col ? MESA_COL_BYTES : 0U) && s->mesa_buf_pa) {
+                            int ok_d = 0, ok_s = 1;
+                            MESA_CP_FROM(s_mesa_col, s->mesa_buf_pa, dbytes, ok_d);
+                            if (!(bflags & MESA_BLIT_SOLID)) {
+                                if (!sw || !sh || !s->mesa_pkt_pa || !s_mesa_src || sbytes > MESA_SRC_BYTES) {
+                                    ok_s = 0;
+                                } else {
+                                    MESA_CP_FROM(s_mesa_src, s->mesa_pkt_pa, sbytes, ok_s);
+                                }
+                            }
+                            if (ok_d && ok_s) {
+                                rc = mesa_bridge_x11wl_blit_be(
+                                    s_mesa_col, dw, dh,
+                                    (bflags & MESA_BLIT_SOLID) ? NULL : s_mesa_src, sw, sh,
+                                    dx, dy, bw, bh, sx, sy, bflags, solid_argb);
+                                if (rc == 0) {
+                                    MESA_CP_TO(s->mesa_buf_pa, s_mesa_col, dbytes, ok_d);
+                                    if (!ok_d) rc = -1;
+                                }
                             }
                         }
                     }

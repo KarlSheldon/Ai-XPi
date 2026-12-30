@@ -210,27 +210,168 @@ void c_BitMap2ChunkyA(APTR bm, UWORD sx, UWORD sy, UWORD w, UWORD h, UBYTE *c, c
     }
 }
 
+typedef struct { ULONG sw, sh, dw, dh; } rnd_scale_eng_t;
+typedef struct { rnd_pal_t *pal; } rnd_map_eng_t;
+
+APTR c_AllocRenderVec(APTR rmh, ULONG sz) {
+    (void)rmh;
+    if (!sz) sz = 1;
+    ULONG *p = (ULONG *)am_AllocMem(sz + 4, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!p) return NULL;
+    p[0] = sz + 4;
+    return p + 1;
+}
+void c_FreeRenderVec(APTR mem) {
+    if (!mem) return;
+    ULONG *p = ((ULONG *)mem) - 1;
+    if (p[0] >= 4) am_FreeMem(p, p[0]);
+}
+ULONG c_QueryHistogram(rnd_hist_t *h, ULONG tag) {
+    if (!h) return 0;
+    if (tag == 1) return h->total;
+    ULONG used = 0;
+    for (int i = 0; i < 256; i++) if (h->bins[i]) used++;
+    return used;
+}
+LONG c_AddChunkyImageA(rnd_hist_t *h, const UBYTE *chk, UWORD w, UWORD hgt, rnd_pal_t *pal, const struct TagItem *tags) {
+    (void)tags;
+    if (!h || !chk || !pal) return -1;
+    ULONG n = (ULONG)w * (ULONG)hgt;
+    for (ULONG i = 0; i < n; i++) {
+        (void)c_AddRGB(h, pal->entries[chk[i]], 1);
+    }
+    return 0;
+}
+void c_Planar2ChunkyA(const UBYTE *const *planes, UWORD bpr, UWORD w, UWORD h, UBYTE depth, UBYTE *dst, const struct TagItem *tags) {
+    (void)tags;
+    if (!planes || !dst || !w || !h) return;
+    if (depth > 8) depth = 8;
+    for (UWORD y = 0; y < h; y++) {
+        ULONG roff = (ULONG)y * (ULONG)bpr;
+        UBYTE *row = dst + (ULONG)y * (ULONG)w;
+        for (UWORD x = 0; x < w; x++) {
+            ULONG bi = x >> 3;
+            UBYTE m = (UBYTE)(0x80U >> (x & 7U));
+            UBYTE p = 0;
+            for (UBYTE d = 0; d < depth; d++) {
+                if (planes[d] && (planes[d][roff + bi] & m)) p |= (UBYTE)(1U << d);
+            }
+            row[x] = p;
+        }
+    }
+}
+void c_Chunky2RGBA(const UBYTE *chk, UWORD w, UWORD h, ULONG *rgb, rnd_pal_t *pal, const struct TagItem *tags) {
+    (void)tags;
+    if (!chk || !rgb || !pal) return;
+    ULONG n = (ULONG)w * (ULONG)h;
+    for (ULONG i = 0; i < n; i++) rgb[i] = 0xFF000000U | pal->entries[chk[i]];
+}
+APTR c_CreateScaleEngineA(ULONG sw, ULONG sh, ULONG dw, ULONG dh, const struct TagItem *tags) {
+    (void)tags;
+    rnd_scale_eng_t *e = (rnd_scale_eng_t *)am_AllocMem(sizeof(*e), MEMF_PUBLIC | MEMF_CLEAR);
+    if (e) { e->sw = sw; e->sh = sh; e->dw = dw; e->dh = dh; }
+    return e;
+}
+void c_DeleteScaleEngine(APTR e) { if (e) am_FreeMem(e, sizeof(rnd_scale_eng_t)); }
+APTR c_CreateMapEngineA(rnd_pal_t *pal, const struct TagItem *tags) {
+    (void)tags;
+    rnd_map_eng_t *e = (rnd_map_eng_t *)am_AllocMem(sizeof(*e), MEMF_PUBLIC | MEMF_CLEAR);
+    if (e) e->pal = pal;
+    return e;
+}
+void c_DeleteMapEngine(APTR e) { if (e) am_FreeMem(e, sizeof(rnd_map_eng_t)); }
+LONG c_MapRGBArrayA(rnd_map_eng_t *e, const ULONG *rgb, UWORD w, UWORD h, UBYTE *dst, const struct TagItem *tags) {
+    (void)tags;
+    if (!e || !e->pal || !rgb || !dst) return -1;
+    ULONG n = (ULONG)w * (ULONG)h;
+    for (ULONG i = 0; i < n; i++) dst[i] = (UBYTE)c_BestPen(e->pal, rgb[i]);
+    return 0;
+}
+void c_MixRGBArrayA(const ULONG *src, UWORD w, UWORD h, ULONG *dst, ULONG ratio, const struct TagItem *tags) {
+    (void)tags;
+    if (!src || !dst) return;
+    if (ratio > 256) ratio = 256;
+    ULONG inv = 256 - ratio;
+    ULONG n = (ULONG)w * (ULONG)h;
+    for (ULONG i = 0; i < n; i++) {
+        ULONG s = src[i], d = dst[i];
+        ULONG r = (((s >> 16) & 0xFFU) * ratio + ((d >> 16) & 0xFFU) * inv) >> 8;
+        ULONG g = (((s >> 8) & 0xFFU) * ratio + ((d >> 8) & 0xFFU) * inv) >> 8;
+        ULONG b = ((s & 0xFFU) * ratio + (d & 0xFFU) * inv) >> 8;
+        dst[i] = 0xFF000000U | (r << 16) | (g << 8) | b;
+    }
+}
+void c_TintRGBArrayA(const ULONG *src, UWORD w, UWORD h, ULONG rgb, ULONG ratio, ULONG *dst, const struct TagItem *tags) {
+    (void)tags;
+    if (!src || !dst) return;
+    if (ratio > 256) ratio = 256;
+    ULONG inv = 256 - ratio;
+    ULONG tr = (rgb >> 16) & 0xFFU, tg = (rgb >> 8) & 0xFFU, tb = rgb & 0xFFU;
+    ULONG n = (ULONG)w * (ULONG)h;
+    for (ULONG i = 0; i < n; i++) {
+        ULONG s = src[i];
+        ULONG r = (tr * ratio + ((s >> 16) & 0xFFU) * inv) >> 8;
+        ULONG g = (tg * ratio + ((s >> 8) & 0xFFU) * inv) >> 8;
+        ULONG b = (tb * ratio + (s & 0xFFU) * inv) >> 8;
+        dst[i] = 0xFF000000U | (r << 16) | (g << 8) | b;
+    }
+}
+static ULONG rnd_luma(ULONG rgb) {
+    return (((rgb >> 16) & 0xFFU) * 77U + ((rgb >> 8) & 0xFFU) * 150U + (rgb & 0xFFU) * 29U) >> 8;
+}
+void c_SortPaletteA(rnd_pal_t *pal, ULONG mode, const struct TagItem *tags) {
+    (void)tags;
+    if (!pal || pal->colors < 2) return;
+    ULONG n = pal->colors > 256 ? 256 : pal->colors;
+    for (ULONG i = 0; i < n; i++) {
+        for (ULONG j = i + 1; j < n; j++) {
+            ULONG a = rnd_luma(pal->entries[i]), b = rnd_luma(pal->entries[j]);
+            if ((mode == 0 && b < a) || (mode != 0 && b > a)) {
+                ULONG tmp = pal->entries[i]; pal->entries[i] = pal->entries[j]; pal->entries[j] = tmp;
+            }
+        }
+    }
+}
+void c_FlushPalette(rnd_pal_t *pal) {
+    if (pal) pal->count = 0;
+}
+
 AMINET_LIB_BASE_STUBS(rnd, rnd_init)
-LVO_FN1(_rnd_crmh,     c_CreateRMHandlerA, "%a0")
-LVO_FN1(_rnd_delrmh,   c_DeleteRMHandler,  "%a0")
-LVO_FN2(_rnd_alloc,    c_AllocRenderMem,   "%a0", "%d0")
-LVO_FN3(_rnd_free,     c_FreeRenderMem,    "%a0", "%a1", "%d0")
-LVO_FN1(_rnd_crhist,   c_CreateHistogramA, "%a0")
-LVO_FN1(_rnd_delhist,  c_DeleteHistogram,  "%a0")
-LVO_FN3(_rnd_addrgb,   c_AddRGB,           "%a0", "%d0", "%d1")
-LVO_FN5(_rnd_addimg,   c_AddRGBImageA,     "%a0", "%a1", "%d0", "%d1", "%a2")
-LVO_FN4(_rnd_extpal,   c_ExtractPaletteA,  "%a0", "%a1", "%d0", "%a2")
-LVO_FN1(_rnd_crpal,    c_CreatePaletteA,   "%a0")
-LVO_FN1(_rnd_delpal,   c_DeletePalette,    "%a0")
-LVO_FN4(_rnd_imppal,   c_ImportPaletteA,   "%a0", "%a1", "%d0", "%a2")
-LVO_FN3(_rnd_exppal,   c_ExportPaletteA,   "%a0", "%a1", "%a2")
-LVO_FN2(_rnd_cntrgb,   c_CountRGB,         "%a0", "%d0")
-LVO_FN2(_rnd_bestpen,  c_BestPen,          "%a0", "%d0")
-LVO_FN6(_rnd_render,   c_RenderA,          "%a0", "%d0", "%d1", "%a1", "%a2", "%a3")
-LVO_FN4(_rnd_scale,    c_ScaleA,           "%a0", "%a1", "%a2", "%a3")
-LVO_FN7(_rnd_convchk,  c_ConvertChunkyA,   "%a0", "%a1", "%d0", "%d1", "%a2", "%a3", "%a4")
-LVO_FN9(_rnd_c2bm,     c_Chunky2BitMapA,   "%a0", "%d0", "%d1", "%d2", "%d3", "%a1", "%d4", "%d5", "%a2")
-LVO_FN7(_rnd_bm2c,     c_BitMap2ChunkyA,   "%a0", "%d0", "%d1", "%d2", "%d3", "%a1", "%a2")
+LVO_FN1(_rnd_crmh,     c_CreateRMHandlerA,   "%a0")
+LVO_FN1(_rnd_delrmh,   c_DeleteRMHandler,    "%a0")
+LVO_FN2(_rnd_alloc,    c_AllocRenderMem,     "%a0", "%d0")
+LVO_FN3(_rnd_free,     c_FreeRenderMem,      "%a0", "%a1", "%d0")
+LVO_FN1(_rnd_crhist,   c_CreateHistogramA,   "%a0")
+LVO_FN1(_rnd_delhist,  c_DeleteHistogram,    "%a0")
+LVO_FN3(_rnd_addrgb,   c_AddRGB,             "%a0", "%d0", "%d1")
+LVO_FN5(_rnd_addimg,   c_AddRGBImageA,       "%a0", "%a1", "%d0", "%d1", "%a2")
+LVO_FN4(_rnd_extpal,   c_ExtractPaletteA,    "%a0", "%a1", "%d0", "%a2")
+LVO_FN1(_rnd_crpal,    c_CreatePaletteA,     "%a0")
+LVO_FN1(_rnd_delpal,   c_DeletePalette,      "%a0")
+LVO_FN4(_rnd_imppal,   c_ImportPaletteA,     "%a0", "%a1", "%d0", "%a2")
+LVO_FN3(_rnd_exppal,   c_ExportPaletteA,     "%a0", "%a1", "%a2")
+LVO_FN2(_rnd_cntrgb,   c_CountRGB,           "%a0", "%d0")
+LVO_FN2(_rnd_bestpen,  c_BestPen,            "%a0", "%d0")
+LVO_FN6(_rnd_render,   c_RenderA,            "%a0", "%d0", "%d1", "%a1", "%a2", "%a3")
+LVO_FN4(_rnd_scale,    c_ScaleA,             "%a0", "%a1", "%a2", "%a3")
+LVO_FN7(_rnd_convchk,  c_ConvertChunkyA,     "%a0", "%a1", "%d0", "%d1", "%a2", "%a3", "%a4")
+LVO_FN9(_rnd_c2bm,     c_Chunky2BitMapA,     "%a0", "%d0", "%d1", "%d2", "%d3", "%a1", "%d4", "%d5", "%a2")
+LVO_FN7(_rnd_bm2c,     c_BitMap2ChunkyA,     "%a0", "%d0", "%d1", "%d2", "%d3", "%a1", "%a2")
+LVO_FN2(_rnd_avec,     c_AllocRenderVec,     "%a0", "%d0")
+LVO_FN1(_rnd_fvec,     c_FreeRenderVec,      "%a0")
+LVO_FN2(_rnd_qhist,    c_QueryHistogram,     "%a0", "%d0")
+LVO_FN6(_rnd_addchk,   c_AddChunkyImageA,    "%a0", "%a1", "%d0", "%d1", "%a2", "%a3")
+LVO_FN7(_rnd_p2c,      c_Planar2ChunkyA,     "%a0", "%d0", "%d1", "%d2", "%d3", "%a1", "%a2")
+LVO_FN6(_rnd_c2rgb,    c_Chunky2RGBA,        "%a0", "%d0", "%d1", "%a1", "%a2", "%a3")
+LVO_FN5(_rnd_crseng,   c_CreateScaleEngineA, "%d0", "%d1", "%d2", "%d3", "%a0")
+LVO_FN1(_rnd_delseng,  c_DeleteScaleEngine,  "%a0")
+LVO_FN2(_rnd_crmeng,   c_CreateMapEngineA,   "%a0", "%a1")
+LVO_FN1(_rnd_delmeng,  c_DeleteMapEngine,    "%a0")
+LVO_FN6(_rnd_maprgb,   c_MapRGBArrayA,       "%a0", "%a1", "%d0", "%d1", "%a2", "%a3")
+LVO_FN6(_rnd_mixrgb,   c_MixRGBArrayA,       "%a0", "%d0", "%d1", "%a1", "%d2", "%a2")
+LVO_FN7(_rnd_tintrgb,  c_TintRGBArrayA,      "%a0", "%d0", "%d1", "%d2", "%d3", "%a1", "%a2")
+LVO_FN3(_rnd_sortpal,  c_SortPaletteA,       "%a0", "%d0", "%a1")
+LVO_FN1(_rnd_flushpal, c_FlushPalette,       "%a0")
 
 static const ULONG g_rnd_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_rnd_open_entry, (ULONG)_rnd_close_entry, (ULONG)_rnd_expunge_entry, (ULONG)_rnd_extfunc_entry,
@@ -254,6 +395,21 @@ static const ULONG g_rnd_functable[] __attribute__((used, section(".text.romtag"
     (ULONG)_rnd_convchk,  /* -132 */
     (ULONG)_rnd_c2bm,     /* -138 */
     (ULONG)_rnd_bm2c,     /* -144 */
+    (ULONG)_rnd_avec,     /* -150 AllocRenderVec */
+    (ULONG)_rnd_fvec,     /* -156 FreeRenderVec */
+    (ULONG)_rnd_qhist,    /* -162 QueryHistogram */
+    (ULONG)_rnd_addchk,   /* -168 AddChunkyImageA */
+    (ULONG)_rnd_p2c,      /* -174 Planar2ChunkyA */
+    (ULONG)_rnd_c2rgb,    /* -180 Chunky2RGBA */
+    (ULONG)_rnd_crseng,   /* -186 CreateScaleEngineA */
+    (ULONG)_rnd_delseng,  /* -192 DeleteScaleEngine */
+    (ULONG)_rnd_crmeng,   /* -198 CreateMapEngineA */
+    (ULONG)_rnd_delmeng,  /* -204 DeleteMapEngine */
+    (ULONG)_rnd_maprgb,   /* -210 MapRGBArrayA */
+    (ULONG)_rnd_mixrgb,   /* -216 MixRGBArrayA */
+    (ULONG)_rnd_tintrgb,  /* -222 TintRGBArrayA */
+    (ULONG)_rnd_sortpal,  /* -228 SortPaletteA */
+    (ULONG)_rnd_flushpal, /* -234 FlushPalette */
     0xFFFFFFFFUL
 };
 AMINET_LIB_ROMTAG(rnd, "render.library", "render 40.8 (Clean-Room)", 40)

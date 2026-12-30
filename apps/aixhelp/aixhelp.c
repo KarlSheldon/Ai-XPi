@@ -1,5 +1,5 @@
-/* Clean-room AiXHelp 1.0 — Searchable PDF Documentation Center (GUI + CLI)
- * Displays all 10 Ai XBench 64 v0.7 PDF manuals from SYS:Documentation/PDF/,
+/* Clean-room AmI x64 Help 1.0 — Searchable PDF Documentation Center (GUI + CLI)
+ * Displays all 10 AmI x64 v0.7 PDF manuals from SYS:Documentation/PDF/,
  * offers full cross-manual & in-manual search, clickable /Outlines sidebar,
  * dynamic resize, scrollbars, toolbar.library window-attached menus + docked
  * icon strip, ARexx port AIXHELP, Print Preview integration & AmigaPDF handoff.
@@ -382,7 +382,7 @@ int main(int argc, char **argv) {
     int list_only = 0, init_page = 0, hold_ms = 0;
 
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--version") == 0) { puts("AiXHelp 1.0 (Ai XBench 64 v0.7 PDF Documentation Center)"); return 0; }
+        if (strcmp(argv[i], "--version") == 0) { puts("AmI x64 Help 1.0 (AmI x64 v0.7 PDF Documentation Center)"); return 0; }
         else if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) doc_dir = argv[++i];
         else if (strcmp(argv[i], "--list") == 0) list_only = 1;
         else if (strcmp(argv[i], "--manual") == 0 && i + 1 < argc) init_manual = argv[++i];
@@ -396,7 +396,7 @@ int main(int argc, char **argv) {
     pdf_catalog_load(doc_dir, &g_cat);
 
     if (list_only) {
-        printf("AiXHelp Documentation Library (%d manuals in %s):\n", g_cat.count, doc_dir);
+        printf("AmI x64 Help Documentation Library (%d manuals in %s):\n", g_cat.count, doc_dir);
         for (int i = 0; i < g_cat.count; i++) {
             printf("  [%2d] %-16s (%dp)  %s\n", i + 1, g_cat.items[i].slug, g_cat.items[i].pages, g_cat.items[i].title);
         }
@@ -422,7 +422,7 @@ int main(int argc, char **argv) {
     }
     if (init_search && init_search[0]) run_search(init_search);
 
-    int win = amiga_wb_win_open("AiXHelp 1.0 - PDF Documentation Center", AH_INIT_W, AH_INIT_H, AMIGA_WB_WIN_MENU);
+    int win = amiga_wb_win_open("AmI x64 Help 1.0 - PDF Documentation Center", AH_INIT_W, AH_INIT_H, AMIGA_WB_WIN_MENU);
     if (win < 0) { free(g_fb); return 1; }
 
     amiga_wb_menu_spec_t ms;

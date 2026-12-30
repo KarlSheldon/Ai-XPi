@@ -110,7 +110,7 @@ int main(void) {
         check(COLORS >= 8 && COLOR_PAIRS >= 8, "COLORS/COLOR_PAIRS >= 8");
         wattron(stdscr, COLOR_PAIR(1) | A_BOLD);
     }
-    mvwprintw(stdscr, 1, 2, "AiX ncurses 6.5 MC68060");
+    mvwprintw(stdscr, 1, 2, "AmI x64 ncurses 6.5 MC68060");
     if (has_col) wattroff(stdscr, COLOR_PAIR(1) | A_BOLD);
 
     /* 4. Wide-character support */
@@ -209,7 +209,7 @@ int main(void) {
     fclose(fin);
     remove(in_path);
     remove(out_path);
-    check(outbuf != NULL && fsz > 32 && strstr(outbuf, "AiX ncurses 6.5") != NULL,
+    check(outbuf != NULL && fsz > 32 && strstr(outbuf, "AmI x64 ncurses 6.5") != NULL,
           "rendered escape stream contains expected screen output");
     free(outbuf);
 

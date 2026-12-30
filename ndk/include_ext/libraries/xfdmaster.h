@@ -1,4 +1,4 @@
-/* Clean-room xfdmaster.h for Ai XBench 64 v0.7 (xfdmaster.library v39.15) */
+/* Clean-room xfdmaster.h for AmI x64 v0.7 (xfdmaster.library v39.15) */
 #ifndef LIBRARIES_XFDMASTER_H
 #define LIBRARIES_XFDMASTER_H
 #include <exec/types.h>

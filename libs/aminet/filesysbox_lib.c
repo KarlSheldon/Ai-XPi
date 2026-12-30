@@ -237,4 +237,4 @@ static const ULONG g_fbx_functable[] __attribute__((used, section(".text.romtag"
 };
 
 AMINET_LIB_ROMTAG(fbx, "filesysbox.library",
-                  "filesysbox 54.2 (28.12.2026) Ai-X Clean-Room\r\n", 54)
+                  "filesysbox 54.2 (28.12.2026) AmI x64 Clean-Room\r\n", 54)

@@ -112,7 +112,7 @@ BYTE c_CDInfo(struct CD_Info *cdi, APTR io) {
     cdi->cdi_DeviceType = 5; /* CDROM_DEVICE */
     cdi->cdi_RemovableMedium = TRUE;
     cdi->cdi_ANSIVersion = 2; /* SCSI_2 */
-    am_strncpy((char *)cdi->cdi_VendorID, "AiXBench", sizeof(cdi->cdi_VendorID));
+    am_strncpy((char *)cdi->cdi_VendorID, "AmI x64", sizeof(cdi->cdi_VendorID));
     am_strncpy((char *)cdi->cdi_ProductID, "Virtual CD-DA", sizeof(cdi->cdi_ProductID));
     am_strncpy((char *)cdi->cdi_ProductRev, "37.0", sizeof(cdi->cdi_ProductRev));
     return 0;

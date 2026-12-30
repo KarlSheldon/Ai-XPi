@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
     char inc_dir[300], ex_path[300], ex_path2[300];
     snprintf(inc_dir, sizeof(inc_dir), "%s/ndk/include_asm", repo);
 
-    printf("=== AiXAsm 1.0 Clean-Room 68060 Toolchain Suite ===\n");
+    printf("=== AmI x64 Asm 1.0 Clean-Room 68060 Toolchain Suite ===\n");
 
     /* 1. Syntax highlighter */
     {
@@ -64,8 +64,8 @@ int main(int argc, char **argv) {
         chk("dbg load hunk OK", aixasm_dbg_load_hunk(&dbg, res->out_buf, res->out_size, NULL, 0) == 0);
         int st = aixasm_dbg_continue(&dbg, 2000U);
         chk("dbg ran hello_dos to exit D0=0", st > 0 && dbg.exited && dbg.exit_code == 0);
-        chk("dbg captured _LVOPutStr output", strstr(dbg.console_buf, "Hello from AiXAsm 1.0") != NULL);
-        if (!strstr(dbg.console_buf, "Hello from AiXAsm 1.0")) {
+        chk("dbg captured _LVOPutStr output", strstr(dbg.console_buf, "Hello from AmI x64 Asm 1.0") != NULL);
+        if (!strstr(dbg.console_buf, "Hello from AmI x64 Asm 1.0")) {
             printf("    stop=%s console='%s'\n", dbg.stop_reason, dbg.console_buf);
         }
         aixasm_dbg_free(&dbg);
@@ -219,6 +219,6 @@ int main(int argc, char **argv) {
         chk("local 68060 fallback OK", strstr(lref, "Local 68060 Ref") != NULL && strstr(lref, "sOEP") != NULL);
     }
 
-    printf("=== AiXAsm Suite: %d passed, %d failed ===\n", g_pass, g_fail);
+    printf("=== AmI x64 Asm Suite: %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

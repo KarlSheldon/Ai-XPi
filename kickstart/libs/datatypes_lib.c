@@ -4,13 +4,10 @@
 #include "libraries/printer_pdf.h"
 #include "devices/midi_api.h"
 
-/* Clean-room AmigaOS datatypes.library v47.4: 113 registered DataTypes
- *   Core/Modern/Web (58): ILBM/PNG/BMP/JPEG/GIF/WebP/TGA/PNM/QOI/ICO/PDF/8SVX/WAV/MP3/MP2/FLAC/AIFF/AU/
- *                         ANIM/AVI/MPG/MP4/ZIP/7Z/GZIP/TAR/LHA/RAR/BZIP2/XZ/LHZ/ADF/ADZ/HDF/ISO/BIN/IMG/
- *                         MIDI/HTML/CSS/JS/JSON/XML/SVG/WOFF/WOFF2/OGG/WebM/Brotli/WASM/MHTML/MD/Office/SQLite/CSV/YAML
- *   Amiga (10), Atari (8), Apple Mac (9), Commodore (7), MS-DOS (7), MS Windows (7), Linux/UNIX (7) */
+/* Clean-room AmigaOS datatypes.library v47.5: 171 registered DataTypes
+ *   Core/Modern/Web (58) + Retro/PC/UNIX (55) + EA IFF-85 (4) + Aminet util/dtype (54) */
 
-#define MAX_DT_TYPES 128
+#define MAX_DT_TYPES 256
 static struct DataType g_dts[MAX_DT_TYPES];
 static int g_dt_cnt = 0;
 
@@ -148,6 +145,66 @@ void datatypes_init(void) {
     reg_dt("UNIX CPIO Archive", "cpio",       "*.cpio",                 GID_ARCHIVE,   MAKE_ID('C','P','I','O')); /* 110 */
     reg_dt("Zstd/LZ4/LZMA",     "zstd",       "*.zst|*.zstd|*.lz4|*.lzma", GID_ARCHIVE,MAKE_ID('Z','S','T','D')); /* 111 */
     reg_dt("Linux Man/Cfg/Diff","linuxdoc",   "*.desktop|*.service|*.diff|*.patch|*.sh|*.1", GID_TEXT, MAKE_ID('L','D','O','C')); /* 112 */
+    /* EA IFF 85 Addenda & Universal Containers */
+    reg_dt("IFF HEAD Outline",  "head",       "*.head",                 GID_DOCUMENT,  MAKE_ID('H','E','A','D')); /* 113 */
+    reg_dt("IFF WORD Document", "word",       "*.word|*.pw",            GID_DOCUMENT,  MAKE_ID('W','O','R','D')); /* 114 */
+    reg_dt("IFF PREF Settings", "pref",       "*.prefs|*.pref",         GID_DOCUMENT,  MAKE_ID('P','R','E','F')); /* 115 */
+    reg_dt("IFF LIST/CAT",      "iff",        "*.iff|*.scrap",          GID_DOCUMENT,  MAKE_ID('L','I','S','T')); /* 116 */
+    /* Aminet util/dtype Expansion v47.5 (54 types: 117..170) */
+    reg_dt("IFF FAXX Fax",      "faxx",       "*.fax|*.faxx",           GID_PICTURE,   MAKE_ID('F','A','X','X')); /* 117 */
+    reg_dt("IFF DEEP Image",    "deep",       "*.deep|*.tvpp",          GID_PICTURE,   MAKE_ID('D','E','E','P')); /* 118 */
+    reg_dt("IFF RGFX RTG",      "rgfx",       "*.rgfx",                 GID_PICTURE,   MAKE_ID('R','G','F','X')); /* 119 */
+    reg_dt("IFF RGBN/RGB8",     "rgbx",       "*.rgbn|*.rgb8",          GID_PICTURE,   MAKE_ID('R','G','B','8')); /* 120 */
+    reg_dt("IFF YUVN VLab",     "yuvn",       "*.yuvn|*.yuv",           GID_PICTURE,   MAKE_ID('Y','U','V','N')); /* 121 */
+    reg_dt("IFF NAIL Thumb",    "nail",       "*.nail",                 GID_PICTURE,   MAKE_ID('N','A','I','L')); /* 122 */
+    reg_dt("IFF PBM Chunky",    "iffpbm",     "*.lbm|*.iffpbm",         GID_PICTURE,   MAKE_ID('P','B','M',' ')); /* 123 */
+    reg_dt("REKO Cardset",      "reko",       "*.reko|*.rkp",           GID_PICTURE,   MAKE_ID('R','E','K','O')); /* 124 */
+    reg_dt("Adobe Photoshop",   "psd",        "*.psd",                  GID_PICTURE,   MAKE_ID('P','S','D',' ')); /* 125 */
+    reg_dt("DirectDraw DDS",    "dds",        "*.dds",                  GID_PICTURE,   MAKE_ID('D','D','S',' ')); /* 126 */
+    reg_dt("Sun Raster Image",  "sunraster",  "*.ras|*.sun|*.im8",      GID_PICTURE,   MAKE_ID('S','U','N','R')); /* 127 */
+    reg_dt("SGI Iris RGB",      "sgi",        "*.sgi|*.rgb|*.bw",       GID_PICTURE,   MAKE_ID('S','G','I',' ')); /* 128 */
+    reg_dt("QRT/POV-Ray Image", "qrt",        "*.qrt|*.dis",            GID_PICTURE,   MAKE_ID('Q','R','T',' ')); /* 129 */
+    reg_dt("MS Paint MSP",      "msp",        "*.msp",                  GID_PICTURE,   MAKE_ID('M','S','P',' ')); /* 130 */
+    reg_dt("WAP WBMP Bitmap",   "wbmp",       "*.wbmp",                 GID_PICTURE,   MAKE_ID('W','B','M','P')); /* 131 */
+    reg_dt("ZX Spectrum SCR",   "zxscr",      "*.scr",                  GID_PICTURE,   MAKE_ID('Z','X','S','C')); /* 132 */
+    reg_dt("RISC OS Sprite",    "riscossprite","*.spr|*.ff9",           GID_PICTURE,   MAKE_ID('R','O','S','P')); /* 133 */
+    reg_dt("Sinclair QL Pic",   "ql",         "*.ql|*.pic4|*.pic8",     GID_PICTURE,   MAKE_ID('Q','L','P','C')); /* 134 */
+    reg_dt("PalmPilot IMGV",    "palmimg",    "*.imgv",                 GID_PICTURE,   MAKE_ID('P','L','M','I')); /* 135 */
+    reg_dt("Kodak PhotoCD",     "pcd",        "*.pcd",                  GID_PICTURE,   MAKE_ID('P','C','D',' ')); /* 136 */
+    reg_dt("JPEG 2000 Image",   "jp2",        "*.jp2|*.j2k|*.jpc",      GID_PICTURE,   MAKE_ID('J','P','2',' ')); /* 137 */
+    reg_dt("AVIF AV1 Image",    "avif",       "*.avif|*.avis",          GID_PICTURE,   MAKE_ID('A','V','I','F')); /* 138 */
+    reg_dt("HEIC/HEIF Image",   "heic",       "*.heic|*.heif",          GID_PICTURE,   MAKE_ID('H','E','I','C')); /* 139 */
+    reg_dt("JPEG XL Image",     "jxl",        "*.jxl",                  GID_PICTURE,   MAKE_ID('J','X','L',' ')); /* 140 */
+    reg_dt("Canon CR2 RAW",     "cr2",        "*.cr2",                  GID_PICTURE,   MAKE_ID('C','R','2',' ')); /* 141 */
+    reg_dt("WordPerfect WPG",   "wpg",        "*.wpg",                  GID_PICTURE,   MAKE_ID('W','P','G',' ')); /* 142 */
+    reg_dt("BeBox Screen Dump", "bescreen",   "*.bescr|*.be",           GID_PICTURE,   MAKE_ID('B','E','S','C')); /* 143 */
+    reg_dt("AutoCAD DXF",       "dxf",        "*.dxf",                  GID_PICTURE,   MAKE_ID('D','X','F',' ')); /* 144 */
+    reg_dt("XFig Vector",       "xfig",       "*.fig",                  GID_PICTURE,   MAKE_ID('X','F','I','G')); /* 145 */
+    reg_dt("AMF/CGM Metafile",  "amf",        "*.amf|*.cgm",            GID_PICTURE,   MAKE_ID('A','M','F',' ')); /* 146 */
+    reg_dt("PostScript/EPS",    "postscript", "*.ps|*.eps",             GID_PICTURE,   MAKE_ID('P','S',' ',' ')); /* 147 */
+    reg_dt("Viewdata/Teletext", "vtx",        "*.vtx|*.ep1|*.tti",      GID_PICTURE,   MAKE_ID('V','T','X',' ')); /* 148 */
+    reg_dt("QOA Audio",         "qoa",        "*.qoa",                  GID_SOUND,     MAKE_ID('Q','O','A',' ')); /* 149 */
+    reg_dt("WavPack Audio",     "wavpack",    "*.wv",                   GID_SOUND,     MAKE_ID('W','V','P','K')); /* 150 */
+    reg_dt("3GPP AMR Audio",    "amr",        "*.amr|*.awb",            GID_SOUND,     MAKE_ID('A','M','R',' ')); /* 151 */
+    reg_dt("AAC ADTS Audio",    "aac",        "*.aac",                  GID_SOUND,     MAKE_ID('A','A','C',' ')); /* 152 */
+    reg_dt("Bonk Audio",        "bonk",       "*.bonk",                 GID_SOUND,     MAKE_ID('B','O','N','K')); /* 153 */
+    reg_dt("Westwood AUD",      "aud",        "*.aud",                  GID_SOUND,     MAKE_ID('A','U','D',' ')); /* 154 */
+    reg_dt("SampleVision SMP",  "smp",        "*.smp",                  GID_SOUND,     MAKE_ID('S','M','P',' ')); /* 155 */
+    reg_dt("Yamaha TX16W",      "tx16w",      "*.w01|*.txw",            GID_SOUND,     MAKE_ID('T','X','1','6')); /* 156 */
+    reg_dt("MaxonMagic HSN",    "hsn",        "*.hsn",                  GID_SOUND,     MAKE_ID('H','S','N','D')); /* 157 */
+    reg_dt("Apple Mac snd",     "macsnd",     "*.sndr|*.msnd",          GID_SOUND,     MAKE_ID('M','S','N','D')); /* 158 */
+    reg_dt("IFF RSND Sound",    "rsnd",       "*.rsnd",                 GID_SOUND,     MAKE_ID('R','S','N','D')); /* 159 */
+    reg_dt("CDXL Video+Audio",  "cdxl",       "*.cdxl|*.xl",            GID_ANIMATION, MAKE_ID('C','D','X','L')); /* 160 */
+    reg_dt("IFF FILM Anim",     "film",       "*.film",                 GID_ANIMATION, MAKE_ID('F','I','L','M')); /* 161 */
+    reg_dt("MNG/JNG Anim",      "mng",        "*.mng|*.jng",            GID_ANIMATION, MAKE_ID('M','N','G',' ')); /* 162 */
+    reg_dt("DFA Animation",     "dfa",        "*.dfa",                  GID_ANIMATION, MAKE_ID('D','F','A',' ')); /* 163 */
+    reg_dt("Binary Hex View",   "binary",     "*.dat|*.rom|*.rawbin",   GID_SYSTEM,    MAKE_ID('B','I','N',' ')); /* 164 */
+    reg_dt("Directory Listing", "directory",  "*",                      GID_DOCUMENT,  MAKE_ID('D','I','R',' ')); /* 165 */
+    reg_dt("DocDataTypes Doc",  "docdt",      "*.pdb|*.ws|*.sam|*.psi|*.mcw", GID_DOCUMENT, MAKE_ID('D','O','C','D')); /* 166 */
+    reg_dt("Amiga LZX Archive", "lzx",        "*.lzx",                  GID_ARCHIVE,   MAKE_ID('L','Z','X',' ')); /* 167 */
+    reg_dt("IFF CTLG Catalog",  "catalog",    "*.catalog|*.ctlg",       GID_DOCUMENT,  MAKE_ID('C','T','L','G')); /* 168 */
+    reg_dt("TrueType/OTF Font", "ttf",        "*.ttf|*.otf",            GID_PICTURE,   MAKE_ID('T','T','F',' ')); /* 169 */
+    reg_dt("Script Listing",    "script",     "*.rexx|*.rx|*.dos",      GID_TEXT,      MAKE_ID('S','C','R','P')); /* 170 */
 }
 
 int datatypes_refresh(const char *dir) {
@@ -317,8 +374,49 @@ void dt_pcm16_set(dt_object_t *out, const int16_t *pcm, ULONG frames, ULONG rate
     }
 }
 
-/* ==================== 1. IFF ILBM Decoder ==================== */
-static ULONG byterun1_decode(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dlen) {
+/* ==================== 1. IFF ILBM Decoder (EA IFF 85 Full Spec) ==================== */
+typedef struct iff_shared_props {
+    const UBYTE *bmhd; ULONG bmhd_sz;
+    const UBYTE *cmap; ULONG cmap_sz;
+    const UBYTE *camg; ULONG camg_sz;
+    const UBYTE *grab; ULONG grab_sz;
+    const UBYTE *sprt; ULONG sprt_sz;
+    const UBYTE *vhdr; ULONG vhdr_sz;
+    const UBYTE *chan; ULONG chan_sz;
+    const UBYTE *pan;  ULONG pan_sz;
+    const UBYTE *name; ULONG name_sz;
+    const UBYTE *auth; ULONG auth_sz;
+    const UBYTE *copy; ULONG copy_sz;
+    const UBYTE *anno; ULONG anno_sz;
+    const UBYTE *fver; ULONG fver_sz;
+} iff_shared_props_t;
+
+static void iff_copy_str(char *dst, size_t cap, const UBYTE *src, ULONG sz) {
+    if (!dst || cap == 0 || !src || sz == 0) return;
+    ULONG n = (sz < cap - 1U) ? sz : (ULONG)(cap - 1U);
+    wb_memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static void iff_apply_meta(dt_object_t *out, ULONG cid, const UBYTE *p, ULONG csz) {
+    if (!out || !p || csz == 0) return;
+    if (cid == ID_NAME) iff_copy_str(out->meta_title, sizeof(out->meta_title), p, csz);
+    else if (cid == ID_AUTH) iff_copy_str(out->meta_artist, sizeof(out->meta_artist), p, csz);
+    else if (cid == ID_COPY) iff_copy_str(out->iff_copyright, sizeof(out->iff_copyright), p, csz);
+    else if (cid == ID_ANNO) iff_copy_str(out->iff_anno, sizeof(out->iff_anno), p, csz);
+    else if (cid == ID_FVER) iff_copy_str(out->iff_fver, sizeof(out->iff_fver), p, csz);
+}
+
+static void iff_apply_shared_meta(dt_object_t *out, const iff_shared_props_t *sp) {
+    if (!out || !sp) return;
+    if (sp->name && !out->meta_title[0]) iff_copy_str(out->meta_title, sizeof(out->meta_title), sp->name, sp->name_sz);
+    if (sp->auth && !out->meta_artist[0]) iff_copy_str(out->meta_artist, sizeof(out->meta_artist), sp->auth, sp->auth_sz);
+    if (sp->copy && !out->iff_copyright[0]) iff_copy_str(out->iff_copyright, sizeof(out->iff_copyright), sp->copy, sp->copy_sz);
+    if (sp->anno && !out->iff_anno[0]) iff_copy_str(out->iff_anno, sizeof(out->iff_anno), sp->anno, sp->anno_sz);
+    if (sp->fver && !out->iff_fver[0]) iff_copy_str(out->iff_fver, sizeof(out->iff_fver), sp->fver, sp->fver_sz);
+}
+
+static ULONG byterun1_decode_adv(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dlen, ULONG *src_used) {
     ULONG sp = 0, dp = 0;
     while (sp < slen && dp < dlen) {
         int8_t n = (int8_t)src[sp++];
@@ -332,80 +430,70 @@ static ULONG byterun1_decode(const UBYTE *src, ULONG slen, UBYTE *dst, ULONG dle
             while (cnt-- && dp < dlen) dst[dp++] = v;
         }
     }
+    if (src_used) *src_used = sp;
     return dp;
 }
 
-static int decode_ilbm_form(const UBYTE *form_data, ULONG form_len, ULONG *out_w, ULONG *out_h, ULONG **out_argb) {
-    const UBYTE *bmhd = NULL, *cmap = NULL, *body = NULL;
-    ULONG bmhd_sz = 0, cmap_sz = 0, body_sz = 0, camg = 0;
-    ULONG p = 0;
-    while (p + 8 <= form_len) {
-        ULONG cid = wb_be32(form_data + p);
-        ULONG csz = wb_be32(form_data + p + 4);
-        p += 8;
-        if (p + csz > form_len) break;
-        if (cid == MAKE_ID('B','M','H','D')) { bmhd = form_data + p; bmhd_sz = csz; }
-        else if (cid == MAKE_ID('C','M','A','P')) { cmap = form_data + p; cmap_sz = csz; }
-        else if (cid == MAKE_ID('C','A','M','G') && csz >= 4) { camg = wb_be32(form_data + p); }
-        else if (cid == MAKE_ID('B','O','D','Y')) { body = form_data + p; body_sz = csz; }
-        p += csz; if (csz & 1) p++;
-    }
-    if (!bmhd || bmhd_sz < 16 || !body) return -1;
-    UWORD w = wb_be16(bmhd + 0), h = wb_be16(bmhd + 2);
-    UBYTE nplanes = bmhd[8], masking = bmhd[9], comp = bmhd[10];
-    if (w == 0 || h == 0 || w > 1024 || h > 1024 || (nplanes != 24 && nplanes > 8)) return -1;
-
-    ULONG row_bytes = (((ULONG)w + 15U) / 16U) * 2U;
-    ULONG stride_planes = (ULONG)nplanes + (masking == 1 ? 1U : 0U);
-    ULONG uncomp_sz = row_bytes * stride_planes * (ULONG)h;
-    UBYTE *raw = (UBYTE *)body;
-    BOOL owns_raw = FALSE;
-    if (comp == 1) {
-        raw = (UBYTE *)wb_zalloc(uncomp_sz);
-        if (!raw) return -1;
-        byterun1_decode(body, body_sz, raw, uncomp_sz);
-        owns_raw = TRUE;
-    } else if (body_sz < uncomp_sz) {
-        return -1;
-    }
-
-    ULONG pal[256];
+static void ilbm_build_palette(const UBYTE *cmap, ULONG cmap_sz, ULONG camg, UBYTE nplanes, ULONG pal[256]) {
     for (int i = 0; i < 256; i++) pal[i] = 0xFF000000U | ((ULONG)i << 16) | ((ULONG)i << 8) | (ULONG)i;
-    if (cmap) {
-        int nc = (int)(cmap_sz / 3U);
-        if (nc > 256) nc = 256;
-        for (int i = 0; i < nc; i++) {
-            pal[i] = 0xFF000000U | ((ULONG)cmap[i*3] << 16) | ((ULONG)cmap[i*3+1] << 8) | cmap[i*3+2];
-        }
-        if ((camg & 0x80U) && nplanes == 6 && nc >= 32) {
-            for (int i = 0; i < 32; i++) {
-                ULONG c = pal[i];
-                pal[32 + i] = 0xFF000000U | (((c >> 16) & 0xFEU) >> 1 << 16) |
-                              (((c >> 8) & 0xFEU) >> 1 << 8) | ((c & 0xFEU) >> 1);
-            }
+    if (!cmap || cmap_sz < 3) return;
+    int nc = (int)(cmap_sz / 3U);
+    if (nc > 256) nc = 256;
+    /* EA IFF 85: detect 4-bit OCS/ECS left-justified palettes (all low nibbles 0) */
+    BOOL ocs4 = TRUE;
+    for (int i = 0; i < nc * 3; i++) {
+        if (cmap[i] & 0x0FU) { ocs4 = FALSE; break; }
+    }
+    for (int i = 0; i < nc; i++) {
+        ULONG r = cmap[i * 3], g = cmap[i * 3 + 1], b = cmap[i * 3 + 2];
+        if (ocs4) { r |= (r >> 4); g |= (g >> 4); b |= (b >> 4); }
+        pal[i] = 0xFF000000U | (r << 16) | (g << 8) | b;
+    }
+    if ((camg & 0x80U) && nplanes == 6) {
+        for (int i = 0; i < 32; i++) {
+            ULONG c = pal[i];
+            pal[32 + i] = 0xFF000000U | (((c >> 16) & 0xFEU) >> 1 << 16) |
+                          (((c >> 8) & 0xFEU) >> 1 << 8) | ((c & 0xFEU) >> 1);
         }
     }
+}
 
+static ULONG *ilbm_planar_to_argb(const UBYTE *raw, UWORD w, UWORD h, UBYTE nplanes,
+                                  UBYTE masking, UWORD transp, ULONG camg, const ULONG pal[256]) {
+    ULONG row_bytes = (((ULONG)w + 15U) / 16U) * 2U;
+    ULONG stride_planes = (ULONG)nplanes + (masking == mskHasMask ? 1U : 0U);
     ULONG *argb = (ULONG *)wb_zalloc((size_t)w * (size_t)h * 4U);
-    if (!argb) { if (owns_raw) wb_free(raw); return -1; }
+    if (!argb) return NULL;
     BOOL is_ham = (camg & 0x800U) != 0 && (nplanes == 6 || nplanes == 8);
-
     for (UWORD y = 0; y < h; y++) {
         const UBYTE *rbase = raw + (ULONG)y * row_bytes * stride_planes;
         ULONG cur_rgb = pal[0];
         for (UWORD x = 0; x < w; x++) {
-            if (nplanes == 24) {
-                ULONG r = 0, g = 0, b = 0;
+            ULONG alpha = 0xFF000000U;
+            if (masking == mskHasMask) {
+                if (!(rbase[(ULONG)nplanes * row_bytes + (x >> 3)] & (0x80U >> (x & 7))))
+                    alpha = 0x00000000U;
+            }
+            if (nplanes == 24 || nplanes == 32) {
+                ULONG r = 0, g = 0, b = 0, a = 0xFFU;
                 for (int bp = 0; bp < 8; bp++) {
-                    if (rbase[(ULONG)bp * row_bytes + (x >> 3)] & (0x80 >> (x & 7))) r |= (1U << bp);
-                    if (rbase[(ULONG)(bp+8) * row_bytes + (x >> 3)] & (0x80 >> (x & 7))) g |= (1U << bp);
-                    if (rbase[(ULONG)(bp+16) * row_bytes + (x >> 3)] & (0x80 >> (x & 7))) b |= (1U << bp);
+                    UBYTE bit = (UBYTE)(0x80U >> (x & 7));
+                    if (rbase[(ULONG)bp * row_bytes + (x >> 3)] & bit) r |= (1U << bp);
+                    if (rbase[(ULONG)(bp + 8) * row_bytes + (x >> 3)] & bit) g |= (1U << bp);
+                    if (rbase[(ULONG)(bp + 16) * row_bytes + (x >> 3)] & bit) b |= (1U << bp);
                 }
-                argb[(ULONG)y * w + x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                if (nplanes == 32) {
+                    a = 0;
+                    for (int bp = 0; bp < 8; bp++) {
+                        if (rbase[(ULONG)(bp + 24) * row_bytes + (x >> 3)] & (0x80U >> (x & 7))) a |= (1U << bp);
+                    }
+                    alpha = (a << 24);
+                }
+                argb[(ULONG)y * w + x] = alpha | (r << 16) | (g << 8) | b;
             } else {
                 ULONG val = 0;
                 for (int bp = 0; bp < nplanes; bp++) {
-                    if (rbase[(ULONG)bp * row_bytes + (x >> 3)] & (0x80 >> (x & 7))) val |= (1U << bp);
+                    if (rbase[(ULONG)bp * row_bytes + (x >> 3)] & (0x80U >> (x & 7))) val |= (1U << bp);
                 }
                 if (is_ham) {
                     int shift = (nplanes == 8) ? 6 : 4;
@@ -415,23 +503,133 @@ static int decode_ilbm_form(const UBYTE *form_data, ULONG form_len, ULONG *out_w
                     else if (ctrl == 1) cur_rgb = (cur_rgb & 0xFFFFFF00U) | d8;
                     else if (ctrl == 2) cur_rgb = (cur_rgb & 0xFF00FFFFU) | (d8 << 16);
                     else                cur_rgb = (cur_rgb & 0xFFFF00FFU) | (d8 << 8);
-                    argb[(ULONG)y * w + x] = cur_rgb | 0xFF000000U;
+                    argb[(ULONG)y * w + x] = (cur_rgb & 0x00FFFFFFU) | alpha;
                 } else {
-                    argb[(ULONG)y * w + x] = pal[val & 255U];
+                    if (masking == mskHasTransparentColor && val == (ULONG)transp) alpha = 0x00000000U;
+                    argb[(ULONG)y * w + x] = (pal[val & 255U] & 0x00FFFFFFU) | alpha;
                 }
             }
         }
     }
+    return argb;
+}
+
+static int decode_ilbm_form_ex(const UBYTE *form_data, ULONG form_len, const iff_shared_props_t *props,
+                               dt_object_t *meta_out, ULONG *out_w, ULONG *out_h, ULONG **out_argb) {
+    const UBYTE *bmhd = props ? props->bmhd : NULL;
+    ULONG bmhd_sz = props ? props->bmhd_sz : 0;
+    const UBYTE *cmap = props ? props->cmap : NULL;
+    ULONG cmap_sz = props ? props->cmap_sz : 0;
+    const UBYTE *body = NULL;
+    ULONG body_sz = 0;
+    ULONG camg = (props && props->camg && props->camg_sz >= 4) ? wb_be32(props->camg) : 0;
+    if (meta_out && props) {
+        iff_apply_shared_meta(meta_out, props);
+        if (props->grab && props->grab_sz >= 4) {
+            meta_out->iff_grab_x = (WORD)wb_be16(props->grab);
+            meta_out->iff_grab_y = (WORD)wb_be16(props->grab + 2);
+        }
+        if (props->sprt && props->sprt_sz >= 2) meta_out->iff_sprt = wb_be16(props->sprt);
+    }
+    ULONG p = 0;
+    while (p + 8 <= form_len) {
+        ULONG cid = wb_be32(form_data + p);
+        ULONG csz = wb_be32(form_data + p + 4);
+        p += 8;
+        if (p + csz > form_len) break;
+        if (cid == ID_BMHD) { bmhd = form_data + p; bmhd_sz = csz; }
+        else if (cid == ID_CMAP) { cmap = form_data + p; cmap_sz = csz; }
+        else if (cid == ID_CAMG && csz >= 4) { camg = wb_be32(form_data + p); }
+        else if (cid == ID_GRAB && csz >= 4 && meta_out) {
+            meta_out->iff_grab_x = (WORD)wb_be16(form_data + p);
+            meta_out->iff_grab_y = (WORD)wb_be16(form_data + p + 2);
+        } else if (cid == ID_SPRT && csz >= 2 && meta_out) {
+            meta_out->iff_sprt = wb_be16(form_data + p);
+        } else if (cid == ID_CRNG && csz >= 8 && meta_out && meta_out->iff_crng_count < 8) {
+            struct CRange *cr = &meta_out->iff_crng[meta_out->iff_crng_count++];
+            cr->pad1   = (WORD)wb_be16(form_data + p);
+            cr->rate   = (WORD)wb_be16(form_data + p + 2);
+            cr->active = (WORD)wb_be16(form_data + p + 4);
+            cr->low    = form_data[p + 6];
+            cr->high   = form_data[p + 7];
+        } else if (cid == ID_CCRT && csz >= 14 && meta_out && meta_out->iff_crng_count < 8) {
+            struct CRange *cr = &meta_out->iff_crng[meta_out->iff_crng_count++];
+            WORD dir = (WORD)wb_be16(form_data + p);
+            cr->active = (dir != 0) ? 1 : 0;
+            cr->low    = form_data[p + 2];
+            cr->high   = form_data[p + 3];
+            cr->rate   = (dir != 0) ? 16384 / 4 : 0;
+        } else if (cid == ID_BODY) { body = form_data + p; body_sz = csz; }
+        else if (meta_out) { iff_apply_meta(meta_out, cid, form_data + p, csz); }
+        p += csz; if (csz & 1) p++;
+    }
+    if (!bmhd || bmhd_sz < 16 || !body) return -1;
+    UWORD w = wb_be16(bmhd + 0), h = wb_be16(bmhd + 2);
+    UBYTE nplanes = bmhd[8], masking = bmhd[9], comp = bmhd[10];
+    UWORD transp = wb_be16(bmhd + 12);
+    if (w == 0 || h == 0 || w > 2048 || h > 2048 || (nplanes != 24 && nplanes != 32 && nplanes > 8)) return -1;
+
+    if (meta_out) {
+        meta_out->iff_has_bmhd = TRUE;
+        meta_out->iff_bmhd.w = w; meta_out->iff_bmhd.h = h;
+        meta_out->iff_bmhd.x = (WORD)wb_be16(bmhd + 4);
+        meta_out->iff_bmhd.y = (WORD)wb_be16(bmhd + 6);
+        meta_out->iff_bmhd.nPlanes = nplanes;
+        meta_out->iff_bmhd.masking = masking;
+        meta_out->iff_bmhd.compression = comp;
+        meta_out->iff_bmhd.transparentColor = transp;
+        meta_out->iff_bmhd.xAspect = bmhd[14];
+        meta_out->iff_bmhd.yAspect = bmhd[15];
+        if (bmhd_sz >= 20) {
+            meta_out->iff_bmhd.pageWidth = (WORD)wb_be16(bmhd + 16);
+            meta_out->iff_bmhd.pageHeight = (WORD)wb_be16(bmhd + 18);
+        }
+        meta_out->iff_camg = camg;
+    }
+
+    ULONG row_bytes = (((ULONG)w + 15U) / 16U) * 2U;
+    ULONG stride_planes = (ULONG)nplanes + (masking == mskHasMask ? 1U : 0U);
+    ULONG uncomp_sz = row_bytes * stride_planes * (ULONG)h;
+    UBYTE *raw = (UBYTE *)body;
+    BOOL owns_raw = FALSE;
+    if (comp == cmpByteRun1) {
+        raw = (UBYTE *)wb_zalloc(uncomp_sz);
+        if (!raw) return -1;
+        /* Per-row ByteRun1 unpacking (EA IFF 85 rule: runs do not cross row boundaries) */
+        ULONG sp = 0;
+        for (UWORD y = 0; y < h && sp < body_sz; y++) {
+            for (ULONG pl = 0; pl < stride_planes && sp < body_sz; pl++) {
+                ULONG used = 0;
+                byterun1_decode_adv(body + sp, body_sz - sp,
+                                    raw + ((ULONG)y * stride_planes + pl) * row_bytes,
+                                    row_bytes, &used);
+                sp += used;
+            }
+        }
+        owns_raw = TRUE;
+    } else if (body_sz < uncomp_sz) {
+        return -1;
+    }
+
+    ULONG pal[256];
+    ilbm_build_palette(cmap, cmap_sz, camg, nplanes, pal);
+    ULONG *argb = ilbm_planar_to_argb(raw, w, h, nplanes, masking, transp, camg, pal);
     if (owns_raw) wb_free(raw);
+    if (!argb) return -1;
     *out_w = w; *out_h = h; *out_argb = argb;
     return 0;
 }
 
+static int decode_ilbm_form(const UBYTE *form_data, ULONG form_len, ULONG *out_w, ULONG *out_h, ULONG **out_argb) {
+    return decode_ilbm_form_ex(form_data, form_len, NULL, NULL, out_w, out_h, out_argb);
+}
+
 int dt_decode_ilbm(const UBYTE *data, ULONG len, dt_object_t *out) {
-    if (!data || len < 12 || wb_be32(data) != ID_FORM || wb_be32(data + 8) != MAKE_ID('I','L','B','M')) return -1;
+    if (!data || len < 12 || wb_be32(data) != ID_FORM || wb_be32(data + 8) != ID_ILBM) return -1;
     ULONG fsz = wb_be32(data + 4);
+    if (fsz < 4) return -1;
     if (fsz + 8 > len) fsz = len - 8;
-    if (decode_ilbm_form(data + 12, fsz - 4, &out->pic_w, &out->pic_h, &out->pic_argb) != 0) return -1;
+    if (decode_ilbm_form_ex(data + 12, fsz - 4, NULL, out, &out->pic_w, &out->pic_h, &out->pic_argb) != 0) return -1;
     out->dt_GroupID = GID_PICTURE;
     return 0;
 }
@@ -2089,38 +2287,105 @@ int dt_decode_ico(const UBYTE *d, ULONG len, dt_object_t *out) {
 }
 
 /* ==================== 8. Sound Decoders (8SVX, WAV+, AIFF, AU) ==================== */
-int dt_decode_8svx(const UBYTE *d, ULONG len, dt_object_t *out) {
-    if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != MAKE_ID('8','S','V','X')) return -1;
+static int dt_decode_8svx_ex(const UBYTE *d, ULONG len, const iff_shared_props_t *props, dt_object_t *out) {
+    if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != ID_8SVX) return -1;
     ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
-    ULONG rate = 8000; UBYTE comp = 0; const UBYTE *body = NULL; ULONG bsz = 0;
+    const UBYTE *vhdr = props ? props->vhdr : NULL;
+    ULONG vhdr_sz = props ? props->vhdr_sz : 0;
+    ULONG chan = (props && props->chan && props->chan_sz >= 4) ? wb_be32(props->chan) : 0;
+    LONG  pan  = (props && props->pan  && props->pan_sz  >= 4) ? (LONG)wb_be32(props->pan) : 0;
+    const UBYTE *body = NULL; ULONG bsz = 0;
+    if (props) iff_apply_shared_meta(out, props);
     while (p + 8 <= end) {
         ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4); p += 8;
         if (p + csz > end) break;
-        if (cid == MAKE_ID('V','H','D','R') && csz >= 16) {
-            rate = wb_be16(d + p + 12); comp = d[p + 15];
-        } else if (cid == MAKE_ID('B','O','D','Y')) { body = d + p; bsz = csz; }
+        if (cid == ID_VHDR) { vhdr = d + p; vhdr_sz = csz; }
+        else if (cid == ID_CHAN && csz >= 4) { chan = wb_be32(d + p); }
+        else if (cid == ID_PAN  && csz >= 4) { pan  = (LONG)wb_be32(d + p); }
+        else if (cid == ID_BODY) { body = d + p; bsz = csz; }
+        else iff_apply_meta(out, cid, d + p, csz);
         p += csz; if (csz & 1) p++;
     }
     if (!body || !bsz) return -1;
+    ULONG rate = 8000, oneshot = 0, repeat = 0;
+    UBYTE octaves = 1, comp = 0;
+    LONG volume = 0x10000L;
+    if (vhdr && vhdr_sz >= 16) {
+        oneshot = wb_be32(vhdr + 0);
+        repeat  = wb_be32(vhdr + 4);
+        rate    = wb_be16(vhdr + 12);
+        octaves = vhdr[14] ? vhdr[14] : 1;
+        comp    = vhdr[15];
+        if (vhdr_sz >= 20) volume = (LONG)wb_be32(vhdr + 16);
+    }
+    out->iff_oneshot = oneshot;
+    out->iff_repeat  = repeat;
+    out->iff_octaves = octaves;
+    out->iff_volume  = volume;
+    out->iff_chan    = chan;
+    out->iff_pan     = pan;
     out->pcm_rate = rate ? rate : 8000;
-    out->pcm_bits = 8; out->pcm_ch = 1;
-    if (comp == 1) {
-        static const int8_t fib[16] = {-34,-21,-13,-8,-5,-3,-2,-1,0,1,2,3,5,8,13,21};
-        out->pcm_len = (bsz - 2) * 2;
-        out->pcm_samples = (UBYTE *)wb_malloc(out->pcm_len);
+    out->pcm_bits = 8;
+
+    static const int8_t fib[16] = {-34,-21,-13,-8,-5,-3,-2,-1,0,1,2,3,5,8,13,21};
+    UBYTE *dec = NULL;
+    ULONG dlen = 0;
+    if (comp == cmpFibDelta) {
+        if (bsz < 2) return -1;
+        dlen = (bsz - 2U) * 2U;
+        if (dlen > DT_AUDIO_MAX_FRAMES * 2U) dlen = DT_AUDIO_MAX_FRAMES * 2U;
+        if (dlen == 0) return -1;
+        dec = (UBYTE *)wb_malloc(dlen);
+        if (!dec) return -1;
         int8_t v = (int8_t)body[1]; ULONG o = 0;
-        for (ULONG i = 2; i < bsz; i++) {
-            v = (int8_t)(v + fib[body[i] >> 4]); out->pcm_samples[o++] = (UBYTE)(v + 128);
-            v = (int8_t)(v + fib[body[i] & 15]); out->pcm_samples[o++] = (UBYTE)(v + 128);
+        for (ULONG i = 2; i < bsz && o + 1 < dlen; i++) {
+            v = (int8_t)(v + fib[body[i] >> 4]);  dec[o++] = (UBYTE)(v + 128);
+            v = (int8_t)(v + fib[body[i] & 15]);  dec[o++] = (UBYTE)(v + 128);
         }
+        dlen = o;
     } else {
-        out->pcm_len = bsz;
-        out->pcm_samples = (UBYTE *)wb_malloc(bsz);
-        for (ULONG i = 0; i < bsz; i++) out->pcm_samples[i] = (UBYTE)((int8_t)body[i] + 128);
+        dlen = bsz;
+        if (dlen > DT_AUDIO_MAX_FRAMES * 2U) dlen = DT_AUDIO_MAX_FRAMES * 2U;
+        dec = (UBYTE *)wb_malloc(dlen);
+        if (!dec) return -1;
+        for (ULONG i = 0; i < dlen; i++) dec[i] = (UBYTE)((int8_t)body[i] + 128);
+    }
+
+    if (chan == 6U && dlen >= 2U) {
+        /* EA IFF 85 8SVX Stereo: first half = left, second half = right */
+        ULONG frames = dlen / 2U;
+        if (frames > DT_AUDIO_MAX_FRAMES) frames = DT_AUDIO_MAX_FRAMES;
+        out->pcm_ch = 2;
+        out->pcm_len = frames;
+        out->pcm_samples = (UBYTE *)wb_malloc(frames);
+        if (!out->pcm_samples) { wb_free(dec); return -1; }
+        int16_t *pcm16 = (int16_t *)wb_malloc(frames * 2U * sizeof(int16_t));
+        for (ULONG i = 0; i < frames; i++) {
+            int l = (int)dec[i] - 128;
+            int r = (int)dec[frames + i] - 128;
+            out->pcm_samples[i] = (UBYTE)(((l + r) / 2) + 128);
+            if (pcm16) {
+                pcm16[i * 2]     = (int16_t)(l << 8);
+                pcm16[i * 2 + 1] = (int16_t)(r << 8);
+            }
+        }
+        if (pcm16) {
+            dt_pcm16_set(out, pcm16, frames, out->pcm_rate, 2, TRUE);
+            wb_free(pcm16);
+        }
+        wb_free(dec);
+    } else {
+        out->pcm_ch = 1;
+        out->pcm_len = dlen;
+        out->pcm_samples = dec;
     }
     out->dt_GroupID = GID_SOUND;
     wb_strcpy(out->audio_codec, "8SVX");
     return 0;
+}
+
+int dt_decode_8svx(const UBYTE *d, ULONG len, dt_object_t *out) {
+    return dt_decode_8svx_ex(d, len, NULL, out);
 }
 
 static int16_t ulaw_decode_s16(UBYTE u) {
@@ -2301,26 +2566,352 @@ int dt_decode_au(const UBYTE *d, ULONG len, dt_object_t *out) {
     return 0;
 }
 
-/* ==================== 9. IFF ANIM Decoder ==================== */
+/* ==================== 9. IFF ANIM Decoder (Methods 0/1/2/3/5 + ANHD) ==================== */
+static void anim_apply_long_delta(UBYTE *planes, ULONG plane_sz, UBYTE nplanes,
+                                  const UBYTE *dlta, ULONG dlta_sz) {
+    if (dlta_sz < 32) return;
+    ULONG np = (nplanes < 8) ? nplanes : 8;
+    for (ULONG pl = 0; pl < np; pl++) {
+        ULONG off = wb_be32(dlta + pl * 4U);
+        if (off == 0 || off >= dlta_sz) continue;
+        UBYTE *dst = planes + pl * plane_sz;
+        ULONG sp = off, di = 0;
+        while (sp + 2 <= dlta_sz) {
+            int16_t op = (int16_t)wb_be16(dlta + sp); sp += 2;
+            if (op == -1) break; /* 0xFFFF terminator per EA IFF 85 ANIM spec */
+            if (op >= 0) {
+                di += (ULONG)op * 4U;
+                if (sp + 4 > dlta_sz) break;
+                if (di + 4 <= plane_sz) wb_memcpy(dst + di, dlta + sp, 4);
+                sp += 4; di += 4;
+            } else {
+                di += (ULONG)(-(op + 2)) * 4U;
+                if (sp + 2 > dlta_sz) break;
+                UWORD cnt = wb_be16(dlta + sp); sp += 2;
+                for (UWORD k = 0; k < cnt && sp + 4 <= dlta_sz; k++) {
+                    if (di + 4 <= plane_sz) wb_memcpy(dst + di, dlta + sp, 4);
+                    sp += 4; di += 4;
+                }
+            }
+        }
+    }
+}
+
+static void anim_apply_short_delta(UBYTE *planes, ULONG plane_sz, UBYTE nplanes,
+                                   const UBYTE *dlta, ULONG dlta_sz) {
+    if (dlta_sz < 32) return;
+    ULONG np = (nplanes < 8) ? nplanes : 8;
+    for (ULONG pl = 0; pl < np; pl++) {
+        ULONG off = wb_be32(dlta + pl * 4U);
+        if (off == 0 || off >= dlta_sz) continue;
+        UBYTE *dst = planes + pl * plane_sz;
+        ULONG sp = off, di = 0;
+        while (sp + 2 <= dlta_sz) {
+            int16_t op = (int16_t)wb_be16(dlta + sp); sp += 2;
+            if (op == -1) break;
+            if (op >= 0) {
+                di += (ULONG)op * 2U;
+                if (sp + 2 > dlta_sz) break;
+                if (di + 2 <= plane_sz) wb_memcpy(dst + di, dlta + sp, 2);
+                sp += 2; di += 2;
+            } else {
+                di += (ULONG)(-(op + 2)) * 2U;
+                if (sp + 2 > dlta_sz) break;
+                UWORD cnt = wb_be16(dlta + sp); sp += 2;
+                for (UWORD k = 0; k < cnt && sp + 2 <= dlta_sz; k++) {
+                    if (di + 2 <= plane_sz) wb_memcpy(dst + di, dlta + sp, 2);
+                    sp += 2; di += 2;
+                }
+            }
+        }
+    }
+}
+
+static void anim_apply_byte_vert(UBYTE *planes, ULONG row_bytes, UWORD h, UBYTE nplanes,
+                                 const UBYTE *dlta, ULONG dlta_sz) {
+    if (dlta_sz < 64) return;
+    ULONG plane_sz = row_bytes * (ULONG)h;
+    ULONG np = (nplanes < 8) ? nplanes : 8;
+    for (ULONG pl = 0; pl < np; pl++) {
+        ULONG off = wb_be32(dlta + pl * 4U);
+        if (off == 0 || off >= dlta_sz) continue;
+        UBYTE *pdst = planes + pl * plane_sz;
+        ULONG sp = off;
+        for (ULONG col = 0; col < row_bytes && sp < dlta_sz; col++) {
+            UBYTE op_cnt = dlta[sp++];
+            ULONG y = 0;
+            for (UBYTE k = 0; k < op_cnt && sp < dlta_sz; k++) {
+                UBYTE op = dlta[sp++];
+                if (op == 0) {
+                    if (sp + 2 > dlta_sz) break;
+                    UBYTE cnt = dlta[sp++], val = dlta[sp++];
+                    while (cnt-- && y < h) { pdst[y * row_bytes + col] = val; y++; }
+                } else if (op & 0x80U) {
+                    UBYTE cnt = op & 0x7FU;
+                    while (cnt-- && sp < dlta_sz && y < h) { pdst[y * row_bytes + col] = dlta[sp++]; y++; }
+                } else {
+                    y += op;
+                }
+            }
+        }
+    }
+}
+
+/* Convert contiguous plane-major buffer to interleaved row-major for ilbm_planar_to_argb */
+static ULONG *anim_planes_to_argb(const UBYTE *cplanes, UWORD w, UWORD h, UBYTE nplanes,
+                                  ULONG camg, const ULONG pal[256]) {
+    ULONG row_bytes = (((ULONG)w + 15U) / 16U) * 2U;
+    ULONG plane_sz = row_bytes * (ULONG)h;
+    UBYTE *ilv = (UBYTE *)wb_malloc(plane_sz * (ULONG)nplanes);
+    if (!ilv) return NULL;
+    for (UWORD y = 0; y < h; y++) {
+        for (ULONG pl = 0; pl < nplanes; pl++) {
+            wb_memcpy(ilv + ((ULONG)y * nplanes + pl) * row_bytes,
+                      cplanes + pl * plane_sz + (ULONG)y * row_bytes, row_bytes);
+        }
+    }
+    ULONG *px = ilbm_planar_to_argb(ilv, w, h, nplanes, mskNone, 0, camg, pal);
+    wb_free(ilv);
+    return px;
+}
+
 int dt_decode_anim(const UBYTE *d, ULONG len, dt_object_t *out) {
-    if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != MAKE_ID('A','N','I','M')) return -1;
+    if (!d || len < 12 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != ID_ANIM) return -1;
     ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
-    ULONG used = 0;
+    ULONG used = 0, total_jiffies = 0, timed_frames = 0;
+    UWORD aw = 0, ah = 0; UBYTE nplanes = 0;
+    ULONG row_bytes = 0, plane_sz = 0, frame_sz = 0, camg = 0;
+    ULONG pal[256];
+    for (int i = 0; i < 256; i++) pal[i] = 0xFF000000U | ((ULONG)i << 16) | ((ULONG)i << 8) | (ULONG)i;
+    UBYTE *bufs[2] = { NULL, NULL };
+    int fidx = 0;
+
     while (p + 12 <= end && out->anim_count < DT_ANIM_MAX_FRAMES) {
         ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4);
-        if (cid == ID_FORM && wb_be32(d + p + 8) == MAKE_ID('I','L','B','M') && p + 8 + csz <= end) {
-            ULONG w = 0, h = 0, *px = NULL;
-            if (decode_ilbm_form(d + p + 12, csz - 4, &w, &h, &px) == 0) {
-                dt_push_video_frame(out, px, w, h, &used);
+        if (cid == ID_FORM && wb_be32(d + p + 8) == ID_ILBM && p + 8 + csz <= end && csz >= 4) {
+            const UBYTE *fd = d + p + 12;
+            ULONG flen = csz - 4;
+            const UBYTE *bmhd = NULL, *cmap = NULL, *body = NULL, *anhd = NULL, *dlta = NULL;
+            ULONG bmhd_sz = 0, cmap_sz = 0, body_sz = 0, anhd_sz = 0, dlta_sz = 0;
+            ULONG q = 0;
+            while (q + 8 <= flen) {
+                ULONG scid = wb_be32(fd + q), scsz = wb_be32(fd + q + 4); q += 8;
+                if (q + scsz > flen) break;
+                if (scid == ID_BMHD) { bmhd = fd + q; bmhd_sz = scsz; }
+                else if (scid == ID_CMAP) { cmap = fd + q; cmap_sz = scsz; }
+                else if (scid == ID_CAMG && scsz >= 4) { camg = wb_be32(fd + q); }
+                else if (scid == ID_BODY) { body = fd + q; body_sz = scsz; }
+                else if (scid == ID_ANHD) { anhd = fd + q; anhd_sz = scsz; }
+                else if (scid == ID_DLTA) { dlta = fd + q; dlta_sz = scsz; }
+                else iff_apply_meta(out, scid, fd + q, scsz);
+                q += scsz; if (scsz & 1) q++;
+            }
+            if (cmap) ilbm_build_palette(cmap, cmap_sz, camg, nplanes ? nplanes : 8, pal);
+
+            if (body && bmhd && bmhd_sz >= 16 && !bufs[0]) {
+                /* Initial keyframe FORM ILBM */
+                aw = wb_be16(bmhd + 0); ah = wb_be16(bmhd + 2);
+                nplanes = bmhd[8];
+                UBYTE masking = bmhd[9], comp = bmhd[10];
+                if (aw > 0 && ah > 0 && aw <= 1024 && ah <= 1024 && nplanes > 0 && nplanes <= 8) {
+                    ilbm_build_palette(cmap, cmap_sz, camg, nplanes, pal);
+                    row_bytes = (((ULONG)aw + 15U) / 16U) * 2U;
+                    plane_sz = row_bytes * (ULONG)ah;
+                    frame_sz = plane_sz * (ULONG)nplanes;
+                    ULONG stride_planes = (ULONG)nplanes + (masking == mskHasMask ? 1U : 0U);
+                    UBYTE *ilv = (UBYTE *)wb_zalloc(row_bytes * stride_planes * (ULONG)ah);
+                    bufs[0] = (UBYTE *)wb_zalloc(frame_sz);
+                    bufs[1] = (UBYTE *)wb_zalloc(frame_sz);
+                    if (ilv && bufs[0] && bufs[1]) {
+                        if (comp == cmpByteRun1) {
+                            ULONG sp = 0;
+                            for (UWORD y = 0; y < ah && sp < body_sz; y++) {
+                                for (ULONG pl = 0; pl < stride_planes && sp < body_sz; pl++) {
+                                    ULONG su = 0;
+                                    byterun1_decode_adv(body + sp, body_sz - sp,
+                                                        ilv + ((ULONG)y * stride_planes + pl) * row_bytes,
+                                                        row_bytes, &su);
+                                    sp += su;
+                                }
+                            }
+                        } else {
+                            ULONG cp = (body_sz < row_bytes * stride_planes * ah) ? body_sz : (row_bytes * stride_planes * ah);
+                            wb_memcpy(ilv, body, cp);
+                        }
+                        for (UWORD y = 0; y < ah; y++) {
+                            for (ULONG pl = 0; pl < nplanes; pl++) {
+                                wb_memcpy(bufs[0] + pl * plane_sz + (ULONG)y * row_bytes,
+                                          ilv + ((ULONG)y * stride_planes + pl) * row_bytes, row_bytes);
+                            }
+                        }
+                        wb_memcpy(bufs[1], bufs[0], frame_sz);
+                        ULONG *px = ilbm_planar_to_argb(ilv, aw, ah, nplanes, masking, wb_be16(bmhd + 12), camg, pal);
+                        if (px) dt_push_video_frame(out, px, aw, ah, &used);
+                        fidx = 1;
+                    }
+                    if (ilv) wb_free(ilv);
+                }
+            } else if (bufs[0] && bufs[1] && anhd && anhd_sz >= 20) {
+                /* Delta frame (ANHD + DLTA or BODY) */
+                UBYTE op = anhd[0];
+                ULONG reltime = wb_be32(anhd + 14);
+                UBYTE interleave = (anhd_sz >= 19) ? anhd[18] : 0;
+                if (reltime > 0 && reltime < 600) { total_jiffies += reltime; timed_frames++; }
+                UBYTE *dst = bufs[fidx & 1];
+                if (interleave == 1) wb_memcpy(dst, bufs[(fidx - 1) & 1], frame_sz);
+                if (op == 0 && body) {
+                    ULONG cp = (body_sz < frame_sz) ? body_sz : frame_sz;
+                    wb_memcpy(dst, body, cp);
+                } else if (op == 1 && (dlta || body)) {
+                    const UBYTE *xd = dlta ? dlta : body;
+                    ULONG xs = dlta ? dlta_sz : body_sz;
+                    ULONG cp = (xs < frame_sz) ? xs : frame_sz;
+                    for (ULONG i = 0; i < cp; i++) dst[i] ^= xd[i];
+                } else if (op == 2 && dlta) {
+                    anim_apply_long_delta(dst, plane_sz, nplanes, dlta, dlta_sz);
+                } else if (op == 3 && dlta) {
+                    anim_apply_short_delta(dst, plane_sz, nplanes, dlta, dlta_sz);
+                } else if (op == 5 && dlta) {
+                    anim_apply_byte_vert(dst, row_bytes, ah, nplanes, dlta, dlta_sz);
+                }
+                ULONG *px = anim_planes_to_argb(dst, aw, ah, nplanes, camg, pal);
+                if (px) dt_push_video_frame(out, px, aw, ah, &used);
+                fidx++;
+            } else if (body && bmhd) {
+                /* Full independent ILBM frame */
+                ULONG w = 0, h = 0, *px = NULL;
+                if (decode_ilbm_form(fd, flen, &w, &h, &px) == 0) {
+                    dt_push_video_frame(out, px, w, h, &used);
+                }
             }
         }
         p += 8 + csz + (csz & 1);
     }
+    if (bufs[0]) wb_free(bufs[0]);
+    if (bufs[1]) wb_free(bufs[1]);
     if (out->anim_count == 0) return -1;
     out->orig_w = out->pic_w; out->orig_h = out->pic_h;
-    out->anim_fps = 8;
+    if (timed_frames > 0 && total_jiffies > 0) {
+        ULONG avg_j = total_jiffies / timed_frames;
+        out->anim_fps = avg_j ? (60U / avg_j) : 12;
+        if (out->anim_fps < 1) out->anim_fps = 1;
+        if (out->anim_fps > 60) out->anim_fps = 60;
+        out->duration_ms = (total_jiffies * 1000U) / 60U;
+    } else {
+        out->anim_fps = 8;
+    }
     out->dt_GroupID = GID_ANIMATION;
+    wb_strcpy(out->video_codec, "ANIM");
     return 0;
+}
+
+/* ==================== 9b. EA IFF 85 LIST / CAT Container & FORM PREF ==================== */
+int dt_decode_pref(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len < 16 || wb_be32(d) != ID_FORM || wb_be32(d + 8) != ID_PREF) return -1;
+    ULONG p = 12, end = 8 + wb_be32(d + 4); if (end > len) end = len;
+    char *txt = (char *)wb_malloc(1024);
+    if (!txt) return -1;
+    int off = wb_snprintf(txt, 1024, "Amiga IFF PREF Settings\n");
+    while (p + 8 <= end && off < 940) {
+        ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4); p += 8;
+        if (p + csz > end) break;
+        char cs[5]; cs[0] = (char)(cid >> 24); cs[1] = (char)(cid >> 16);
+        cs[2] = (char)(cid >> 8); cs[3] = (char)cid; cs[4] = '\0';
+        off += wb_snprintf(txt + off, (size_t)(1024 - off), "  Chunk '%s' (%u bytes)\n", cs, (unsigned)csz);
+        if (cid == MAKE_ID('P','R','H','D') && csz >= 2) {
+            off += wb_snprintf(txt + off, (size_t)(1024 - off), "    Version: %u  Flags: 0x%02X\n",
+                               (unsigned)d[p], (unsigned)d[p + 1]);
+        }
+        iff_apply_meta(out, cid, d + p, csz);
+        p += csz; if (csz & 1) p++;
+    }
+    out->text_buf = txt; out->text_len = (ULONG)wb_strlen(txt);
+    out->dt_GroupID = GID_DOCUMENT;
+    return 0;
+}
+
+static void collect_iff_prop(const UBYTE *pd, ULONG plen, iff_shared_props_t *sp) {
+    ULONG q = 0;
+    while (q + 8 <= plen) {
+        ULONG cid = wb_be32(pd + q), csz = wb_be32(pd + q + 4); q += 8;
+        if (q + csz > plen) break;
+        if (cid == ID_BMHD) { sp->bmhd = pd + q; sp->bmhd_sz = csz; }
+        else if (cid == ID_CMAP) { sp->cmap = pd + q; sp->cmap_sz = csz; }
+        else if (cid == ID_CAMG) { sp->camg = pd + q; sp->camg_sz = csz; }
+        else if (cid == ID_GRAB) { sp->grab = pd + q; sp->grab_sz = csz; }
+        else if (cid == ID_SPRT) { sp->sprt = pd + q; sp->sprt_sz = csz; }
+        else if (cid == ID_VHDR) { sp->vhdr = pd + q; sp->vhdr_sz = csz; }
+        else if (cid == ID_CHAN) { sp->chan = pd + q; sp->chan_sz = csz; }
+        else if (cid == ID_PAN)  { sp->pan  = pd + q; sp->pan_sz  = csz; }
+        else if (cid == ID_NAME) { sp->name = pd + q; sp->name_sz = csz; }
+        else if (cid == ID_AUTH) { sp->auth = pd + q; sp->auth_sz = csz; }
+        else if (cid == ID_COPY) { sp->copy = pd + q; sp->copy_sz = csz; }
+        else if (cid == ID_ANNO) { sp->anno = pd + q; sp->anno_sz = csz; }
+        else if (cid == ID_FVER) { sp->fver = pd + q; sp->fver_sz = csz; }
+        q += csz; if (csz & 1) q++;
+    }
+}
+
+int dt_decode_iff_container(const UBYTE *d, ULONG len, const char *name, dt_object_t *out) {
+    (void)name;
+    if (!d || !out || len < 12) return -1;
+    ULONG top_id = wb_be32(d);
+    if (top_id != ID_LIST && top_id != ID_CAT) return -1;
+    ULONG top_sz = wb_be32(d + 4);
+    if (top_sz < 4) return -1;
+    ULONG end = 8 + top_sz; if (end > len) end = len;
+    out->iff_is_container = (top_id == ID_LIST) ? 1 : 2;
+
+    iff_shared_props_t prop_ilbm, prop_8svx;
+    wb_memset(&prop_ilbm, 0, sizeof(prop_ilbm));
+    wb_memset(&prop_8svx, 0, sizeof(prop_8svx));
+
+    ULONG used = 0;
+    ULONG p = 12;
+    while (p + 8 <= end) {
+        ULONG cid = wb_be32(d + p), csz = wb_be32(d + p + 4);
+        if (p + 8 + csz > end) break;
+        if (cid == ID_PROP && top_id == ID_LIST && csz >= 4) {
+            ULONG ptype = wb_be32(d + p + 8);
+            if (ptype == ID_ILBM || ptype == ID_ACBM) collect_iff_prop(d + p + 12, csz - 4, &prop_ilbm);
+            else if (ptype == ID_8SVX) collect_iff_prop(d + p + 12, csz - 4, &prop_8svx);
+        } else if (cid == ID_FORM && csz >= 4) {
+            ULONG ftype = wb_be32(d + p + 8);
+            if (ftype == ID_ILBM) {
+                ULONG w = 0, h = 0, *px = NULL;
+                if (decode_ilbm_form_ex(d + p + 12, csz - 4, &prop_ilbm, out, &w, &h, &px) == 0) {
+                    dt_push_video_frame(out, px, w, h, &used);
+                }
+            } else if (ftype == ID_8SVX && !out->pcm_samples) {
+                (void)dt_decode_8svx_ex(d + p, 8 + csz, &prop_8svx, out);
+            } else if (ftype == ID_ANIM && out->anim_count == 0) {
+                (void)dt_decode_anim(d + p, 8 + csz, out);
+            } else if (ftype == ID_FTXT && !out->text_buf) {
+                (void)dt_decode_ftxt(d + p, 8 + csz, out);
+            } else if (ftype == ID_SMUS && !out->text_buf) {
+                (void)dt_decode_smus_dr2d(d + p, 8 + csz, out);
+            } else if (ftype == ID_HEAD && !out->text_buf) {
+                (void)dt_decode_head(d + p, 8 + csz, out);
+            } else if (ftype == ID_WORD && !out->text_buf) {
+                (void)dt_decode_word(d + p, 8 + csz, out);
+            }
+        } else if ((cid == ID_LIST || cid == ID_CAT) && csz >= 4 && !out->pic_argb && !out->pcm_samples && !out->text_buf) {
+            (void)dt_decode_iff_container(d + p, 8 + csz, name, out);
+        }
+        p += 8 + csz + (csz & 1);
+    }
+
+    if (out->anim_count > 1) {
+        out->dt_GroupID = GID_ANIMATION;
+        out->anim_fps = out->anim_fps ? out->anim_fps : 4;
+        return 0;
+    }
+    if (out->anim_count == 1) {
+        out->dt_GroupID = GID_PICTURE;
+        return 0;
+    }
+    if (out->pcm_samples || out->text_buf || out->pic_argb) return 0;
+    return -1;
 }
 
 /* ==================== 10. PDF 1.4 Document / Graphics Decoder ==================== */
@@ -2470,6 +3061,64 @@ struct DataType *ObtainDataTypeA(ULONG type, APTR handle, const struct TagItem *
     if (ext_is(nm, ".cpio")) return &g_dts[110];
     if (ext_is(nm, ".zst") || ext_is(nm, ".zstd") || ext_is(nm, ".lz4") || ext_is(nm, ".lzma")) return &g_dts[111];
     if (ext_is(nm, ".desktop") || ext_is(nm, ".service") || ext_is(nm, ".diff") || ext_is(nm, ".patch") || ext_is(nm, ".sh") || ext_is(nm, ".1")) return &g_dts[112];
+    /* EA IFF-85 Addenda (113..115) */
+    if (ext_is(nm, ".head")) return &g_dts[113];
+    if (ext_is(nm, ".word") || ext_is(nm, ".pw")) return &g_dts[114];
+    if (ext_is(nm, ".prefs") || ext_is(nm, ".pref")) return &g_dts[115];
+    /* Aminet util/dtype Expansion v47.5 (117..170) */
+    if (ext_is(nm, ".fax") || ext_is(nm, ".faxx")) return &g_dts[117];
+    if (ext_is(nm, ".deep") || ext_is(nm, ".tvpp")) return &g_dts[118];
+    if (ext_is(nm, ".rgfx")) return &g_dts[119];
+    if (ext_is(nm, ".rgbn") || ext_is(nm, ".rgb8")) return &g_dts[120];
+    if (ext_is(nm, ".yuvn") || ext_is(nm, ".yuv")) return &g_dts[121];
+    if (ext_is(nm, ".nail")) return &g_dts[122];
+    if (ext_is(nm, ".lbm") || ext_is(nm, ".iffpbm")) return &g_dts[123];
+    if (ext_is(nm, ".reko") || ext_is(nm, ".rkp")) return &g_dts[124];
+    if (ext_is(nm, ".psd")) return &g_dts[125];
+    if (ext_is(nm, ".dds")) return &g_dts[126];
+    if (ext_is(nm, ".ras") || ext_is(nm, ".sun") || ext_is(nm, ".im8")) return &g_dts[127];
+    if (ext_is(nm, ".sgi") || ext_is(nm, ".rgb") || ext_is(nm, ".bw")) return &g_dts[128];
+    if (ext_is(nm, ".qrt") || ext_is(nm, ".dis")) return &g_dts[129];
+    if (ext_is(nm, ".msp")) return &g_dts[130];
+    if (ext_is(nm, ".wbmp")) return &g_dts[131];
+    if (ext_is(nm, ".scr")) return &g_dts[132];
+    if (ext_is(nm, ".spr") || ext_is(nm, ".ff9")) return &g_dts[133];
+    if (ext_is(nm, ".ql") || ext_is(nm, ".pic4") || ext_is(nm, ".pic8")) return &g_dts[134];
+    if (ext_is(nm, ".imgv")) return &g_dts[135];
+    if (ext_is(nm, ".pcd")) return &g_dts[136];
+    if (ext_is(nm, ".jp2") || ext_is(nm, ".j2k") || ext_is(nm, ".jpc")) return &g_dts[137];
+    if (ext_is(nm, ".avif") || ext_is(nm, ".avis")) return &g_dts[138];
+    if (ext_is(nm, ".heic") || ext_is(nm, ".heif")) return &g_dts[139];
+    if (ext_is(nm, ".jxl")) return &g_dts[140];
+    if (ext_is(nm, ".cr2")) return &g_dts[141];
+    if (ext_is(nm, ".wpg")) return &g_dts[142];
+    if (ext_is(nm, ".bescr") || ext_is(nm, ".be")) return &g_dts[143];
+    if (ext_is(nm, ".dxf")) return &g_dts[144];
+    if (ext_is(nm, ".fig")) return &g_dts[145];
+    if (ext_is(nm, ".amf") || ext_is(nm, ".cgm")) return &g_dts[146];
+    if (ext_is(nm, ".ps") || ext_is(nm, ".eps")) return &g_dts[147];
+    if (ext_is(nm, ".vtx") || ext_is(nm, ".ep1") || ext_is(nm, ".tti")) return &g_dts[148];
+    if (ext_is(nm, ".qoa")) return &g_dts[149];
+    if (ext_is(nm, ".wv")) return &g_dts[150];
+    if (ext_is(nm, ".amr") || ext_is(nm, ".awb")) return &g_dts[151];
+    if (ext_is(nm, ".aac")) return &g_dts[152];
+    if (ext_is(nm, ".bonk")) return &g_dts[153];
+    if (ext_is(nm, ".aud")) return &g_dts[154];
+    if (ext_is(nm, ".smp")) return &g_dts[155];
+    if (ext_is(nm, ".w01") || ext_is(nm, ".txw")) return &g_dts[156];
+    if (ext_is(nm, ".hsn")) return &g_dts[157];
+    if (ext_is(nm, ".sndr") || ext_is(nm, ".msnd")) return &g_dts[158];
+    if (ext_is(nm, ".rsnd")) return &g_dts[159];
+    if (ext_is(nm, ".cdxl") || ext_is(nm, ".xl")) return &g_dts[160];
+    if (ext_is(nm, ".film")) return &g_dts[161];
+    if (ext_is(nm, ".mng") || ext_is(nm, ".jng")) return &g_dts[162];
+    if (ext_is(nm, ".dfa")) return &g_dts[163];
+    if (ext_is(nm, ".dat") || ext_is(nm, ".rom") || ext_is(nm, ".rawbin")) return &g_dts[164];
+    if (ext_is(nm, ".pdb") || ext_is(nm, ".ws") || ext_is(nm, ".sam") || ext_is(nm, ".psi") || ext_is(nm, ".mcw")) return &g_dts[166];
+    if (ext_is(nm, ".lzx")) return &g_dts[167];
+    if (ext_is(nm, ".catalog") || ext_is(nm, ".ctlg")) return &g_dts[168];
+    if (ext_is(nm, ".ttf") || ext_is(nm, ".otf")) return &g_dts[169];
+    if (ext_is(nm, ".rexx") || ext_is(nm, ".rx") || ext_is(nm, ".dos")) return &g_dts[170];
     return &g_dts[4];
 }
 void ReleaseDataType(struct DataType *dt) { (void)dt; }
@@ -2603,6 +3252,24 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         if ((fid == MAKE_ID('S','M','U','S') || fid == MAKE_ID('D','R','2','D')) && dt_decode_smus_dr2d(buf, len, o) == 0) {
             dt_finish(o, "smus", MAKE_ID('S','M','U','S')); return o;
         }
+        if (fid == ID_HEAD && dt_decode_head(buf, len, o) == 0) { dt_finish(o, "head", ID_HEAD); return o; }
+        if (fid == ID_WORD && dt_decode_word(buf, len, o) == 0) { dt_finish(o, "word", ID_WORD); return o; }
+        if (fid == ID_PREF && dt_decode_pref(buf, len, o) == 0) { dt_finish(o, "pref", ID_PREF); return o; }
+        if (fid == MAKE_ID('F','A','X','X') && dt_decode_faxx(buf, len, o) == 0) { dt_finish(o, "faxx", fid); return o; }
+        if (fid == MAKE_ID('D','E','E','P') && dt_decode_deep(buf, len, o) == 0) { dt_finish(o, "deep", fid); return o; }
+        if (fid == MAKE_ID('R','G','F','X') && dt_decode_rgfx(buf, len, o) == 0) { dt_finish(o, "rgfx", fid); return o; }
+        if ((fid == MAKE_ID('R','G','B','N') || fid == MAKE_ID('R','G','B','8')) && dt_decode_rgbx(buf, len, o) == 0) { dt_finish(o, "rgbx", MAKE_ID('R','G','B','8')); return o; }
+        if (fid == MAKE_ID('Y','U','V','N') && dt_decode_yuvn(buf, len, o) == 0) { dt_finish(o, "yuvn", fid); return o; }
+        if (fid == MAKE_ID('N','A','I','L') && dt_decode_nail(buf, len, o) == 0) { dt_finish(o, "nail", fid); return o; }
+        if (fid == MAKE_ID('P','B','M',' ') && dt_decode_iffpbm(buf, len, o) == 0) { dt_finish(o, "iffpbm", fid); return o; }
+        if (fid == MAKE_ID('R','S','N','D') && dt_decode_rsnd(buf, len, o) == 0) { dt_finish(o, "rsnd", fid); return o; }
+        if (fid == MAKE_ID('F','I','L','M') && dt_decode_film(buf, len, o) == 0) { dt_finish(o, "film", fid); return o; }
+        if (fid == MAKE_ID('C','T','L','G') && dt_decode_catalog(buf, len, o) == 0) { dt_finish(o, "catalog", fid); return o; }
+    }
+    if (len >= 12 && (wb_be32(buf) == ID_LIST || wb_be32(buf) == ID_CAT)) {
+        if (dt_decode_iff_container(buf, len, name, o) == 0) {
+            dt_finish(o, "iff", wb_be32(buf)); return o;
+        }
     }
     if (len >= 8 && buf[0] == 137 && buf[1] == 'P' && buf[2] == 'N' && buf[3] == 'G') {
         if (dt_decode_png(buf, len, o) == 0) { dt_finish(o, "png", MAKE_ID('P','N','G',' ')); return o; }
@@ -2639,6 +3306,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         if (dt_decode_au(buf, len, o) == 0) { dt_finish(o, "au", MAKE_ID('A','U',' ',' ')); return o; }
     }
     if (len >= 12 && (wb_memcmp(buf + 4, "ftyp", 4) == 0 || wb_memcmp(buf + 4, "moov", 4) == 0)) {
+        if (len >= 16 && wb_memcmp(buf + 4, "ftyp", 4) == 0) {
+            if (dt_decode_avif(buf, len, o) == 0) { dt_finish(o, "avif", MAKE_ID('A','V','I','F')); return o; }
+            if (dt_decode_heic(buf, len, o) == 0) { dt_finish(o, "heic", MAKE_ID('H','E','I','C')); return o; }
+        }
         if (dt_decode_mp4(buf, len, o) == 0) { dt_finish(o, "mp4", MAKE_ID('M','P','4',' ')); return o; }
     }
     if (len >= 4 && buf[0] == 0x00 && buf[1] == 0x00 && buf[2] == 0x01 && (buf[3] == 0xBA || buf[3] == 0xB3)) {
@@ -2827,6 +3498,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
         dt_decode_voc(buf, len, o) == 0) {
         dt_finish(o, "voc", MAKE_ID('V','O','C',' ')); return o;
     }
+    if (len >= 16 && buf[0] == 0xFF && buf[1] == 'W' && buf[2] == 'P' && buf[3] == 'C' && buf[9] == 0x16U &&
+        dt_decode_wpg(buf, len, o) == 0) {
+        dt_finish(o, "wpg", MAKE_ID('W','P','G',' ')); return o;
+    }
     if (len >= 16 && ((buf[0] == 0xFF && buf[1] == 'W' && buf[2] == 'P' && buf[3] == 'C') || ext_is(name, ".dbf") || ext_is(name, ".wpd") || ext_is(name, ".wp")) &&
         dt_decode_dbf(buf, len, o) == 0) {
         dt_finish(o, "dbf", MAKE_ID('D','B','F',' ')); return o;
@@ -2835,6 +3510,10 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
                       wb_memcmp(buf, "IWAD", 4) == 0 || wb_memcmp(buf, "PWAD", 4) == 0) &&
         dt_decode_dos_arc(buf, len, o) == 0) {
         dt_finish(o, "dosarc", MAKE_ID('C','A','B',' ')); return o;
+    }
+    if (len >= 16 && buf[0] == 'I' && buf[1] == 'I' && buf[2] == 0x2A && buf[3] == 0x00 &&
+        wb_memcmp(buf + 8, "CR\x02\x00", 4) == 0 && dt_decode_cr2(buf, len, o) == 0) {
+        dt_finish(o, "cr2", MAKE_ID('C','R','2',' ')); return o;
     }
     if (len >= 8 && ((buf[0] == 'I' && buf[1] == 'I' && buf[2] == 0x2A && buf[3] == 0x00) ||
                      (buf[0] == 'M' && buf[1] == 'M' && buf[2] == 0x00 && buf[3] == 0x2A)) &&
@@ -3025,8 +3704,113 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
     if (ext_is(name, ".pet") || ext_is(name, ".seq") || ext_is(name, ".petscii")) {
         if (dt_decode_petscii(buf, len, o) == 0) { dt_finish(o, "petscii", MAKE_ID('P','E','T','S')); return o; }
     }
+
+    /* Aminet util/dtype v47.5 strong binary magics & extension-assisted decoders */
+    if (len >= 26 && (wb_memcmp(buf, "REKO", 4) == 0 || wb_memcmp(buf, "PCREKO", 6) == 0) &&
+        dt_decode_reko(buf, len, o) == 0) { dt_finish(o, "reko", MAKE_ID('R','E','K','O')); return o; }
+    if (len >= 26 && wb_memcmp(buf, "8BPS", 4) == 0 &&
+        dt_decode_psd(buf, len, o) == 0) { dt_finish(o, "psd", MAKE_ID('P','S','D',' ')); return o; }
+    if (len >= 128 && wb_memcmp(buf, "DDS ", 4) == 0 &&
+        dt_decode_dds(buf, len, o) == 0) { dt_finish(o, "dds", MAKE_ID('D','D','S',' ')); return o; }
+    if (len >= 32 && wb_be32(buf) == 0x59A66A95U &&
+        dt_decode_sunraster(buf, len, o) == 0) { dt_finish(o, "sunraster", MAKE_ID('S','U','N','R')); return o; }
+    if (len >= 512 && wb_be16(buf) == 0x01DAU &&
+        dt_decode_sgi(buf, len, o) == 0) { dt_finish(o, "sgi", MAKE_ID('S','G','I',' ')); return o; }
+    if (len >= 32 && (wb_memcmp(buf, "DanM", 4) == 0 || wb_memcmp(buf, "LinS", 4) == 0) &&
+        dt_decode_msp(buf, len, o) == 0) { dt_finish(o, "msp", MAKE_ID('M','S','P',' ')); return o; }
+    if (len >= 16 && ((len >= 12 && wb_memcmp(buf, "\x00\x00\x00\x0CjP  ", 8) == 0) ||
+                      (buf[0] == 0xFF && buf[1] == 0x4F && buf[2] == 0xFF && buf[3] == 0x51)) &&
+        dt_decode_jp2(buf, len, o) == 0) { dt_finish(o, "jp2", MAKE_ID('J','P','2',' ')); return o; }
+    if (len >= 8 && ((buf[0] == 0xFF && buf[1] == 0x0A && ext_is(name, ".jxl")) ||
+                     (len >= 12 && wb_memcmp(buf, "\x00\x00\x00\x0CJXL ", 8) == 0)) &&
+        dt_decode_jxl(buf, len, o) == 0) { dt_finish(o, "jxl", MAKE_ID('J','X','L',' ')); return o; }
+    if (len >= 16 && wb_memcmp(buf, "BeSc", 4) == 0 &&
+        dt_decode_bescreen(buf, len, o) == 0) { dt_finish(o, "bescreen", MAKE_ID('B','E','S','C')); return o; }
+    if (len >= 16 && wb_memcmp(buf, "qoaf", 4) == 0 &&
+        dt_decode_qoa(buf, len, o) == 0) { dt_finish(o, "qoa", MAKE_ID('Q','O','A',' ')); return o; }
+    if (len >= 32 && wb_memcmp(buf, "wvpk", 4) == 0 &&
+        dt_decode_wavpack(buf, len, o) == 0) { dt_finish(o, "wavpack", MAKE_ID('W','V','P','K')); return o; }
+    if (len >= 8 && (wb_memcmp(buf, "#!AMR\n", 6) == 0 || (len >= 9 && wb_memcmp(buf, "#!AMR-WB\n", 9) == 0)) &&
+        dt_decode_amr(buf, len, o) == 0) { dt_finish(o, "amr", MAKE_ID('A','M','R',' ')); return o; }
+    if (len >= 22 && buf[0] == 0 && wb_memcmp(buf + 1, "BONK", 4) == 0 &&
+        dt_decode_bonk(buf, len, o) == 0) { dt_finish(o, "bonk", MAKE_ID('B','O','N','K')); return o; }
+    if (len >= 116 && wb_memcmp(buf, "SOUND SAMPLE DATA ", 18) == 0 &&
+        dt_decode_smp(buf, len, o) == 0) { dt_finish(o, "smp", MAKE_ID('S','M','P',' ')); return o; }
+    if (len >= 35 && wb_memcmp(buf, "LM8953", 6) == 0 &&
+        dt_decode_tx16w(buf, len, o) == 0) { dt_finish(o, "tx16w", MAKE_ID('T','X','1','6')); return o; }
+    if (len >= 20 && wb_memcmp(buf, "HSND", 4) == 0 &&
+        dt_decode_hsn(buf, len, o) == 0) { dt_finish(o, "hsn", MAKE_ID('H','S','N','D')); return o; }
+    if (len >= 16 && (wb_memcmp(buf, "\x8AMNG\r\n\x1A\n", 8) == 0 || wb_memcmp(buf, "\x8BJNG\r\n\x1A\n", 8) == 0) &&
+        dt_decode_mng(buf, len, o) == 0) { dt_finish(o, "mng", MAKE_ID('M','N','G',' ')); return o; }
+    if (len >= 16 && wb_memcmp(buf, "DFIA", 4) == 0 &&
+        dt_decode_dfa(buf, len, o) == 0) { dt_finish(o, "dfa", MAKE_ID('D','F','A',' ')); return o; }
+    if (len >= 10 && wb_memcmp(buf, "LZX\0", 4) == 0 &&
+        dt_decode_lzx(buf, len, o) == 0) { dt_finish(o, "lzx", MAKE_ID('L','Z','X',' ')); return o; }
+    if (len >= 16 && (wb_memcmp(buf, "AMF ", 4) == 0 || wb_memcmp(buf, "BEGMF", 5) == 0) &&
+        dt_decode_amf(buf, len, o) == 0) { dt_finish(o, "amf", MAKE_ID('A','M','F',' ')); return o; }
+    if (len >= 10 && wb_memcmp(buf, "#FIG ", 5) == 0 &&
+        dt_decode_xfig(buf, len, o) == 0) { dt_finish(o, "xfig", MAKE_ID('X','F','I','G')); return o; }
+    if (len >= 10 && wb_memcmp(buf, "%!PS", 4) == 0 &&
+        dt_decode_postscript(buf, len, o) == 0) { dt_finish(o, "postscript", MAKE_ID('P','S',' ',' ')); return o; }
+    if (len >= 16 && (wb_be32(buf) == 0x00010000U || wb_be32(buf) == MAKE_ID('O','T','T','O') || wb_be32(buf) == MAKE_ID('t','r','u','e')) &&
+        (ext_is(name, ".ttf") || ext_is(name, ".otf") || (wb_be16(buf + 4) >= 4 && wb_be16(buf + 4) <= 64)) &&
+        dt_decode_ttf(buf, len, o) == 0) { dt_finish(o, "ttf", MAKE_ID('T','T','F',' ')); return o; }
+    if (ext_is(name, ".qrt") || ext_is(name, ".dis")) {
+        if (dt_decode_qrt(buf, len, o) == 0) { dt_finish(o, "qrt", MAKE_ID('Q','R','T',' ')); return o; }
+    }
+    if (ext_is(name, ".wbmp") && dt_decode_wbmp(buf, len, o) == 0) { dt_finish(o, "wbmp", MAKE_ID('W','B','M','P')); return o; }
+    if (ext_is(name, ".scr") && dt_decode_zxscr(buf, len, o) == 0) { dt_finish(o, "zxscr", MAKE_ID('Z','X','S','C')); return o; }
+    if ((ext_is(name, ".spr") || ext_is(name, ".ff9")) && dt_decode_riscossprite(buf, len, o) == 0) {
+        dt_finish(o, "riscossprite", MAKE_ID('R','O','S','P')); return o;
+    }
+    if ((ext_is(name, ".ql") || ext_is(name, ".pic4") || ext_is(name, ".pic8")) && dt_decode_ql(buf, len, name, o) == 0) {
+        dt_finish(o, "ql", MAKE_ID('Q','L','P','C')); return o;
+    }
+    if (len >= 96 && (wb_memcmp(buf + 60, "TEXtREAd", 8) == 0)) {
+        if (dt_decode_docdt(buf, len, name, o) == 0) { dt_finish(o, "docdt", MAKE_ID('D','O','C','D')); return o; }
+    }
+    if (ext_is(name, ".imgv") || (len >= 96 && (wb_memcmp(buf + 60, "View", 4) == 0 || wb_memcmp(buf + 60, "imgv", 4) == 0))) {
+        if (dt_decode_palmimg(buf, len, o) == 0) { dt_finish(o, "palmimg", MAKE_ID('P','L','M','I')); return o; }
+    }
+    if ((ext_is(name, ".pcd") || (len >= 2056 && wb_memcmp(buf + 2048, "PCD_IPI", 7) == 0)) &&
+        dt_decode_pcd(buf, len, o) == 0) { dt_finish(o, "pcd", MAKE_ID('P','C','D',' ')); return o; }
+    if (ext_is(name, ".dxf") && dt_decode_dxf(buf, len, o) == 0) { dt_finish(o, "dxf", MAKE_ID('D','X','F',' ')); return o; }
+    if ((ext_is(name, ".vtx") || ext_is(name, ".ep1") || ext_is(name, ".tti")) && dt_decode_vtx(buf, len, o) == 0) {
+        dt_finish(o, "vtx", MAKE_ID('V','T','X',' ')); return o;
+    }
+    if ((ext_is(name, ".aac") || (len >= 7 && buf[0] == 0xFF && (buf[1] & 0xF6U) == 0xF0U)) &&
+        dt_decode_aac(buf, len, o) == 0) { dt_finish(o, "aac", MAKE_ID('A','A','C',' ')); return o; }
+    if (ext_is(name, ".aud") && dt_decode_aud(buf, len, o) == 0) { dt_finish(o, "aud", MAKE_ID('A','U','D',' ')); return o; }
+    if ((ext_is(name, ".sndr") || ext_is(name, ".msnd")) && dt_decode_macsnd(buf, len, o) == 0) {
+        dt_finish(o, "macsnd", MAKE_ID('M','S','N','D')); return o;
+    }
+    if ((ext_is(name, ".cdxl") || ext_is(name, ".xl")) && dt_decode_cdxl(buf, len, o) == 0) {
+        dt_finish(o, "cdxl", MAKE_ID('C','D','X','L')); return o;
+    }
+    if ((ext_is(name, ".ws") || ext_is(name, ".sam") || ext_is(name, ".psi") || ext_is(name, ".mcw")) &&
+        dt_decode_docdt(buf, len, name, o) == 0) { dt_finish(o, "docdt", MAKE_ID('D','O','C','D')); return o; }
+    if ((ext_is(name, ".rexx") || ext_is(name, ".rx") || ext_is(name, ".dos")) &&
+        dt_decode_script(buf, len, name, o) == 0) { dt_finish(o, "script", MAKE_ID('S','C','R','P')); return o; }
     if (dt_decode_linux_doc(buf, len, name, o) == 0) {
         dt_finish(o, "linuxdoc", MAKE_ID('L','D','O','C')); return o;
+    }
+    if (ext_is(name, ".dat") || ext_is(name, ".rom") || ext_is(name, ".rawbin")) {
+        if (dt_decode_binary(buf, len, name, o) == 0) { dt_finish(o, "binary", MAKE_ID('B','I','N',' ')); return o; }
+    }
+    {
+        /* Detect non-ASCII binary payloads for ABinaryDT fallback */
+        ULONG scan = (len < 512U) ? len : 512U;
+        ULONG ctrl = 0;
+        BOOL has_nul = FALSE;
+        for (ULONG i = 0; i < scan; i++) {
+            UBYTE b = buf[i];
+            if (b == 0) { has_nul = TRUE; break; }
+            if (b < 32 && b != '\t' && b != '\r' && b != '\n' && b != 0x0C && b != 0x1B) ctrl++;
+        }
+        if ((has_nul || (scan > 0 && ctrl * 100U > scan * 15U)) && !ext_is(name, ".txt") && !ext_is(name, ".guide") &&
+            dt_decode_binary(buf, len, name, o) == 0) {
+            dt_finish(o, "binary", MAKE_ID('B','I','N',' ')); return o;
+        }
     }
 
     /* Fallback: Text / AmigaGuide */
@@ -3045,10 +3829,34 @@ dt_object_t *dt_open_memory(const char *name, const UBYTE *buf, ULONG len) {
 }
 
 dt_object_t *NewDTObjectA(const char *name, const struct TagItem *attrs) {
-    (void)attrs;
+    ULONG src_type = DTST_FILE;
+    const UBYTE *mem_ptr = NULL;
+    ULONG mem_len = 0;
+    if (attrs) {
+        struct TagItem *p = (struct TagItem *)attrs, *ti;
+        while ((ti = NextTagItem(&p)) != NULL) {
+            if (ti->ti_Tag == DTA_SourceType) src_type = (ULONG)ti->ti_Data;
+            else if (ti->ti_Tag == DTA_MemoryPtr) mem_ptr = (const UBYTE *)(uintptr_t)ti->ti_Data;
+            else if (ti->ti_Tag == DTA_MemoryLen) mem_len = (ULONG)ti->ti_Data;
+        }
+    }
+    if (src_type == DTST_MEMORY && mem_ptr && mem_len > 0) {
+        return dt_open_memory(name ? name : "memory.dat", mem_ptr, mem_len);
+    }
     if (!name) return NULL;
     UBYTE *buf = NULL; ULONG len = 0;
-    if (wb_file_read_all(name, &buf, &len) != 0) return NULL;
+    if (wb_file_read_all(name, &buf, &len) != 0) {
+        dt_object_t *dobj = (dt_object_t *)wb_zalloc(sizeof(dt_object_t));
+        if (dobj) {
+            wb_strncpy(dobj->dt_Name, name, sizeof(dobj->dt_Name) - 1);
+            if (dt_decode_directory(name, dobj) == 0) {
+                dt_finish(dobj, "directory", MAKE_ID('D','I','R',' '));
+                return dobj;
+            }
+            wb_free(dobj);
+        }
+        return NULL;
+    }
     if (ext_is(name, ".cue")) {
         char bin_rel[128];
         if (dt_parse_cue_bin_name((const char *)buf, len, bin_rel, sizeof(bin_rel)) == 0) {
@@ -3099,16 +3907,28 @@ ULONG GetDTAttrsA(dt_object_t *o, struct TagItem *attrs) {
     struct TagItem *p = attrs, *ti;
     while ((ti = NextTagItem(&p)) != NULL) {
         if (ti->ti_Tag == DTA_GroupID && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->dt_GroupID; n++; }
+        else if (ti->ti_Tag == PDTA_BitMapHeader && ti->ti_Data) { *(struct BitMapHeader **)(uintptr_t)ti->ti_Data = o->iff_has_bmhd ? &o->iff_bmhd : NULL; n++; }
+        else if (ti->ti_Tag == PDTA_ARGB32 && ti->ti_Data) { *(ULONG **)(uintptr_t)ti->ti_Data = o->pic_argb; n++; }
+        else if (ti->ti_Tag == PDTA_Width && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pic_w; n++; }
+        else if (ti->ti_Tag == PDTA_Height && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pic_h; n++; }
         else if (ti->ti_Tag == TDTA_Buffer && ti->ti_Data) { *(char **)(uintptr_t)ti->ti_Data = o->text_buf; n++; }
         else if (ti->ti_Tag == TDTA_BufferLen && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->text_len; n++; }
         else if (ti->ti_Tag == SDTA_Sample && ti->ti_Data) { *(UBYTE **)(uintptr_t)ti->ti_Data = o->pcm_samples; n++; }
         else if (ti->ti_Tag == SDTA_SampleLength && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pcm_len; n++; }
         else if (ti->ti_Tag == SDTA_SamplesPerSec && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pcm_rate; n++; }
+        else if (ti->ti_Tag == SDTA_PCM16 && ti->ti_Data) { *(int16_t **)(uintptr_t)ti->ti_Data = o->pcm16; n++; }
+        else if (ti->ti_Tag == SDTA_PCM16Frames && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->pcm16_frames; n++; }
+        else if (ti->ti_Tag == SDTA_PCM16Channels && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->pcm16_ch; n++; }
         else if (ti->ti_Tag == ADTA_Frames && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->anim_count; n++; }
         else if (ti->ti_Tag == ADTA_FramesPerSecond && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->anim_fps; n++; }
+        else if (ti->ti_Tag == ADTA_FrameArray && ti->ti_Data) { *(dt_frame_t **)(uintptr_t)ti->ti_Data = o->anim_frames; n++; }
         else if (ti->ti_Tag == MDTA_Width && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->orig_w ? o->orig_w : o->pic_w; n++; }
         else if (ti->ti_Tag == MDTA_Height && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->orig_h ? o->orig_h : o->pic_h; n++; }
         else if (ti->ti_Tag == MDTA_FPS && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->anim_fps; n++; }
+        else if (ti->ti_Tag == MDTA_VideoFrames && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->anim_count; n++; }
+        else if (ti->ti_Tag == MDTA_DurationMs && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = o->duration_ms; n++; }
+        else if (ti->ti_Tag == MDTA_VideoCodec && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->video_codec; n++; }
+        else if (ti->ti_Tag == MDTA_AudioCodec && ti->ti_Data) { *(const char **)(uintptr_t)ti->ti_Data = o->audio_codec; n++; }
         else if (ti->ti_Tag == MDTA_MidiFormat && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_format; n++; }
         else if (ti->ti_Tag == MDTA_MidiTracks && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_tracks; n++; }
         else if (ti->ti_Tag == MDTA_MidiBPM && ti->ti_Data) { *(ULONG *)(uintptr_t)ti->ti_Data = (ULONG)o->midi_bpm; n++; }

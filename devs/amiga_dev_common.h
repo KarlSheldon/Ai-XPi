@@ -75,8 +75,38 @@ typedef int32_t  BOOL;
 #define SerErr_InvParam      5
 
 #define NSCMD_DEVICEQUERY  0x4000U
-#define NSDEVTYPE_SERIAL   11U
-#define NSDEVTYPE_PARALLEL 12U
+#define NSDEVTYPE_UNKNOWN   0U
+#define NSDEVTYPE_AUDIO     1U
+#define NSDEVTYPE_CONSOLE   3U
+#define NSDEVTYPE_INPUT     4U
+#define NSDEVTYPE_TRACKDISK 5U
+#define NSDEVTYPE_SANA2     7U
+#define NSDEVTYPE_PRINTER   10U
+#define NSDEVTYPE_SERIAL    11U
+#define NSDEVTYPE_PARALLEL  12U
+#define NSDEVTYPE_USB       14U
+
+/* Trackdisk / TD64 / NSD64 / SCSI-Direct command constants */
+#define TD_MOTOR            9U
+#define TD_SEEK             10U
+#define TD_FORMAT           11U
+#define TD_REMOVE           12U
+#define TD_CHANGENUM        13U
+#define TD_CHANGESTATE      14U
+#define TD_PROTSTATUS       15U
+#define TD_GETDRIVETYPE     18U
+#define TD_GETNUMTRACKS     19U
+#define TD_GETGEOMETRY      22U
+#define TD_EJECT            23U
+#define TD_READ64           24U
+#define TD_WRITE64          25U
+#define TD_SEEK64           26U
+#define TD_FORMAT64         27U
+#define HD_SCSICMD          28U
+#define NSCMD_TD_READ64     0xC000U
+#define NSCMD_TD_WRITE64    0xC001U
+#define NSCMD_TD_SEEK64     0xC002U
+#define NSCMD_TD_FORMAT64   0xC003U
 
 /* Custom redirection control commands shared by usbparallel / usbserial / netserial */
 #define REDIRCMD_GETINFO   0x8001U /* io_Data=buf, io_Length=max -> io_Actual=len */
@@ -112,7 +142,12 @@ typedef int32_t  BOOL;
 #define DEV_PV_USBSER_UNIT      0x30U
 #define DEV_PV_USBSER_MAGIC_VAL 0x55534552U
 
-#define DEV_MODE_OLDFILE 1005L
+#define DEV_MODE_READWRITE   1004L
+#define DEV_MODE_OLDFILE     1005L
+#define DEV_MODE_NEWFILE     1006L
+#define DEV_OFFSET_BEGINNING (-1L)
+#define DEV_OFFSET_CURRENT   0L
+#define DEV_OFFSET_END       1L
 
 static inline ULONG dev_mmio_r32(ULONG addr) {
     return *(volatile ULONG *)(uintptr_t)addr;
@@ -346,6 +381,42 @@ static inline void dev_exec_ReplyMsg(struct Library *sys, struct Message *msg) {
     r.a[1] = (ULONG)(uintptr_t)msg;
     (void)__amiga_lvo_call(sys, -378, &r);
 }
+static inline APTR dev_exec_AllocMem(struct Library *sys, ULONG size, ULONG flags) {
+    if (!sys || !size) return NULL;
+    dev_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[0] = size;
+    r.d[1] = flags;
+    return (APTR)(uintptr_t)__amiga_lvo_call(sys, -198, &r);
+}
+static inline void dev_exec_FreeMem(struct Library *sys, APTR ptr, ULONG size) {
+    if (!sys || !ptr || !size) return;
+    dev_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[1] = (ULONG)(uintptr_t)ptr;
+    r.d[0] = size;
+    (void)__amiga_lvo_call(sys, -210, &r);
+}
+static inline LONG dev_exec_OpenDevice(struct Library *sys, const char *name, ULONG unit,
+                                       struct IORequest *ior, ULONG flags) {
+    if (!sys || !name || !ior) return IOERR_OPENFAIL;
+    dev_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[0] = (ULONG)(uintptr_t)name;
+    r.d[0] = unit;
+    r.a[1] = (ULONG)(uintptr_t)ior;
+    r.d[1] = flags;
+    return (LONG)__amiga_lvo_call(sys, -444, &r);
+}
+static inline void dev_exec_CloseDevice(struct Library *sys, struct IORequest *ior) {
+    if (!sys || !ior) return;
+    dev_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[1] = (ULONG)(uintptr_t)ior;
+    (void)__amiga_lvo_call(sys, -450, &r);
+}
+static inline LONG dev_exec_DoIO(struct Library *sys, struct IORequest *ior) {
+    if (!sys || !ior) return IOERR_OPENFAIL;
+    dev_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[1] = (ULONG)(uintptr_t)ior;
+    return (LONG)__amiga_lvo_call(sys, -456, &r);
+}
 
 /* DOS LVO wrappers */
 static inline BPTR dev_dos_Open(struct Library *dos, const char *name, LONG mode) {
@@ -365,6 +436,20 @@ static inline LONG dev_dos_Read(struct Library *dos, BPTR fh, APTR buf, LONG len
     r.d[2] = (ULONG)(uintptr_t)buf;
     r.d[3] = (ULONG)len;
     return (LONG)__amiga_lvo_call(dos, -42, &r);
+}
+static inline LONG dev_dos_Write(struct Library *dos, BPTR fh, const void *buf, LONG len) {
+    dev_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[1] = fh;
+    r.d[2] = (ULONG)(uintptr_t)buf;
+    r.d[3] = (ULONG)len;
+    return (LONG)__amiga_lvo_call(dos, -48, &r);
+}
+static inline LONG dev_dos_Seek(struct Library *dos, BPTR fh, LONG pos, LONG mode) {
+    dev_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[1] = fh;
+    r.d[2] = (ULONG)pos;
+    r.d[3] = (ULONG)mode;
+    return (LONG)__amiga_lvo_call(dos, -66, &r);
 }
 
 /* bsdsocket.library v4 LVO wrappers (verified against entry.S) */

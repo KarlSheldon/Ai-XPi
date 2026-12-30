@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Live MC68060 QEMU verification for Ai XBench 64 v0.7 Icon Sets Selector:
+Live MC68060 QEMU verification for AmI x64 v0.7 Icon Sets Selector:
   - ICONSET LIST (all 9 built-in clean-room sets)
   - ICONSET SHOW (default os32)
   - SYS:Prefs/IconSets live GUI selector screenshot

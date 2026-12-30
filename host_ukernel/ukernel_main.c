@@ -8,18 +8,18 @@ static void run_boot_banner(const BootInfo *bi) {
     fb_clear(0xFF0055AAU);
     fb_console_puts("================================================================\n");
 #if defined(__aarch64__)
-    fb_console_puts("  Ai XBench 64 v0.7 / Ai X Rom v.07 AArch64 Microkernel\n");
+    fb_console_puts("  AmI x64 v0.7 / AmI x64 Rom v.07 AArch64 Microkernel\n");
     fb_console_puts("  Ai-XPi Edition (Raspberry Pi 5 BCM2712 & QEMU virt)\n");
 #else
-    fb_console_puts("  Ai XBench 64 v0.7 / Ai X Rom v.07 x86_64 Microkernel\n");
+    fb_console_puts("  AmI x64 v0.7 / AmI x64 Rom v.07 x86_64 Microkernel\n");
 #endif
     fb_console_puts("================================================================\n");
 
     kprintf("\n================================================================\n");
 #if defined(__aarch64__)
-    kprintf("  Ai X Rom v.07 AArch64 Microkernel (Ai-XPi / MC68060 Platform)\n");
+    kprintf("  AmI x64 Rom v.07 AArch64 Microkernel (Ai-XPi / MC68060 Platform)\n");
 #else
-    kprintf("  Ai X Rom v.07 x86_64 Microkernel (MC68060 Platform)\n");
+    kprintf("  AmI x64 Rom v.07 x86_64 Microkernel (MC68060 Platform)\n");
 #endif
     kprintf("  Total usable RAM: %lu MiB | Framebuffer: %ux%u\n",
             bi->total_usable_bytes / (1024ULL * 1024ULL), bi->fb.width, bi->fb.height);
@@ -133,7 +133,7 @@ void ukernel_main(BootInfo *bi) {
 
     /* Hand off low-level system control to the clean-room MC68060 CPU/FPU/MMU emulator */
     kprintf("[UKERNEL] Handing system control to clean-room MC68060 CPU/FPU/MMU...\n");
-    fb_console_puts("[UKERNEL] Starting MC68060 CPU/FPU/MMU & Ai X Rom v.07...\n");
+    fb_console_puts("[UKERNEL] Starting MC68060 CPU/FPU/MMU & AmI x64 Rom v.07...\n");
     m68060_boot_and_run(bi);
 
     if (m68060_was_explicit_poweroff()) {

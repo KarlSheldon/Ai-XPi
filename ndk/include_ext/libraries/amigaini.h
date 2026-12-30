@@ -1,4 +1,4 @@
-/* Clean-room amigaini.h for Ai XBench 64 v0.7 (amigaini.library v6.0) */
+/* Clean-room amigaini.h for AmI x64 v0.7 (amigaini.library v6.0) */
 #ifndef LIBRARIES_AMIGAINI_H
 #define LIBRARIES_AMIGAINI_H
 #include <exec/types.h>

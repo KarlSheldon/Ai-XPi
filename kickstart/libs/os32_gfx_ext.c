@@ -632,6 +632,7 @@ extern BOOL CloseScreen(struct Screen *s);
 extern void ScreenDepth(struct Screen *scr, ULONG flags, APTR reserved);
 extern void ScreenPosition(struct Screen *scr, ULONG flags, LONG x1, LONG y1, LONG x2, LONG y2);
 extern struct Screen *intuition_get_wb_screen(void);
+extern void intuition_set_custom_screen_input_cb(intuition_scr_input_cb_t cb);
 #endif
 
 #define MAX_SCENE_SCREENS 16
@@ -657,9 +658,34 @@ typedef struct scene_bob_slot {
     ULONG *argb;
 } scene_bob_slot_t;
 
+typedef struct sc_scr_ev { ULONG type; LONG x, y; ULONG code, qual, w, h; } sc_scr_ev_t;
+#define SC_EV_CAP 32
+typedef struct sc_ev_ring { sc_scr_ev_t q[SC_EV_CAP]; int h, t, cnt; } sc_ev_ring_t;
+
 static struct Screen   *g_scene_screens[MAX_SCENE_SCREENS];
+static sc_ev_ring_t    *g_scene_evq[MAX_SCENE_SCREENS];
 #ifdef PFS3_FREESTANDING
 static char             g_scene_titles[MAX_SCENE_SCREENS][64];
+static BOOL             g_scene_cb_registered = FALSE;
+static BOOL scene_scr_input_cb(struct Screen *front_scr, ULONG ev_type, LONG x, LONG y, ULONG code, ULONG qual) {
+    if (!front_scr) return FALSE;
+    for (int i = 1; i < MAX_SCENE_SCREENS; i++) {
+        if (g_scene_screens[i] == front_scr && g_scene_evq[i]) {
+            sc_ev_ring_t *r = g_scene_evq[i];
+            if (r->cnt < SC_EV_CAP) {
+                sc_scr_ev_t *e = &r->q[r->t];
+                e->type = ev_type; e->x = x; e->y = y;
+                e->code = code; e->qual = qual;
+                e->w = (ULONG)front_scr->Width;
+                e->h = (ULONG)front_scr->Height;
+                r->t = (r->t + 1) % SC_EV_CAP;
+                r->cnt++;
+            }
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
 #endif
 static scene_bob_slot_t g_scene_bobs[MAX_SCENE_BOBS];
 static struct GelsInfo  g_scene_gi;
@@ -713,7 +739,7 @@ LONG gfx_scene_ctl(LONG subop, IPTR a1, IPTR a2, IPTR a3) {
             if (!g_scene_screens[i]) { slot = i; break; }
         }
         if (slot < 0) return -1;
-        wb_strncpy(g_scene_titles[slot], r->title[0] ? r->title : "Ai X Mixed Screen", 63);
+        wb_strncpy(g_scene_titles[slot], r->title[0] ? r->title : "AmI x64 Mixed Screen", 63);
         g_scene_titles[slot][63] = '\0';
         struct TagItem tags[9]; int t = 0;
         tags[t].ti_Tag = SA_Left;      tags[t].ti_Data = (IPTR)(LONG)r->left; t++;
@@ -727,6 +753,12 @@ LONG gfx_scene_ctl(LONG subop, IPTR a1, IPTR a2, IPTR a3) {
         tags[t].ti_Tag = TAG_DONE;     tags[t].ti_Data = 0;
         struct Screen *s = OpenScreenTagList(NULL, tags);
         if (!s) return -1;
+        if (!g_scene_cb_registered) {
+            intuition_set_custom_screen_input_cb(scene_scr_input_cb);
+            g_scene_cb_registered = TRUE;
+        }
+        if (g_scene_evq[slot]) wb_free(g_scene_evq[slot]);
+        g_scene_evq[slot] = (sc_ev_ring_t *)wb_zalloc(sizeof(sc_ev_ring_t));
         g_scene_screens[slot] = s;
         return (LONG)slot;
 #else
@@ -737,7 +769,10 @@ LONG gfx_scene_ctl(LONG subop, IPTR a1, IPTR a2, IPTR a3) {
 #ifdef PFS3_FREESTANDING
         LONG h = (LONG)a1;
         if (h <= 0 || h >= MAX_SCENE_SCREENS || !g_scene_screens[h]) return -1;
-        CloseScreen(g_scene_screens[h]); g_scene_screens[h] = NULL; return 0;
+        CloseScreen(g_scene_screens[h]);
+        g_scene_screens[h] = NULL;
+        if (g_scene_evq[h]) { wb_free(g_scene_evq[h]); g_scene_evq[h] = NULL; }
+        return 0;
 #else
         (void)a1; return -1;
 #endif
@@ -785,13 +820,16 @@ LONG gfx_scene_ctl(LONG subop, IPTR a1, IPTR a2, IPTR a3) {
         if (!bm) return -1;
         if (r->fmt == 0U && (bm->Flags & BMF_RTG_ARGB32) && bm->bm_ARGB) {
             const ULONG *src = (const ULONG *)(uintptr_t)r->src_ptr;
-            for (UWORD row = 0; row < r->h; row++) {
-                LONG dy = (LONG)r->y + (LONG)row;
-                if (dy < 0 || dy >= (LONG)bm->bm_Height) continue;
-                for (UWORD col = 0; col < r->w; col++) {
-                    LONG dx = (LONG)r->x + (LONG)col;
-                    if (dx >= 0 && dx < (LONG)bm->bm_Width)
-                        bm->bm_ARGB[(ULONG)dy * bm->bm_Stride + (ULONG)dx] = src[(ULONG)row * r->w + col];
+            LONG sx0 = 0, cw = (LONG)r->w, dx0 = (LONG)r->x;
+            if (dx0 < 0) { sx0 = -dx0; cw += dx0; dx0 = 0; }
+            if (dx0 + cw > (LONG)bm->bm_Width) cw = (LONG)bm->bm_Width - dx0;
+            if (cw > 0) {
+                for (UWORD row = 0; row < r->h; row++) {
+                    LONG dy = (LONG)r->y + (LONG)row;
+                    if (dy < 0 || dy >= (LONG)bm->bm_Height) continue;
+                    wb_memcpy(&bm->bm_ARGB[(ULONG)dy * bm->bm_Stride + (ULONG)dx0],
+                              &src[(ULONG)row * r->w + (ULONG)sx0],
+                              (size_t)cw * 4U);
                 }
             }
         } else if (r->fmt == 1U && !(bm->Flags & BMF_RTG_ARGB32) && bm->Planes[0]) {
@@ -838,6 +876,31 @@ LONG gfx_scene_ctl(LONG subop, IPTR a1, IPTR a2, IPTR a3) {
         return (LONG)n;
 #else
         (void)a1; (void)a2; return 0;
+#endif
+    }
+    case 7: { /* AMIGA_GFX_SCR_POLL_EVENT: a1=out_ev*, a2=handle */
+#ifdef PFS3_FREESTANDING
+        sc_scr_ev_t *out = (sc_scr_ev_t *)a1;
+        LONG h = (LONG)a2;
+        if (!out || h <= 0 || h >= MAX_SCENE_SCREENS || !g_scene_screens[h]) return -1;
+        sc_ev_ring_t *r = g_scene_evq[h];
+        if (!r || r->cnt == 0) return 0;
+        *out = r->q[r->h];
+        r->h = (r->h + 1) % SC_EV_CAP;
+        r->cnt--;
+        return 1;
+#else
+        (void)a1; (void)a2; return -1;
+#endif
+    }
+    case 8: { /* AMIGA_GFX_SCR_IS_FRONT: a1=handle */
+#ifdef PFS3_FREESTANDING
+        LONG h = (LONG)a1;
+        if (h <= 0 || h >= MAX_SCENE_SCREENS || !g_scene_screens[h]) return 0;
+        extern struct Screen *gfx_get_front_screen_ptr(void);
+        return (g_scene_screens[h] == gfx_get_front_screen_ptr()) ? 1 : 0;
+#else
+        (void)a1; return 0;
 #endif
     }
     case 20: { /* BOB_CREATE */

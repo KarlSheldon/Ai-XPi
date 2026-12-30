@@ -1,4 +1,4 @@
-; AiXAsm 1.0 Example 2: Pure Position-Independent Code (PIC / Zero Relocs)
+; AmI x64 Asm 1.0 Example 2: Pure Position-Independent Code (PIC / Zero Relocs)
         OPT     PIC
         INCLUDE "exec/exec_lib.i"
         INCLUDE "dos/dos_lib.i"

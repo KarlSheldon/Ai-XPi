@@ -768,7 +768,7 @@ int main(int argc, char **argv) {
     int do_info = 0, do_text = 0, do_toc = 0, cli_page = -1, hold_ms = 0;
 
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--version") == 0) { puts("AmigaPDF 2.0 (MC68060, Ai XBench 64 v0.7)"); return 0; }
+        if (strcmp(argv[i], "--version") == 0) { puts("AmigaPDF 2.0 (MC68060, AmI x64 v0.7)"); return 0; }
         else if (strcmp(argv[i], "--info") == 0) do_info = 1;
         else if (strcmp(argv[i], "--text") == 0) do_text = 1;
         else if (strcmp(argv[i], "--toc") == 0) do_toc = 1;
@@ -892,7 +892,7 @@ int main(int argc, char **argv) {
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Last Page");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Back");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Forward");
-    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Open AiXHelp");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Open AmI x64 Help");
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Shortcuts");
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "About AmigaPDF 2.0");
     ms.item_count = (uint32_t)k;

@@ -18,21 +18,34 @@
 #define DTA_SourceType (DT_Dummy + 1U)
 #define DTA_GroupID    (DT_Dummy + 3U)
 #define DTA_Name       (DT_Dummy + 4U)
+#define DTA_MemoryPtr  (DT_Dummy + 5U)
+#define DTA_MemoryLen  (DT_Dummy + 6U)
 #define DTST_FILE      2U
 #define DTST_MEMORY    5U
 
 #define PDTA_BitMapHeader (DT_Dummy + 201U)
 #define PDTA_BitMap       (DT_Dummy + 202U)
+#define PDTA_ARGB32       (DT_Dummy + 203U)
+#define PDTA_Width        (DT_Dummy + 204U)
+#define PDTA_Height       (DT_Dummy + 205U)
 #define TDTA_Buffer       (DT_Dummy + 301U)
 #define TDTA_BufferLen    (DT_Dummy + 302U)
 #define SDTA_Sample       (DT_Dummy + 401U)
 #define SDTA_SampleLength (DT_Dummy + 402U)
 #define SDTA_SamplesPerSec (DT_Dummy + 403U)
+#define SDTA_PCM16         (DT_Dummy + 404U)
+#define SDTA_PCM16Frames   (DT_Dummy + 405U)
+#define SDTA_PCM16Channels (DT_Dummy + 406U)
 #define ADTA_Frames          (DT_Dummy + 501U)
 #define ADTA_FramesPerSecond (DT_Dummy + 502U)
+#define ADTA_FrameArray      (DT_Dummy + 503U)
 #define MDTA_Width           (DT_Dummy + 601U)
 #define MDTA_Height          (DT_Dummy + 602U)
 #define MDTA_FPS             (DT_Dummy + 603U)
+#define MDTA_VideoFrames     (DT_Dummy + 604U)
+#define MDTA_DurationMs      (DT_Dummy + 605U)
+#define MDTA_VideoCodec      (DT_Dummy + 606U)
+#define MDTA_AudioCodec      (DT_Dummy + 607U)
 #define ARDTA_EntryCount     (DT_Dummy + 701U)
 #define ARDTA_Entries        (DT_Dummy + 702U)
 #define DIDTA_DiskFormat     (DT_Dummy + 801U)
@@ -141,6 +154,25 @@ typedef struct dt_object {
     UWORD           midi_tracks;
     UWORD           midi_bpm;
     ULONG           midi_events;
+    /* EA IFF 85 Header & Metadata (ILBM/8SVX/FTXT/SMUS/ANIM/ACBM/HEAD/WORD) */
+    struct BitMapHeader iff_bmhd;
+    BOOL            iff_has_bmhd;
+    ULONG           iff_camg;
+    WORD            iff_grab_x, iff_grab_y;
+    UWORD           iff_sprt;
+    struct CRange   iff_crng[8];
+    int             iff_crng_count;
+    char            iff_copyright[64];
+    char            iff_anno[96];
+    char            iff_fver[64];
+    ULONG           iff_chan;    /* 8SVX CHAN: 2=L, 4=R, 6=Stereo */
+    LONG            iff_pan;     /* 8SVX PAN: Fixed 16.16 */
+    LONG            iff_volume;  /* 8SVX VHDR volume Fixed 16.16 */
+    ULONG           iff_oneshot;
+    ULONG           iff_repeat;
+    UBYTE           iff_octaves;
+    UBYTE           iff_is_container; /* 1=LIST, 2=CAT */
+    UWORD           iff_pad;
 } dt_object_t;
 
 void datatypes_init(void);
@@ -259,6 +291,10 @@ int dt_decode_xpk         (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_hunk        (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_amigafont   (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_smus_dr2d   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_head        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_word        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_pref        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_iff_container(const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
 /* Atari (8) */
 int dt_decode_degas       (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_neo         (const UBYTE *data, ULONG len, dt_object_t *out);
@@ -317,5 +353,64 @@ int dt_decode_zstd_lz4    (const UBYTE *data, ULONG len, dt_object_t *out);
 int dt_decode_linux_doc   (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
 /* PC/UNIX archive extraction hook */
 int dt_pcunix_arc_extract (const UBYTE *d, ULONG len, const char *name_hint, const char *dest_dir, int *out_files);
+
+/* Clean-room Aminet util/dtype DataTypes v47.5 (kickstart/libs/dt_aminet_gfx.c) - 32 decoders */
+int dt_decode_faxx        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_deep        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_rgfx        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_rgbx        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_yuvn        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_nail        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_iffpbm      (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_reko        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_psd         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dds         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_sunraster   (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_sgi         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_qrt         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_msp         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_wbmp        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_zxscr       (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_riscossprite(const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ql          (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_palmimg     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_pcd         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_jp2         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_avif        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_heic        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_jxl         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_cr2         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_wpg         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_bescreen    (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dxf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_xfig        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_amf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_postscript  (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_vtx         (const UBYTE *data, ULONG len, dt_object_t *out);
+
+/* Clean-room Aminet util/dtype DataTypes v47.5 (kickstart/libs/dt_aminet_media.c) - 22 decoders */
+int dt_decode_qoa         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_wavpack     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_amr         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_aac         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_bonk        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_aud         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_smp         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_tx16w       (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_hsn         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_macsnd      (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_rsnd        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_cdxl        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_film        (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_mng         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_dfa         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_binary      (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_directory   (const char *path, dt_object_t *out);
+int dt_decode_docdt       (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_decode_lzx         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_catalog     (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_ttf         (const UBYTE *data, ULONG len, dt_object_t *out);
+int dt_decode_script      (const UBYTE *data, ULONG len, const char *name, dt_object_t *out);
+int dt_lzx_extract        (const UBYTE *d, ULONG len, const char *dest_dir, int *out_files);
 
 #endif

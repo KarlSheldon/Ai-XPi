@@ -45,6 +45,7 @@ void *ClassActBase = NULL;
 void *CyberGfxBase = NULL;
 void *AHIBase = NULL;
 void *ToolbarBase = NULL;
+void *RibbonBase = NULL;
 void *SocketBase = NULL;
 void *ReqToolsBase = NULL;
 void *XPKBase = NULL;
@@ -52,6 +53,10 @@ void *PowerPackerBase = NULL;
 void *OpenURLBase = NULL;
 void *IdentifyBase = NULL;
 void *GuiGfxBase = NULL;
+void *MiamiBase = NULL;
+void *GenesisBase = NULL;
+void *UserGroupBase = NULL;
+void *AmiSSLMasterBase = NULL;
 
 typedef struct auto_entry {
     void **base_ptr;
@@ -78,6 +83,7 @@ static const auto_entry_t g_auto_libs[] = {
     { &CyberGfxBase,    "cybergraphics.library",41 },
     { &AHIBase,         "ahi.device",           4  },
     { &ToolbarBase,     "toolbar.library",      47 },
+    { &RibbonBase,      "ribbon.library",       47 },
     { &SocketBase,      "bsdsocket.library",    4  },
     { &ReqToolsBase,    "reqtools.library",     38 },
     { &XPKBase,         "xpkmaster.library",    4  },
@@ -85,6 +91,10 @@ static const auto_entry_t g_auto_libs[] = {
     { &OpenURLBase,     "openurl.library",      1  },
     { &IdentifyBase,    "identify.library",     13 },
     { &GuiGfxBase,      "guigfx.library",       17 },
+    { &MiamiBase,       "miami.library",        1  },
+    { &GenesisBase,     "genesis.library",      1  },
+    { &UserGroupBase,   "usergroup.library",    1  },
+    { &AmiSSLMasterBase,"amisslmaster.library", 5  },
     { NULL, NULL, 0 }
 };
 

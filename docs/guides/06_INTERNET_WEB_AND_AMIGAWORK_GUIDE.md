@@ -1,6 +1,6 @@
-# Manual 06: Internet, Web, AmigaWork, AmigaPDF 2.0 & AiXHelp Guide
+# Manual 06: Internet, Web, AmigaWork, AmigaPDF 2.0 & AmI x64 Help Guide
 
-> **Ai XBench 64 v0.7 Documentation Suite** | **Manual 06 of 10** | **Apps:** `AmigaWeb 2.0`, `AminetSearch 1.0`, `AmiWork`, `AmigaFTP60`, `AmiTelnet`, `AmigaWebIRC`, `AmiJS`, `AmigaMarkdown`, `AmigaJSON`, `AmigaPDF 2.0`, `AiXHelp 1.0`, `GDRIVE:`
+> **AmI x64 v0.7 Documentation Suite** | **Manual 06 of 10** | **Apps:** `AmigaWeb 2.0`, `AminetSearch 1.0`, `AmiWork`, `AmigaFTP60`, `AmiTelnet`, `AmigaWebIRC`, `AmiJS`, `AmigaMarkdown`, `AmigaJSON`, `AmigaPDF 2.0`, `AmI x64 Help 1.0`, `GDRIVE:`
 
 ## 1. `AmigaWeb 2.0` — Modern Tabbed Web Browser
 
@@ -29,7 +29,7 @@
 
 ## 2. `AminetSearch 1.0` — GUI Package Browser
 
-`/usr/bin/aminetsearch` uses `toolbar.library` window-attached menus and a 7-button icon strip (`Search`, `Name/All`, `Readme`, `Download`, `Unpack`, `->IDE`, `Clear`) across all 17 Aminet sections. Downloads unpack into `<Downloads>/Aminet/<pkg>` and export straight to `AiXDev` via ARexx (`AIXDEV`).
+`/usr/bin/aminetsearch` uses `toolbar.library` window-attached menus and a 7-button icon strip (`Search`, `Name/All`, `Readme`, `Download`, `Unpack`, `->IDE`, `Clear`) across all 17 Aminet sections. Downloads unpack into `<Downloads>/Aminet/<pkg>` and export straight to `AmI x64 Dev` via ARexx (`AIXDEV`).
 
 ## 3. `AmigaWork` Productivity & Communications Suite
 
@@ -47,14 +47,14 @@
 
 `/usr/bin/amigapdf` is a complete **modern PDF 1.4 viewer** built with **`toolbar.library` v47.1** window-attached menus, a docked 12-icon toolbar, and zlib `/FlateDecode` decompression:
 
-- **Window-Attached Menus:** `File` (`Open`, `Recent`, `Export Text`, `Print`, `Properties`, `Quit`), `Edit` (`Find`, `Find Next/Prev`, `Copy Page Text`, `Toggle Bookmark`), `View` (`Zoom In/Out/100%/FitW/FitP`, `1-Up/2-Up Spread`, `Rotate 90 CW/CCW`, `Light/Sepia/Night`, `Sidebar`, `Page/Text/Raster`), `Navigate` (`First/Prev/Next/Last/Go to Page/Back/Forward`), `Help` (`AiXHelp`, `Shortcuts`, `About`).
+- **Window-Attached Menus:** `File` (`Open`, `Recent`, `Export Text`, `Print`, `Properties`, `Quit`), `Edit` (`Find`, `Find Next/Prev`, `Copy Page Text`, `Toggle Bookmark`), `View` (`Zoom In/Out/100%/FitW/FitP`, `1-Up/2-Up Spread`, `Rotate 90 CW/CCW`, `Light/Sepia/Night`, `Sidebar`, `Page/Text/Raster`), `Navigate` (`First/Prev/Next/Last/Go to Page/Back/Forward`), `Help` (`AmI x64 Help`, `Shortcuts`, `About`).
 - **Top Icon Toolbar:** `Open`, `Prev`, `Next`, `Zoom-`, `Zoom+`, `FitW`, `Rot90`, `2-Up`, `Side`, `Find`, `Night`, `Print`.
 - **4-Tab Collapsible Sidebar:** **Outline/TOC**, **Page Thumbnails**, **User Bookmarks** (`ENVARC:Sys/AmigaPDF.bmk`), and **Search Hits**.
 - **Reading Comfort:** Internal clickable `/Link` annotations with history stack, Light/Sepia/Night modes, automatic raster fallback for scanned PDFs, built-in File Picker, and Print Preview Requester (`amiga_wb_print_window()`).
 - **CLI Mode:** `--version`, `--info`, `--text`, `--page <n>`, `--toc`, `--search <query>`, `--export-txt <out>`, `--find <query>`, `--zoom <pct>`, `--two-up`, `--night`, `--rotate <deg>`, `--sidebar <tab>`, `--gui`, `--hold-ms <ms>`.
 - **ARexx Port (`AMIGAPDF.1`):** `OPEN`, `INFO`, `FILE`, `PAGES`, `PAGE`, `NEXT`, `PREV`, `FIRST`, `LAST`, `BACK`, `FORWARD`, `TOC`, `FIND`, `SEARCH`, `ZOOM`, `ROTATE`, `TWOPAGE`, `NIGHT`, `SIDEBAR`, `BOOKMARK`, `MODE`, `COPY`, `PRINT`, `SCROLL`, `VERSION`, `QUIT`, `HELP`.
 
-## 5. `AiXHelp 1.0` — PDF Documentation Center & Cross-Manual Search
+## 5. `AmI x64 Help 1.0` — PDF Documentation Center & Cross-Manual Search
 
 `/usr/bin/aixhelp` (`SYS:Tools/AiXHelp`, `Help` menu on Workbench bar) is the unified help browser indexing all **10 PDF manuals** in `SYS:Documentation/PDF/`:
 

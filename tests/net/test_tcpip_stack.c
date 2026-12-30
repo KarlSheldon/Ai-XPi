@@ -546,17 +546,128 @@ int main(void) {
         };
         CHECK(bsd_socket_base_tag_list(tags_set) == 0, "SocketBaseTagList returns 0");
         CHECK(bsd_errno() == 42 && my_errno == 42 && bsd_getdtablesize() == 64, "SocketBaseTagList SET errno & dtablesize");
-#if UINTPTR_MAX == 0xFFFFFFFFU
         uint32_t dtab = 0, eno = 0;
         uint32_t tags_get[6] = {
-            0x80000000U | (15U << 1), (uint32_t)(uintptr_t)&dtab,
-            0x80000000U | (6U << 1),  (uint32_t)(uintptr_t)&eno,
+            0x80000000U | (8U << 1), dtab, /* SBTM_GETVAL(SBTC_DTABLESIZE) */
+            0x80000000U | (6U << 1), eno,  /* SBTM_GETVAL(SBTC_ERRNO) */
             0U, 0U
         };
-        CHECK(bsd_socket_base_tag_list(tags_get) == 0 && dtab == 64U && eno == 42U, "SocketBaseTagList GET dtablesize & errno");
-#endif
+        CHECK(bsd_socket_base_tag_list(tags_get) == 0 && tags_get[1] == 64U && tags_get[3] == 42U,
+              "SocketBaseTagList SBTM_GETVAL dtablesize=8 & errno=6");
         bsd_set_errno_ptr(NULL, 0);
         bsd_close_socket(sc); bsd_close_socket(s2); bsd_close_socket(s1);
+    }
+
+    /* 12. Roadshow v4 / AmiTCP 4.3 / MiamiDX extensions */
+    {
+        /* Address helpers */
+        uint32_t ip = bsd_inet_makeaddr(10U, 0x00020FU);
+        CHECK(ip == 0x0A00020FU, "Inet_MakeAddr(10, 0x00020F)");
+        CHECK(bsd_inet_netof(ip) == 10U, "Inet_NetOf");
+        CHECK(bsd_inet_lnaof(ip) == 0x00020FU, "Inet_LnaOf");
+        CHECK(bsd_inet_network("10.0.2") == 0x000A0002U, "inet_network");
+        uint32_t aton_out = 0;
+        CHECK(bsd_inet_aton("192.168.1.5", &aton_out) == 1, "inet_aton");
+        uint8_t ip4[4] = {0};
+        CHECK(bsd_inet_pton(K68_AF_INET, "10.0.2.15", ip4) == 1 && ip4[0] == 10 && ip4[3] == 15, "inet_pton IPv4");
+        char nbuf[64] = {0};
+        CHECK(bsd_inet_ntop(K68_AF_INET, ip4, nbuf, sizeof(nbuf)) != 0 && strcmp(nbuf, "10.0.2.15") == 0, "inet_ntop IPv4");
+        uint8_t ip6[16] = {0};
+        CHECK(bsd_inet_pton(10, "::1", ip6) == 1 && ip6[15] == 1, "inet_pton IPv6 ::1");
+        CHECK(bsd_in_local_addr(0x7F000001U) == 1 && bsd_in_local_addr(0x0A000205U) == 1, "In_LocalAddr");
+        CHECK(bsd_in_can_forward(0x08080808U) == 1 && bsd_in_can_forward(0x7F000001U) == 0, "In_CanForward");
+
+        /* Service / proto / net DB lookups & iterators */
+        const uint8_t *sv = (const uint8_t *)(uintptr_t)bsd_getservbyname("https", "tcp");
+        CHECK(sv != NULL, "getservbyname(https, tcp)");
+        CHECK(bsd_getservbyport(80, "tcp") != 0, "getservbyport(80, tcp)");
+        bsd_setservent(0);
+        CHECK(bsd_getservent() != 0, "getservent");
+        bsd_endservent();
+        CHECK(bsd_getprotobyname("tcp") != 0 && bsd_getprotobynumber(17) != 0, "getprotobyname/bynumber");
+        bsd_setprotoent(0);
+        CHECK(bsd_getprotoent() != 0, "getprotoent");
+        bsd_endprotoent();
+        CHECK(bsd_getnetbyname("loopback") != 0 && bsd_getnetbyaddr(0x7F000000U, K68_AF_INET) != 0, "getnetbyname/byaddr");
+        bsd_setnetent(0);
+        CHECK(bsd_getnetent() != 0, "getnetent");
+        bsd_endnetent();
+
+        /* getaddrinfo / getnameinfo / gai_strerror */
+        void *ai = NULL;
+        CHECK(bsd_getaddrinfo("localhost", "https", NULL, &ai) == 0 && ai != NULL, "getaddrinfo(localhost, https)");
+        bsd_freeaddrinfo(ai);
+        CHECK(bsd_gai_strerror(0) != 0, "gai_strerror");
+
+        /* Socket handoff + Dup2Socket */
+        int hs = bsd_socket(K68_AF_INET, K68_SOCK_STREAM, 0);
+        CHECK(hs >= 0, "handoff socket create");
+        int rid = bsd_release_socket(hs, -1);
+        CHECK(rid >= 1000, "ReleaseSocket UNIQUE_ID");
+        int hs2 = bsd_obtain_socket(rid, K68_AF_INET, K68_SOCK_STREAM, 0);
+        CHECK(hs2 == hs, "ObtainSocket matches released fd");
+        int dup_s = bsd_dup2_socket(hs2, -1);
+        CHECK(dup_s >= 0 && dup_s != hs2, "Dup2Socket allocates duplicate");
+        bsd_close_socket(dup_s);
+        bsd_close_socket(hs2);
+
+        /* SocketBaseTagList SBTC_HAVE_* APIs & release string */
+        uint32_t ft[8] = {
+            0x80000000U | (41U << 1), 0U, /* SBTC_HAVE_ROUTING_API */
+            0x80000000U | (47U << 1), 0U, /* SBTC_HAVE_INTERFACE_API */
+            0x80000000U | (29U << 1), 0U, /* SBTC_RELEASESTRPTR */
+            0U, 0U
+        };
+        CHECK(bsd_socket_base_tag_list(ft) == 0 && ft[1] == 1U && ft[3] == 1U && ft[5] != 0U,
+              "SocketBaseTagList HAVE_ROUTING/INTERFACE/RELEASESTRPTR");
+
+        /* Interfaces, routes, DNS, stats, BPF, mbuf, RoadshowData */
+        uintptr_t ifl = bsd_obtain_interface_list();
+        CHECK(ifl != 0, "ObtainInterfaceList");
+        bsd_release_interface_list((void *)ifl);
+
+        uint32_t mtu = 0;
+        uint32_t qt[4] = { 0x80000000U + 1900U + 5U, (uint32_t)(uintptr_t)&mtu, 0U, 0U };
+        (void)qt;
+        CHECK(bsd_add_interface_tag_list("ppp0", "Networks/ppp.device", 0, NULL) == 0, "AddInterfaceTagList ppp0");
+        CHECK(bsd_remove_interface("ppp0", 1) == 0, "RemoveInterface ppp0");
+
+        uintptr_t ri = bsd_get_route_info(K68_AF_INET, 0);
+        CHECK(ri != 0, "GetRouteInfo");
+        bsd_free_route_info((void *)ri);
+
+        CHECK(bsd_add_dns("1.1.1.1") == 0, "AddDomainNameServer");
+        uintptr_t dl = bsd_obtain_dns_list();
+        CHECK(dl != 0, "ObtainDomainNameServerList");
+        bsd_release_dns_list((void *)dl);
+        CHECK(bsd_remove_dns("1.1.1.1") == 0, "RemoveDomainNameServer");
+
+        char dom[64] = {0};
+        bsd_set_default_domain_name("aix.local");
+        CHECK(bsd_get_default_domain_name(dom, sizeof(dom)) == 1 && strcmp(dom, "aix.local") == 0, "Get/SetDefaultDomainName");
+
+        uint32_t stats[8] = {0};
+        CHECK(bsd_get_network_statistics(2, 1, stats, sizeof(stats)) == 0, "GetNetworkStatistics");
+
+        CHECK(bsd_bpf_open(0) == 0, "bpf_open(0)");
+        uint32_t dlt = 0;
+        CHECK(bsd_bpf_ioctl(0, 0x4004426AU, &dlt) == 0 && dlt == 1U, "bpf_ioctl BIOCGDLT==EN10MB");
+        CHECK(bsd_bpf_close(0) == 0, "bpf_close(0)");
+
+        uintptr_t m1 = bsd_mbuf_gethdr();
+        uintptr_t m2 = bsd_mbuf_get();
+        CHECK(m1 != 0 && m2 != 0, "mbuf_gethdr/mbuf_get");
+        CHECK(bsd_mbuf_copyback((void *)m1, 0, 5, "HELLO") == 0, "mbuf_copyback");
+        CHECK(bsd_mbuf_copyback((void *)m2, 0, 6, "_WORLD") == 0, "mbuf_copyback 2");
+        CHECK(bsd_mbuf_cat((void *)m1, (void *)m2) == 0, "mbuf_cat");
+        char mb[16] = {0};
+        CHECK(bsd_mbuf_copydata((void *)m1, 0, 11, mb) == 11 && strcmp(mb, "HELLO_WORLD") == 0, "mbuf_copydata across chain");
+        bsd_mbuf_freem((void *)m1);
+
+        CHECK(bsd_change_roadshow_data(NULL, "testkey", 4, "data") == 1, "ChangeRoadshowData");
+        uintptr_t rsd = bsd_obtain_roadshow_data(0);
+        CHECK(rsd != 0, "ObtainRoadshowData");
+        bsd_release_roadshow_data((void *)rsd);
     }
 
     printf("[TCPIP-TEST] %d checks, %d failed (tx_frames=%u)\n", g_checks, g_fails, g_tx_seen);

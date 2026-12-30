@@ -162,6 +162,12 @@ BOOL  win_chrome_handle_release(LONG mx, LONG my, UWORD qual);
 BOOL  win_chrome_handle_hover(LONG mx, LONG my);
 void  win_chrome_on_window_close(struct Window *win);
 
+/* Shared helpers exported by win_toolbar_core.c for ribbon_toolbar_core.c */
+void  win_tb_draw_builtin_icon(struct RastPort *rp, ULONG id, LONG x, LONG y,
+                               LONG w, LONG h, ULONG acc, BOOL disabled);
+void  win_tb_post_event(struct Window *win, ULONG cls, UWORD code, UWORD qual);
+void  win_tb_sync_menu_check(struct Window *win, UWORD menu_code);
+
 #ifndef PFS3_FREESTANDING
 typedef void (*win_tb_host_event_fn)(struct Window *win, ULONG ev_class, UWORD code, UWORD qual);
 typedef void (*win_tb_host_menu_open_fn)(struct Window *win, int menu_idx);

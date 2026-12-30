@@ -1,4 +1,4 @@
-/* Clean-room z.h for Ai XBench 64 v0.7 (z.library v51.2) */
+/* Clean-room z.h for AmI x64 v0.7 (z.library v51.2) */
 #ifndef LIBRARIES_Z_H
 #define LIBRARIES_Z_H
 #include <exec/types.h>

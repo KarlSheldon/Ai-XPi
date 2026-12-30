@@ -27,7 +27,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BUILD_DIR = os.path.join(REPO_ROOT, "build", "linux-full")
 USB_IMG = os.path.join(BUILD_DIR, "AmigaOS68k-AmigaDOS-USB.img")
 PROMPT = "1.SYS:>"
-WB_BANNER = "Ai XBench 64 v0.7 active!"
+WB_BANNER = "AmI x64 v0.7 active!"
 
 
 class QemuSession:

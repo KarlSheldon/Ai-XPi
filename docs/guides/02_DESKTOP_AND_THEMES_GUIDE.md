@@ -1,12 +1,12 @@
-# Manual 02: Ai XBench 64 v0.7 Desktop, Themes & Preferences Guide
+# Manual 02: AmI x64 v0.7 Desktop, Themes & Preferences Guide
 
-> **Ai XBench 64 v0.7 Documentation Suite** | **Manual 02 of 10** | **Compatibility:** Workbench 3.1/3.2 (`40.42`), Kickstart 3.1/3.2 (`40.68`), AmigaOS GlowIcons/ColorIcons, ReAction OS 3.2.
+> **AmI x64 v0.7 Documentation Suite** | **Manual 02 of 10** | **Compatibility:** Workbench 3.1/3.2 (`40.42`), Kickstart 3.1/3.2 (`40.68`), AmigaOS GlowIcons/ColorIcons, ReAction OS 3.2.
 
 ## 1. Desktop Overview
 
-**Ai XBench 64 v0.7** provides a complete Amiga Workbench 3.1/3.2-compatible graphical desktop running at `1024x768x32` RTG by default:
+**AmI x64 v0.7** provides a complete Amiga Workbench 3.1/3.2-compatible graphical desktop running at `1024x768x32` RTG by default:
 
-- **Screen Title Bar:** Displays `Ai XBench 64 v0.7` on the left and configurable **`TitleClock`** output (`[RTG 1024x768] E:<ExecFree> P:<PosixFree> MM-DD HH:MM:SS`) on the right. Right-click anywhere on the top bar for pull-down menus.
+- **Screen Title Bar:** Displays `AmI x64 v0.7` on the left and configurable **`TitleClock`** output (`[RTG 1024x768] E:<ExecFree> P:<PosixFree> MM-DD HH:MM:SS`) on the right. Right-click anywhere on the top bar for pull-down menus.
 - **Desktop Icons:** Volume icons (`AmigaSys`, `RAM Disk`, `ESP`, optional `GDRIVE:`), `Downloads` shortcut, `Trashcan`, and left-out shortcuts (`Shell`, `AmigaWeb`, `FontViewer`, `MultiView`, `Clock`, `Calculator`, `Exchange`, `Welcome`).
 - **Scrollable Drawers & Windows:** Every Intuition drawer, shell, preference editor, utility, and tool window exposes proportional vertical and horizontal scrollbars with drag-thumb, track-paging, and arrow stepping.
 - **GlowIcons & DefIcons:** Ships **56 `def_*.info` GlowIcons** in `ENVARC:Sys/` plus automatic type-based double-click dispatch (`.pdf` -> `AmigaPDF`, `.rexx`/`.rx` -> `RX`, `.guide` -> `AmigaGuide`, images/audio/video/archives -> `MultiView`).
@@ -15,17 +15,17 @@
 
 | Menu | Key Entries |
 |---|---|
-| **Workbench** | Backdrop, Execute Command, Redraw All, Update All, Last Message, About `Ai XBench 64 v0.7`, Quit |
+| **Workbench** | Backdrop, Execute Command, Redraw All, Update All, Last Message, About `AmI x64 v0.7`, Quit |
 | **Window** | New Drawer, Open Parent, Close, Clean Up, Select Contents, Show (`Only Icons`/`All Files`), View By (`Icon`/`Name`/`Date`/`Size`) |
 | **Icons** | Open (`O`), Information (`I`), Snapshot (`S`), Leave Out (`L`), Put Away (`P`), Empty Trash |
 | **Tools** | `Shell` (`W`), `Clock`, `Calculator`, `MultiView`, `TextEdit`, `BP7IDE`, `FontViewer`, `Exchange`, `Print...`, `Scanner...`, `MUI Prefs`, `Memory Prefs`, `ShowConfig`, `Find...`, `AmigaMarkdown`, `AmigaJSON`, `AmigaPDF`, `ResetWB`, `Themes Prefs...`, `IconSets Prefs...` |
 | **Internet** | `AmigaWeb`, `AmigaWebIRC`, `AmiTelnet`, `AmigaFTP60`, `AmiWork`, `GDrive Prefs`, `Downloads Prefs` |
 | **ARexx** | Execute ARexx (`R`), Open `SYS:REXX`, `sysinfo.rexx`, Quick Theme Switchers, `ARexx.guide` |
-| **Help** | `AiXHelp Documentation Center...`, Quick PDF Guides (`ROM & Shell`, `Desktop & Themes`, `Compilers & IDE`, `Libraries & Handlers`), `AmigaPDF Viewer...`, About `Ai XBench 64 v0.7` |
+| **Help** | `AmI x64 Help Documentation Center...`, Quick PDF Guides (`ROM & Shell`, `Desktop & Themes`, `Compilers & IDE`, `Libraries & Handlers`), `AmigaPDF Viewer...`, About `AmI x64 v0.7` |
 
 ## 2. Live 13-Theme Engine & 9 Icon Sets (`SYS:Prefs/Themes` & `SYS:Prefs/IconSets`)
 
-**Ai XBench 64 v0.7** features a zero-reboot live theme engine (`m68k_kernel/gui/theme_engine.c`) persisted in `ENV:Sys/theme.prefs` and `ENVARC:Sys/theme.prefs` (`FORM PREF` `THME` chunk). Cold boot defaults to **`[2] wb31` (Workbench 3.1/3.2)**.
+**AmI x64 v0.7** features a zero-reboot live theme engine (`m68k_kernel/gui/theme_engine.c`) persisted in `ENV:Sys/theme.prefs` and `ENVARC:Sys/theme.prefs` (`FORM PREF` `THME` chunk). Cold boot defaults to **`[2] wb31` (Workbench 3.1/3.2)**.
 
 | ID | Slug | Display Name | Visual Style |
 |---:|------|--------------|--------------|
@@ -64,7 +64,7 @@
 
 ## 4. Window-Attached Menus & 4-Edge Toolbars (`toolbar.library` v47.1)
 
-Applications such as `AminetSearch`, `AiXDev`, `AmigaPDF 2.0`, and `AiXHelp 1.0` render Windows-style **window-attached menu bars** flush under their titlebars and **icon/tile toolbars** docked along any of the four window edges (`TOP`, `BOTTOM`, `LEFT`, `RIGHT`). Strips support arbitrary tile sizes, separators, toggle/checked/disabled states, tooltips, built-in GlowIcons (`TBG_BUILTIN`), custom `ARGB32` bitmaps, and menu-equivalent `IDCMP_MENUPICK` dispatch.
+Applications such as `AminetSearch`, `AmI x64 Dev`, `AmigaPDF 2.0`, and `AmI x64 Help 1.0` render Windows-style **window-attached menu bars** flush under their titlebars and **icon/tile toolbars** docked along any of the four window edges (`TOP`, `BOTTOM`, `LEFT`, `RIGHT`). Strips support arbitrary tile sizes, separators, toggle/checked/disabled states, tooltips, built-in GlowIcons (`TBG_BUILTIN`), custom `ARGB32` bitmaps, and menu-equivalent `IDCMP_MENUPICK` dispatch.
 
 ## 5. Commodities Suite (16 Included, `SYS:Tools/Commodities/`)
 
@@ -100,4 +100,4 @@ All standard OS 3.2 editors save canonical big-endian IFF `FORM PREF` files (wit
 | **Audio, Print & Scan** | `Sound` (`SOND`), `AHI` (`AHIU`/`AHIG`), `MIDI`, `Printer` (`PTXT`/`PUNT`/`PDEV`/`PRNT`), `PrinterGfx` (`PGFX`), `PrinterPS` (`PSPD`), `Scanner`, `Serial` (`SERL`) |
 | **System & Cloud** | `Workbench` (`WBNC`/`WBTF`), `ASL` (`ASL `), `DefIcons`, `Downloads` (`DNLD`), `Memory` (High-Mem & `RAD:`), `GDrive` (`GDRIVE:`) |
 
-> **CLI Automation:** All canonical editors accept `FROM <file> USE`, `SAVE`, or `EDIT` templates in **Ai X Shell**.
+> **CLI Automation:** All canonical editors accept `FROM <file> USE`, `SAVE`, or `EDIT` templates in **AmI x64 Shell**.

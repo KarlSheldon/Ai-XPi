@@ -36,6 +36,7 @@
 #define WFLG_VSCROLL        0x04000000U /* avoid NDK WFLG_NW_EXTENDED 0x00040000 */
 #define WFLG_HSCROLL        0x08000000U /* avoid NDK WFLG_SUPER_BITMAP 0x00080000 */
 #define WFLG_WINDOWMENU     0x10000000U /* Fixed window-attached menu bar */
+#define WFLG_RMBTRAP        0x00010000U /* Pass right mouse button directly to window */
 
 /* IDCMP Flags */
 #define IDCMP_SIZEVERIFY     0x00000001U
@@ -690,6 +691,8 @@ void intuition_run_modal_window(struct Window *win);
 void intuition_resize_screen(ULONG w, ULONG h, ULONG mode_id);
 BOOL intuition_has_userport_windows(void);
 void intuition_set_scroll(struct Window *win, LONG content_w, LONG content_h, LONG scroll_x, LONG scroll_y);
+typedef BOOL (*intuition_scr_input_cb_t)(struct Screen *front_scr, ULONG ev_type, LONG x, LONG y, ULONG code, ULONG qual);
+void intuition_set_custom_screen_input_cb(intuition_scr_input_cb_t cb);
 
 /* 13 Selectable System Theme Presets */
 #define THEME_WB13        0

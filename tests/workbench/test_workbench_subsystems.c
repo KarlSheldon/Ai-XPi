@@ -4,6 +4,7 @@
 #include <assert.h>
 #include "wb_port.h"
 #include "libraries/toolbar.h"
+#include "libraries/ribbon.h"
 #include "iconset_engine.h"
 
 static ULONG g_tb_ev_cls;
@@ -21,6 +22,16 @@ static void tb_host_menu_cb(struct Window *w, int menu_idx) {
 #include "utility/tagitem.h"
 #include "utility/date.h"
 #include "utility/hooks.h"
+static int g_iff_entry_hits = 0, g_iff_exit_hits = 0, g_iff_purge_hits = 0;
+static ULONG iff_test_entry_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)h; (void)obj; (void)msg; g_iff_entry_hits++; return 0;
+}
+static ULONG iff_test_exit_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)h; (void)obj; (void)msg; g_iff_exit_hits++; return 0;
+}
+static ULONG iff_test_purge_cb(struct Hook *h, APTR obj, APTR msg) {
+    (void)h; (void)obj; (void)msg; g_iff_purge_hits++; return 0;
+}
 #include "libraries/iffparse.h"
 #include "libraries/gadtools.h"
 #include "workbench/workbench.h"
@@ -650,7 +661,7 @@ int main(int argc, char **argv) {
         LONG def = AvailFonts(af_small, 20, AFF_DISK);
         CHECK(def > 0, "AvailFonts returns positive byte deficit when buffer too small");
         free(af_small);
-        LONG af_cap = 4096;
+        LONG af_cap = 32768;
         struct AvailFontsHeader *afh = (struct AvailFontsHeader *)calloc(1, (size_t)af_cap);
         CHECK(AvailFonts(afh, af_cap, AFF_DISK | AFF_TYPE) == 0 && afh->afh_NumEntries >= 15, "AvailFonts dynamic scan >= 15 entries");
         {
@@ -668,7 +679,7 @@ int main(int argc, char **argv) {
         }
         free(afh);
         {
-            LONG taf_cap = 4096;
+            LONG taf_cap = 32768;
             struct TAvailFontsHeader *tafh = (struct TAvailFontsHeader *)calloc(1, (size_t)taf_cap);
             CHECK(AvailFonts(tafh, taf_cap, AFF_DISK | AFF_TYPE | AFF_TAGGED) == 0 && tafh->tafh_NumEntries >= 15,
                   "AvailFonts AFF_TAGGED returns valid TAvailFonts entries");
@@ -960,7 +971,7 @@ int main(int argc, char **argv) {
         CHECK(prn_pdf_print_file(sp, NULL, 0, op, &opts, &res) == 0 && res.is_text == 1 && res.is_mono == 0, "PDF readme colour");
         CHECK(wb_file_read_all(op, &pbuf, &plen) == 0 &&
               prn_pdf_decode_preview(pbuf, plen, &res, NULL, NULL, NULL, &dec_txt, &dec_tlen) == 0 &&
-              dec_txt && strstr(dec_txt, "Welcome to Ai XBench 64 v0.7") != NULL, "PDF readme colour text preview");
+              dec_txt && strstr(dec_txt, "Welcome to AmI x64 v0.7") != NULL, "PDF readme colour text preview");
         free(dec_txt); dec_txt = NULL; free(pbuf); pbuf = NULL;
         if (!dump_dir) remove(op);
 
@@ -1549,7 +1560,19 @@ int main(int argc, char **argv) {
         CHECK(CGX_WriteLUTPixelArray(src_lut, 0, 0, 16, &rp, ctab, 32, 16, 16, 16, CTABFMT_XRGB8) == 256, "CGX WriteLUTPixelArray");
         CHECK((CGX_ReadRGBPixel(&rp, 37, 16) & 0x00FFFFFFUL) == 0x00050505UL, "CGX WriteLUTPixelArray pixel");
 
-        CHECK(CGX_ExtractColor(&rp, bm, 0xFF050505UL, 32, 16, 16, 16) == 1, "CGX ExtractColor");
+        /* ExtractColor writes a 1-plane MSB-first mask matching target RGB */
+        UBYTE mask_plane[16 * 2];
+        memset(mask_plane, 0xAA, sizeof(mask_plane));
+        struct BitMap mask_bm;
+        memset(&mask_bm, 0, sizeof(mask_bm));
+        mask_bm.BytesPerRow = 2;
+        mask_bm.Rows = 16;
+        mask_bm.Depth = 1;
+        mask_bm.Planes[0] = mask_plane;
+        CHECK(CGX_ExtractColor(&rp, &mask_bm, 0xFF050505UL, 32, 16, 16, 16) == 1, "CGX ExtractColor returns TRUE");
+        CHECK((mask_plane[0] & (0x80U >> 5)) != 0, "CGX ExtractColor sets matching pixel bit");
+        CHECK((mask_plane[0] & 0x80U) == 0, "CGX ExtractColor clears non-matching pixel bit");
+        CHECK(CGX_ExtractColor(&rp, NULL, 0xFF050505UL, 0, 0, 16, 16) == 0, "CGX ExtractColor NULL returns FALSE");
 
         g_cdraw_calls = 0;
         struct Hook hk;
@@ -1557,8 +1580,24 @@ int main(int argc, char **argv) {
         hk.h_Entry = test_cdraw_cb;
         CGX_DoCDrawMethodTagList(&hk, &rp, NULL);
         CHECK(g_cdraw_calls == 1, "CGX DoCDrawMethodTagList hook called");
-        CGX_CVideoCtrlTagList(NULL, NULL);
 
+        /* DPMS per-ViewPort and global tracking */
+        struct ViewPort dummy_vp;
+        memset(&dummy_vp, 0, sizeof(dummy_vp));
+        CGX_CVideoCtrlTagList(&dummy_vp, (const struct TagItem[]){
+            { SETVC_DPMSLevel, DPMS_STANDBY }, { TAG_DONE, 0 }
+        });
+        CHECK(CGX_GetDPMSLevel(&dummy_vp) == DPMS_STANDBY, "CGX CVideoCtrlTagList DPMS_STANDBY");
+        CGX_CVideoCtrlTagList(&dummy_vp, (const struct TagItem[]){
+            { SETVC_DPMSLevel, DPMS_OFF }, { TAG_DONE, 0 }
+        });
+        CHECK(CGX_GetDPMSLevel(&dummy_vp) == DPMS_OFF, "CGX CVideoCtrlTagList DPMS_OFF");
+        CGX_CVideoCtrlTagList(NULL, (const struct TagItem[]){
+            { SETVC_DPMSLevel, DPMS_ON }, { TAG_DONE, 0 }
+        });
+        CHECK(CGX_GetDPMSLevel(NULL) == DPMS_ON, "CGX CVideoCtrlTagList global DPMS_ON");
+
+        /* LockBitMap / UnLockBitMapTagList with UBMI_REALLYUNLOCK and UBMI_UPDATERECTS */
         APTR baddr = NULL;
         ULONG bpr = 0;
         APTR lh = CGX_LockBitMapTagList(bm, (const struct TagItem[]){
@@ -1567,8 +1606,164 @@ int main(int argc, char **argv) {
             { TAG_DONE, 0 }
         });
         CHECK(lh != NULL && baddr != NULL && bpr == 256, "CGX LockBitMapTagList");
-        CGX_UnLockBitMapTagList(lh, NULL);
+        CGX_UnLockBitMapTagList(lh, (const struct TagItem[]){
+            { UBMI_REALLYUNLOCK, FALSE }, { TAG_DONE, 0 }
+        });
+        /* Handle remains valid when UBMI_REALLYUNLOCK == FALSE */
+        struct RectList rl;
+        memset(&rl, 0, sizeof(rl));
+        rl.rl_num = 1;
+        rl.rect[0].MinX = 0; rl.rect[0].MinY = 0; rl.rect[0].MaxX = 7; rl.rect[0].MaxY = 7;
+        CGX_UnLockBitMapTagList(lh, (const struct TagItem[]){
+            { UBMI_UPDATERECTS, (IPTR)&rl },
+            { UBMI_REALLYUNLOCK, TRUE },
+            { TAG_DONE, 0 }
+        });
         CGX_UnLockBitMap(lh);
+
+        /* Unknown attributes must return (ULONG)-1L, planar must report ISCYBERGFX=0 */
+        CHECK(CGX_GetCyberMapAttr(bm, 0x8000FFFFUL) == (ULONG)-1L, "CGX GetCyberMapAttr unknown returns -1");
+        CHECK(CGX_GetCyberMapAttr(NULL, CYBRMATTR_WIDTH) == (ULONG)-1L, "CGX GetCyberMapAttr NULL returns -1");
+        CHECK(CGX_GetCyberMapAttr(bm, CYBRMATTR_COLORMAP) != 0, "CGX GetCyberMapAttr COLORMAP");
+        CHECK(CGX_GetCyberIDAttr(0x8000FFFFUL, mid) == (ULONG)-1L, "CGX GetCyberIDAttr unknown returns -1");
+        CHECK(CGX_GetCyberIDAttr(CYBRIDATTR_WIDTH, 0xDEAD0001UL) == (ULONG)-1L, "CGX GetCyberIDAttr invalid ID returns -1");
+        CHECK(CGX_GetCyberMapAttr(&mask_bm, CYBRMATTR_ISCYBERGFX) == 0UL, "CGX planar ISCYBERGFX == 0");
+        CHECK(CGX_GetCyberMapAttr(&mask_bm, CYBRMATTR_ISLINEARMEM) == 0UL, "CGX planar ISLINEARMEM == 0");
+
+        /* WriteRGBPixel out of bounds returns -1 */
+        CHECK(CGX_WriteRGBPixel(&rp, 999, 999, 0xFF0000FFUL) == -1, "CGX WriteRGBPixel OOB returns -1");
+
+        /* WriteLUTPixelArray rejects unsupported ctFormat */
+        CHECK(CGX_WriteLUTPixelArray(src_lut, 0, 0, 16, &rp, ctab, 0, 0, 4, 4, 99) == 0, "CGX WriteLUTPixelArray invalid ctFormat");
+
+        /* AllocCModeListTagList & CModeRequestTagList filtering */
+        UWORD cmodels16[] = { (UWORD)PIXFMT_RGB16PC, (UWORD)0xFFFFU };
+        struct List *fl = CGX_AllocCModeListTagList((const struct TagItem[]){
+            { CYBRMREQ_MinWidth, 800 }, { CYBRMREQ_MaxWidth, 1024 },
+            { CYBRMREQ_MinDepth, 16 },  { CYBRMREQ_MaxDepth, 16 },
+            { CYBRMREQ_CModelArray, (IPTR)cmodels16 },
+            { TAG_DONE, 0 }
+        });
+        CHECK(fl != NULL && fl->lh_Head != (struct Node *)&fl->lh_Tail, "CGX AllocCModeList filtered 16bit");
+        if (fl) {
+            struct CyberModeNode *fn = (struct CyberModeNode *)fl->lh_Head;
+            CHECK(fn->Depth == 16 && fn->Width >= 800 && fn->Width <= 1024, "CGX AllocCModeList node matches filter");
+            CGX_FreeCModeList(fl);
+        }
+        struct List *empty_l = CGX_AllocCModeListTagList((const struct TagItem[]){
+            { CYBRMREQ_MinDepth, 64 }, { CYBRMREQ_MaxDepth, 64 }, { TAG_DONE, 0 }
+        });
+        CHECK(empty_l == NULL, "CGX AllocCModeList empty returns NULL");
+        CHECK(CGX_CModeRequestTagList(NULL, (const struct TagItem[]){
+            { CYBRMREQ_MinDepth, 64 }, { CYBRMREQ_MaxDepth, 64 }, { TAG_DONE, 0 }
+        }) == INVALID_ID, "CGX CModeRequestTagList empty returns INVALID_ID");
+        CHECK(CGX_BestCModeIDTagList((const struct TagItem[]){
+            { CYBRBIDTG_BoardName, (IPTR)"NonExistentBoard" }, { TAG_DONE, 0 }
+        }) == INVALID_ID, "CGX BestCModeID strict BoardName returns INVALID_ID");
+        ULONG mid15 = CGX_BestCModeIDTagList((const struct TagItem[]){
+            { CYBRBIDTG_Depth, 15 }, { CYBRBIDTG_NominalWidth, 640 }, { CYBRBIDTG_NominalHeight, 480 }, { TAG_DONE, 0 }
+        });
+        CHECK(mid15 != INVALID_ID && CGX_GetCyberIDAttr(CYBRIDATTR_DEPTH, mid15) == 15, "CGX BestCModeID 15-bit");
+
+        /* RECTFMT_RAW round-trip on 16-bit & BGR15/BGR16 fidelity */
+        struct BitMap *bm16 = AllocBitMap(32, 16, 16, BMF_SPECIALFMT | SHIFT_PIXFMT(PIXFMT_RGB16), NULL);
+        CHECK(bm16 != NULL && CGX_GetCyberMapAttr(bm16, CYBRMATTR_PIXFMT) == PIXFMT_RGB16, "CGX AllocBitMap RGB16");
+        if (bm16) {
+            struct RastPort rp16;
+            memset(&rp16, 0, sizeof(rp16));
+            InitRastPort(&rp16);
+            rp16.BitMap = bm16;
+            UBYTE raw_in[2] = { 0xF8, 0x00 }, raw_out[2] = { 0, 0 }; /* pure red RGB16 BE */
+            CHECK(CGX_WritePixelArray(raw_in, 0, 0, 2, &rp16, 0, 0, 1, 1, RECTFMT_RAW) == 1, "CGX WritePixelArray RECTFMT_RAW");
+            CHECK(CGX_ReadPixelArray(raw_out, 0, 0, 2, &rp16, 0, 0, 1, 1, RECTFMT_RAW) == 1, "CGX ReadPixelArray RECTFMT_RAW");
+            CHECK(raw_out[0] == 0xF8 && raw_out[1] == 0x00, "CGX RECTFMT_RAW RGB16 round-trip");
+            /* Verify DoCDrawMethodTagList pre-hook sync on 16-bit bitmap */
+            CGX_WriteRGBPixel(&rp16, 1, 0, 0xFF00FF00UL);
+            g_cdraw_calls = 0;
+            CGX_DoCDrawMethodTagList(&hk, &rp16, NULL);
+            CHECK(g_cdraw_calls == 1, "CGX DoCDrawMethodTagList 16bit hook");
+            FreeBitMap(bm16);
+        }
+        struct BitMap *bgr15 = AllocBitMap(16, 16, 15, BMF_SPECIALFMT | SHIFT_PIXFMT(PIXFMT_BGR15), NULL);
+        struct BitMap *bgr16 = AllocBitMap(16, 16, 16, BMF_SPECIALFMT | SHIFT_PIXFMT(PIXFMT_BGR16), NULL);
+        CHECK(bgr15 != NULL && CGX_GetCyberMapAttr(bgr15, CYBRMATTR_PIXFMT) == PIXFMT_BGR15, "CGX PIXFMT_BGR15 preserved");
+        CHECK(bgr16 != NULL && CGX_GetCyberMapAttr(bgr16, CYBRMATTR_PIXFMT) == PIXFMT_BGR16, "CGX PIXFMT_BGR16 preserved");
+        if (bgr15) FreeBitMap(bgr15);
+        if (bgr16) FreeBitMap(bgr16);
+
+        /* Verify FreeBitMap releases RTG metadata (>128 alloc/free cycles) */
+        int leak_ok = 1;
+        for (int i = 0; i < 160; i++) {
+            struct BitMap *tmp = AllocBitMap(8, 8, 16, BMF_SPECIALFMT | SHIFT_PIXFMT(PIXFMT_RGB16), NULL);
+            if (!tmp || CGX_GetCyberMapAttr(tmp, CYBRMATTR_PIXFMT) != PIXFMT_RGB16) { leak_ok = 0; if (tmp) FreeBitMap(tmp); break; }
+            FreeBitMap(tmp);
+        }
+        CHECK(leak_ok == 1, "CGX FreeBitMap releases RTG meta slots (160 cycles)");
+
+        /* V43-V52 Extended APIs */
+        CGX_FillPixelArray(&rp, 0, 0, 64, 48, 0xFF0000FFUL); /* blue bg */
+        UBYTE a_src[8 * 8 * 4];
+        for (int i = 0; i < 64; i++) {
+            a_src[i * 4 + 0] = 0x80; a_src[i * 4 + 1] = 0xFF; a_src[i * 4 + 2] = 0x00; a_src[i * 4 + 3] = 0x00;
+        }
+        CHECK(CGX_WritePixelArrayAlpha(a_src, 0, 0, 32, &rp, 0, 0, 8, 8, 0xFFFFFFFFUL) == 64, "CGX WritePixelArrayAlpha");
+        ULONG bp = CGX_ReadRGBPixel(&rp, 2, 2);
+        CHECK(((bp >> 16) & 0xFFU) > 100 && (bp & 0xFFU) > 100, "CGX WritePixelArrayAlpha blends red+blue");
+
+        UBYTE tmpl[4 * 4];
+        memset(tmpl, 0xFF, sizeof(tmpl));
+        rp.FgPen = 1;
+        CGX_BltTemplateAlpha(tmpl, 0, 4, &rp, 10, 0, 4, 4);
+
+        /* ProcessPixelArray: all 11 POP_* operations */
+        CGX_FillPixelArray(&rp, 0, 0, 16, 16, 0xFF804020UL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_BRIGHTEN, 16, NULL);
+        CHECK(((CGX_ReadRGBPixel(&rp, 1, 1) >> 16) & 0xFFU) == 0x90U, "CGX POP_BRIGHTEN");
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_DARKEN, 16, NULL);
+        CHECK(((CGX_ReadRGBPixel(&rp, 1, 1) >> 16) & 0xFFU) == 0x80U, "CGX POP_DARKEN");
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_SETALPHA, 0x44, NULL);
+        CHECK(((bm->bm_ARGB[1 * bm->bm_Stride + 1] >> 24) & 0xFFU) == 0x44U, "CGX POP_SETALPHA");
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_TINT, 0x0000FF00L, NULL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_BLUR, 0, NULL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_COLOR2GREY, 0, NULL);
+        ULONG gp = CGX_ReadRGBPixel(&rp, 2, 2);
+        CHECK(((gp >> 16) & 0xFFU) == ((gp >> 8) & 0xFFU) && ((gp >> 8) & 0xFFU) == (gp & 0xFFU), "CGX POP_COLOR2GREY");
+        ULONG before_neg = CGX_ReadRGBPixel(&rp, 2, 2);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_NEGATIVE, 0, NULL);
+        CHECK(CGX_ReadRGBPixel(&rp, 2, 2) == ((~before_neg) & 0x00FFFFFFUL), "CGX POP_NEGATIVE");
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_NEGFADE, 128, NULL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_TINTFADE, 0x00FF0000L, (const struct TagItem[]){
+            { PPAOPTAG_FADEFULLSCALE, 255 }, { PPAOPTAG_FADEOFFSET, 128 }, { TAG_DONE, 0 }
+        });
+        CGX_ProcessPixelArray(&rp, 0, 0, 16, 16, POP_GRADIENT, 0, (const struct TagItem[]){
+            { PPAOPTAG_GRADIENTTYPE, GRADTYPE_HORIZONTAL },
+            { PPAOPTAG_GRADCOLOR1, 0xFF000000UL },
+            { PPAOPTAG_GRADCOLOR2, 0xFFFFFFFFUL },
+            { TAG_DONE, 0 }
+        });
+        CHECK((CGX_ReadRGBPixel(&rp, 0, 0) & 0x00FFFFFFUL) == 0x00000000UL &&
+              (CGX_ReadRGBPixel(&rp, 15, 0) & 0x00FFFFFFUL) == 0x00FFFFFFUL, "CGX POP_GRADIENT horiz");
+        CGX_FillPixelArray(&rp, 0, 0, 4, 4, 0xFF112233UL);
+        CGX_ProcessPixelArray(&rp, 0, 0, 4, 4, POP_SHIFTRGB, (LONG)RGBSHIFT_BGR, NULL);
+        CHECK((CGX_ReadRGBPixel(&rp, 1, 1) & 0x00FFFFFFUL) == 0x00332211UL, "CGX POP_SHIFTRGB BGR");
+
+        /* BltBitMapAlpha / BltBitMapRastPortAlpha / ScalePixelArrayAlpha / ScaleMapRastPortAlpha */
+        struct BitMap *sbm = P96_AllocBitMap(16, 16, 32, BMF_CLEAR, NULL, RGBFB_A8R8G8B8);
+        CHECK(sbm != NULL, "CGX alloc src alpha bm");
+        if (sbm) {
+            for (ULONG i = 0; i < 256; i++) sbm->bm_ARGB[i] = 0x80FF0000UL;
+            CGX_FillPixelArray(&rp, 0, 0, 32, 32, 0xFF0000FFUL);
+            CHECK(CGX_BltBitMapAlpha(sbm, 0, 0, bm, 0, 0, 8, 8, (const struct TagItem[]){
+                { BLTBMA_MIXLEVEL, 0xFFFFFFFFUL },
+                { BLTBMA_DESTALPHAVALUE, DESTALPHAVALUE_ONE },
+                { TAG_DONE, 0 }
+            }) == 64, "CGX BltBitMapAlpha");
+            CHECK(((bm->bm_ARGB[0] >> 24) & 0xFFU) == 0xFFU, "CGX BltBitMapAlpha DESTALPHAVALUE_ONE");
+            CHECK(CGX_BltBitMapRastPortAlpha(sbm, 0, 0, &rp, 16, 0, 8, 8, NULL) == 64, "CGX BltBitMapRastPortAlpha");
+            CHECK(CGX_ScalePixelArrayAlpha(a_src, 8, 8, 32, &rp, 0, 16, 16, 16, 0xFFFFFFFFUL) == 0, "CGX ScalePixelArrayAlpha");
+            CHECK(CGX_ScaleMapRastPortAlpha(sbm, 0, 0, 16, 16, &rp, 16, 16, 24, 24, NULL) == 0, "CGX ScaleMapRastPortAlpha");
+            P96_FreeBitMap(sbm);
+        }
         P96_FreeBitMap(bm);
     }
 
@@ -3159,14 +3354,12 @@ int main(int argc, char **argv) {
               strstr(ph2, "HH AH L OW") != NULL &&
               strstr(ph2, "W ER L D") != NULL,
               "Narrator translates 'Hello world' to ARPAbet");
-        CHECK(narrator_translate_english("Ai XBench 64 v0.7 ready", 0, ph3, (LONG)sizeof(ph3)) == 0 &&
-              strstr(ph3, "EY AY") != NULL &&
-              strstr(ph3, "EH K S B EH N CH") != NULL &&
+        CHECK(narrator_translate_english("AmI x64 v0.7 ready", 0, ph3, (LONG)sizeof(ph3)) == 0 &&
               strstr(ph3, "S IH K S T IY") != NULL &&
               strstr(ph3, "V ER ZH AH N") != NULL &&
               strstr(ph3, "Z IH R OW") != NULL &&
               strstr(ph3, "S EH V AH N") != NULL,
-              "Narrator translates 'Ai XBench 64 v0.7 ready' cleanly");
+              "Narrator translates 'AmI x64 v0.7 ready' cleanly");
         CHECK(narrator_translate_english("The quick brown fox jumps over the lazy dog", 0, ph4, (LONG)sizeof(ph4)) == 0 &&
               strstr(ph4, "OW V ER") != NULL &&
               strstr(ph4, "L EY Z IY") != NULL,
@@ -4995,6 +5188,177 @@ int main(int argc, char **argv) {
         CHECK(tw.BorderLeft == 4 && tw.BorderTop == 40, "TB dispose detached strips cleanly (menubar remains)");
     }
 
+    /* ribbon.library v47.1 — MS Word-style Ribbons & Tabbed Icon/Text Toolbars */
+    {
+        struct Window rw;
+        memset(&rw, 0, sizeof(rw));
+        rw.LeftEdge = 20; rw.TopEdge = 30; rw.Width = 600; rw.Height = 320;
+        rw.BaseBorderLeft = 4; rw.BaseBorderTop = 20; rw.BaseBorderRight = 4; rw.BaseBorderBottom = 4;
+
+        /* Dummy menu bar (20px) to verify BorderTop <= 127 (20 + 20 + 86 = 126) */
+        struct MenuItem rm_it0;
+        memset(&rm_it0, 0, sizeof(rm_it0));
+        rm_it0.Flags = CHECKIT | MENUTOGGLE;
+        struct Menu rm_m0;
+        memset(&rm_m0, 0, sizeof(rm_m0));
+        rm_m0.MenuName = "File"; rm_m0.Flags = MENUENABLED; rm_m0.FirstItem = &rm_it0;
+        rw.MenuStrip = &rm_m0; rw.WinMenuEnabled = TRUE;
+
+        static ULONG rb_fb[640 * 360];
+        memset(rb_fb, 0, sizeof(rb_fb));
+        struct BitMap rb_bm;
+        memset(&rb_bm, 0, sizeof(rb_bm));
+        rb_bm.BytesPerRow = 640 * 4; rb_bm.Rows = 360; rb_bm.Depth = 32;
+        rb_bm.Flags = BMF_RTG_ARGB32;
+        rb_bm.bm_Width = 640; rb_bm.bm_Height = 360;
+        rb_bm.bm_ARGB = rb_fb; rb_bm.bm_Stride = 640;
+        struct RastPort rb_rp;
+        memset(&rb_rp, 0, sizeof(rb_rp));
+        InitRastPort(&rb_rp);
+        rb_rp.BitMap = &rb_bm;
+        rw.RPort = &rb_rp;
+
+        win_tb_set_host_event_sink(tb_host_ev_cb, tb_host_menu_cb);
+        g_tb_ev_cls = 0; g_tb_ev_code = 0; g_tb_ev_cnt = 0;
+
+        /* Create RBM_RIBBON (avoiding 32-bit ULONG return truncation on 64-bit host) */
+        struct TagItem ctags[] = {
+            { RBA_Mode, RBM_RIBBON }, { RBA_DockEdge, RB_DOCK_TOP },
+            { RBA_Collapsible, 1 }, { RBA_ShowTooltips, 1 },
+            { RBA_AccentColor, 0xFF2B579AU }, { TAG_DONE, 0 }
+        };
+        APTR rb = win_rb_create(ctags);
+        CHECK(rb != NULL, "RB create RBM_RIBBON");
+
+        /* Tabs: File (app), Home, Insert, Layout (disabled), Picture (contextual + notify) */
+        struct TagItem t_file[] = { { RBT_ID, 10 }, { RBT_Label, (IPTR)"File" }, { RBT_Flags, RBTF_APPBUTTON }, { TAG_DONE, 0 } };
+        struct TagItem t_home[] = { { RBT_ID, 20 }, { RBT_Label, (IPTR)"Home" }, { RBT_Tooltip, (IPTR)"Home commands" }, { TAG_DONE, 0 } };
+        struct TagItem t_ins[]  = { { RBT_ID, 30 }, { RBT_Label, (IPTR)"Insert" }, { TAG_DONE, 0 } };
+        struct TagItem t_dis[]  = { { RBT_ID, 40 }, { RBT_Label, (IPTR)"Locked" }, { RBT_Flags, RBTF_DISABLED }, { TAG_DONE, 0 } };
+        struct TagItem t_ctx[]  = { { RBT_ID, 50 }, { RBT_Label, (IPTR)"Picture" }, { RBT_Flags, RBTF_CONTEXTUAL | RBTF_NOTIFY }, { RBT_AccentColor, 0xFFC07020U }, { TAG_DONE, 0 } };
+        CHECK(win_rb_add_tab(rb, t_file) == 10, "RB add File app tab");
+        CHECK(win_rb_add_tab(rb, t_home) == 20, "RB add Home tab");
+        CHECK(win_rb_add_tab(rb, t_ins)  == 30, "RB add Insert tab");
+        CHECK(win_rb_add_tab(rb, t_dis)  == 40, "RB add disabled tab");
+        CHECK(win_rb_add_tab(rb, t_ctx)  == 50, "RB add contextual notify tab");
+        CHECK(win_rb_get_active_tab(rb) == 20, "RB auto-selected first normal tab (Home)");
+        CHECK(!win_rb_set_active_tab(rb, 40), "RB rejects activating disabled tab");
+
+        /* Groups & all 4 item layouts + separator + toggle + radio + disabled */
+        struct TagItem g_clip[] = { { RBG_ID, 1 }, { RBG_Label, (IPTR)"Clipboard" }, { TAG_DONE, 0 } };
+        struct TagItem g_font[] = { { RBG_ID, 2 }, { RBG_Label, (IPTR)"Font" }, { TAG_DONE, 0 } };
+        struct TagItem g_para[] = { { RBG_ID, 3 }, { RBG_Label, (IPTR)"Paragraph" }, { TAG_DONE, 0 } };
+        CHECK(win_rb_add_group(rb, 20, g_clip) == 1, "RB add Clipboard group");
+        CHECK(win_rb_add_group(rb, 20, g_font) == 2, "RB add Font group");
+        CHECK(win_rb_add_group(rb, 20, g_para) == 3, "RB add Paragraph group");
+
+        struct TagItem it_paste[] = {
+            { RBI_ID, 100 }, { RBI_Layout, RBL_LARGE }, { RBI_Flags, RBF_DROPDOWN | RBF_SHOWLABEL },
+            { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_PASTE }, { RBI_Label, (IPTR)"Paste" },
+            { RBI_Tooltip, (IPTR)"Paste clipboard" }, { TAG_DONE, 0 }
+        };
+        struct TagItem it_cut[] = { { RBI_ID, 101 }, { RBI_Layout, RBL_SMALL_STACK }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_CUT }, { RBI_Label, (IPTR)"Cut" }, { TAG_DONE, 0 } };
+        struct TagItem it_cpy[] = { { RBI_ID, 102 }, { RBI_Layout, RBL_SMALL_STACK }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_COPY }, { RBI_Label, (IPTR)"Copy" }, { TAG_DONE, 0 } };
+        struct TagItem it_und[] = { { RBI_ID, 103 }, { RBI_Layout, RBL_SMALL_STACK }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_UNDO }, { RBI_Label, (IPTR)"Undo" }, { TAG_DONE, 0 } };
+        UWORD rb_mc = FULLMENUNUM(0, 0, NOSUB);
+        struct TagItem it_bld[] = { { RBI_ID, 200 }, { RBI_MenuCode, rb_mc }, { RBI_Layout, RBL_SMALL_ICON }, { RBI_Flags, RBF_TOGGLE }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_BOLD }, { TAG_DONE, 0 } };
+        struct TagItem it_ita[] = { { RBI_ID, 201 }, { RBI_Layout, RBL_SMALL_ICON }, { RBI_Flags, RBF_TOGGLE | RBF_CHECKED }, { RBI_GfxType, RBG_BUILTIN }, { RBI_GfxData, RBI_ITALIC }, { TAG_DONE, 0 } };
+        struct TagItem it_sep[] = { { RBI_ID, 202 }, { RBI_Flags, RBF_SEPARATOR }, { TAG_DONE, 0 } };
+        struct TagItem it_txt[] = { { RBI_ID, 203 }, { RBI_Layout, RBL_TEXT_ONLY }, { RBI_Label, (IPTR)"Clear" }, { RBI_Flags, RBF_DISABLED }, { TAG_DONE, 0 } };
+        struct RibbonItem st_al = { 300, MENUNULL, RBL_SMALL_ICON, RBF_CHECKED, 7, RBG_BUILTIN, (APTR)(uintptr_t)RBI_ALIGN_LEFT, 0, 0, 0, "L", "Align Left", 0 };
+        struct RibbonItem st_ac = { 301, MENUNULL, RBL_SMALL_ICON, 0,           7, RBG_BUILTIN, (APTR)(uintptr_t)RBI_ALIGN_CENTER, 0, 0, 0, "C", "Align Center", 0 };
+        struct RibbonItem st_ar = { 302, MENUNULL, RBL_SMALL_ICON, 0,           7, RBG_BUILTIN, (APTR)(uintptr_t)RBI_ALIGN_RIGHT, 0, 0, 0, "R", "Align Right", 0 };
+        CHECK(win_rb_add_item_tags(rb, 20, 1, it_paste), "RB add large Paste");
+        CHECK(win_rb_add_item_tags(rb, 20, 1, it_cut),   "RB add stack Cut");
+        CHECK(win_rb_add_item_tags(rb, 20, 1, it_cpy),   "RB add stack Copy");
+        CHECK(win_rb_add_item_tags(rb, 20, 1, it_und),   "RB add 3rd stack Undo");
+        CHECK(win_rb_add_item_tags(rb, 20, 2, it_bld),   "RB add toggle Bold");
+        CHECK(win_rb_add_item_tags(rb, 20, 2, it_ita),   "RB add checked Italic");
+        CHECK(win_rb_add_item_tags(rb, 20, 2, it_sep),   "RB add separator");
+        CHECK(win_rb_add_item_tags(rb, 20, 2, it_txt),   "RB add disabled text item");
+        CHECK(win_rb_add_item_struct(rb, 20, 3, &st_al), "RB add radio align left");
+        CHECK(win_rb_add_item_struct(rb, 20, 3, &st_ac), "RB add radio align center");
+        CHECK(win_rb_add_item_struct(rb, 20, 3, &st_ar), "RB add radio align right");
+
+        /* Attach to window and verify exact BorderTop math (20 base + 20 menu + 86 ribbon = 126 <= 127) */
+        CHECK(win_rb_attach(&rw, rb, RB_DOCK_TOP), "RB attach top");
+        CHECK(rw.BorderTop == 126, "RB BorderTop == 126 with menu+ribbon");
+        struct IBox rbx;
+        CHECK(win_rb_get_rect(&rw, RB_DOCK_TOP, &rbx) && rbx.Height == RB_RIBBON_TOTAL_H, "RB rect height 86");
+
+        /* Render onto host ARGB32 framebuffer */
+        win_chrome_draw(&rw, &rb_rp);
+        int rb_nonzero = 0;
+        for (int yy = rw.TopEdge + rbx.Top; yy < rw.TopEdge + rbx.Top + rbx.Height; yy++) {
+            for (int xx = rw.LeftEdge + rbx.Left; xx < rw.LeftEdge + rbx.Left + rbx.Width; xx++) {
+                if (rb_fb[yy * 640 + xx] != 0) rb_nonzero++;
+            }
+        }
+        CHECK(rb_nonzero > 20000, "RB rendered visible pixels onto host framebuffer");
+
+        /* Click collapse chevron -> BorderTop becomes 20 + 20 + 22 = 62 */
+        LONG ch_x = rw.LeftEdge + rbx.Left + rbx.Width - 10;
+        LONG ch_y = rw.TopEdge + rbx.Top + 10;
+        CHECK(win_chrome_handle_click(&rw, ch_x, ch_y, 0), "RB click collapse chevron");
+        CHECK(win_chrome_handle_release(ch_x, ch_y, 0), "RB release collapse chevron");
+        CHECK(win_rb_is_collapsed(rb) && rw.BorderTop == 62, "RB collapsed BorderTop == 62");
+        CHECK(win_rb_set_collapsed(rb, FALSE) && rw.BorderTop == 126, "RB expanded BorderTop == 126");
+
+        /* Toggle + Menu sync + IDCMP_MENUPICK */
+        g_tb_ev_cls = 0; g_tb_ev_code = 0;
+        CHECK(win_rb_trigger_item(&rw, RB_DOCK_TOP, 200), "RB trigger Bold toggle");
+        CHECK(g_tb_ev_cls == IDCMP_MENUPICK && g_tb_ev_code == rb_mc, "RB Bold dispatched IDCMP_MENUPICK");
+        CHECK((rm_it0.Flags & CHECKED) != 0, "RB Bold synced menu CHECKED flag");
+        ULONG chk_v = 0;
+        struct TagItem gi_chk[] = { { RBI_Checked, (IPTR)&chk_v }, { TAG_DONE, 0 } };
+        CHECK(win_rb_get_item_attrs(rb, 200, gi_chk) == 1 && chk_v == 1, "RB get_item_attrs Checked == 1");
+
+        /* Disabled item does not fire */
+        g_tb_ev_cnt = 0;
+        CHECK(!win_rb_trigger_item(&rw, RB_DOCK_TOP, 203) && g_tb_ev_cnt == 0, "RB disabled item ignored");
+
+        /* Radio mutual exclusion */
+        CHECK(win_rb_trigger_item(&rw, RB_DOCK_TOP, 301), "RB trigger Align Center radio");
+        CHECK(g_tb_ev_cls == IDCMP_GADGETUP && g_tb_ev_code == 301, "RB radio dispatched IDCMP_GADGETUP");
+        CHECK(win_rb_get_item_attrs(rb, 300, gi_chk) == 1 && chk_v == 0, "RB Align Left unchecked");
+        CHECK(win_rb_get_item_attrs(rb, 301, gi_chk) == 1 && chk_v == 1, "RB Align Center checked");
+
+        /* SetItemAttrsA */
+        struct TagItem si_lbl[] = { { RBI_Label, (IPTR)"Paste!" }, { RBI_Disabled, 0 }, { TAG_DONE, 0 } };
+        CHECK(win_rb_set_item_attrs(rb, 100, si_lbl) == 2, "RB SetItemAttrsA updated 2 tags");
+        IPTR lbl_p = 0;
+        struct TagItem gi_lbl[] = { { RBI_Label, (IPTR)&lbl_p }, { TAG_DONE, 0 } };
+        CHECK(win_rb_get_item_attrs(rb, 100, gi_lbl) == 1 && strcmp((const char *)(uintptr_t)lbl_p, "Paste!") == 0,
+              "RB GetItemAttrsA returned updated label");
+
+        /* Live switch to RBM_TABBED + RBS_ICON_TEXT_RIGHT (BorderTop = 20 + 20 + 56 = 96) */
+        struct TagItem sw_tab[] = { { RBA_Mode, RBM_TABBED }, { RBA_DisplayStyle, RBS_ICON_TEXT_RIGHT }, { TAG_DONE, 0 } };
+        CHECK(win_rb_set_attrs(rb, sw_tab) == 2 && rw.BorderTop == 96, "RB live switch to RBM_TABBED BorderTop == 96");
+        ULONG rd_mode = 99, rd_style = 99, rd_tcnt = 0;
+        struct TagItem ga_tags[] = {
+            { RBA_Mode, (IPTR)&rd_mode }, { RBA_DisplayStyle, (IPTR)&rd_style },
+            { RBA_TabCount, (IPTR)&rd_tcnt }, { TAG_DONE, 0 }
+        };
+        CHECK(win_rb_get_attrs(rb, ga_tags) == 3 && rd_mode == RBM_TABBED && rd_style == RBS_ICON_TEXT_RIGHT && rd_tcnt == 5,
+              "RB GetAttrsA round-trip OK");
+
+        /* Click Insert tab in tab bar */
+        LONG tab_ins_x = rw.LeftEdge + rbx.Left + 4 + 48 + 56 + 16;
+        LONG tab_ins_y = rw.TopEdge + rbx.Top + 10;
+        CHECK(win_chrome_handle_click(&rw, tab_ins_x, tab_ins_y, 0), "RB click Insert tab");
+        CHECK(win_rb_get_active_tab(rb) == 30, "RB active tab switched to Insert (30)");
+
+        /* RemoveTab via ictrl + Detach + Dispose */
+        struct TagItem ict_rm[] = {
+            { RB_ICTRL_OP, RB_OP_REMOVETAB }, { RB_ICTRL_ARG0, (IPTR)rb }, { RB_ICTRL_ARG1, 30 }, { TAG_DONE, 0 }
+        };
+        CHECK(win_rb_ictrl_dispatch(NULL, ict_rm) == 1, "RB RemoveTab via ictrl");
+        CHECK(win_rb_get_active_tab(rb) == 20, "RB active tab fell back to Home (20)");
+        CHECK(win_rb_detach(&rw, RB_DOCK_TOP) && rw.BorderTop == 40, "RB detach restored BorderTop == 40");
+        win_rb_dispose(rb);
+        win_chrome_on_window_close(&rw);
+    }
+
     /* Full AmigaOS 3.1/3.2 BOBs/GELs/AnimOb + Blitter (ECS, Fill, Line, BLTZERO, BltBitMapMask, QBlit, BltPattern, BltClear) */
     {
         extern int gfx_exec_hw_blitter_at(volatile UBYTE *regs, uintptr_t ptr_base);
@@ -5489,6 +5853,555 @@ int main(int argc, char **argv) {
         FreeColorMap(cm_ham);
         FreeColorMap(cm_ehb);
         gfx_sprite_reset_all();
+    }
+
+    /* ===== EA IFF 85 (Aug 1, 1987) Full Compliance Suite ===== */
+    {
+        #define DT_W16BE(b,o,v) do { (b)[(o)]=(UBYTE)(((ULONG)(v)>>8)&0xFFU); (b)[(o)+1]=(UBYTE)((ULONG)(v)&0xFFU); } while(0)
+        #define DT_W32BE(b,o,v) do { (b)[(o)]=(UBYTE)(((ULONG)(v)>>24)&0xFFU); (b)[(o)+1]=(UBYTE)(((ULONG)(v)>>16)&0xFFU); (b)[(o)+2]=(UBYTE)(((ULONG)(v)>>8)&0xFFU); (b)[(o)+3]=(UBYTE)((ULONG)(v)&0xFFU); } while(0)
+        /* A. iffparse.library: LIST + PROP scoping, sibling FORM override/revert, StopOnExit, Entry/Exit/Purge hooks, odd pad, NULL filler */
+        UBYTE list_buf[1024];
+        struct IFFHandle *iw = AllocIFF();
+        InitIFFasBuf(iw, list_buf, sizeof(list_buf), TRUE);
+        CHECK(OpenIFF(iw, IFFF_WRITE) == 0, "EA-IFF85 write open");
+        /* Illegal top-level PROP must be rejected with IFFERR_SYNTAX */
+        CHECK(PushChunk(iw, ID_ILBM, ID_PROP, IFFSIZE_UNKNOWN) == IFFERR_SYNTAX, "EA-IFF85 reject PROP outside LIST");
+        CHECK(PushChunk(iw, ID_ILBM, ID_LIST, IFFSIZE_UNKNOWN) == 0, "EA-IFF85 push LIST");
+        CHECK(PushChunk(iw, ID_ILBM, ID_PROP, IFFSIZE_UNKNOWN) == 0, "EA-IFF85 push PROP inside LIST");
+        CHECK(PushChunk(iw, 0, ID_NAME, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "Base3", 5) == 5 && PopChunk(iw) == 0,
+              "EA-IFF85 write odd-len NAME in PROP");
+        CHECK(PopChunk(iw) == 0, "EA-IFF85 pop PROP");
+        /* Filler NULL chunk inside LIST */
+        CHECK(PushChunk(iw, 0, ID_NULL, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "PAD", 3) == 3 && PopChunk(iw) == 0,
+              "EA-IFF85 write ID_NULL filler");
+        /* Child FORM 1 overrides NAME */
+        CHECK(PushChunk(iw, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN) == 0, "EA-IFF85 push FORM 1");
+        CHECK(PushChunk(iw, 0, ID_NAME, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "Over!", 5) == 5 && PopChunk(iw) == 0,
+              "EA-IFF85 write FORM 1 override NAME");
+        CHECK(PushChunk(iw, 0, ID_BODY, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "B1", 2) == 2 && PopChunk(iw) == 0,
+              "EA-IFF85 write FORM 1 BODY");
+        CHECK(PopChunk(iw) == 0, "EA-IFF85 pop FORM 1");
+        /* Child FORM 2 has NO NAME — must revert to PROP "Base3"! */
+        CHECK(PushChunk(iw, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN) == 0, "EA-IFF85 push FORM 2");
+        CHECK(PushChunk(iw, 0, ID_BODY, IFFSIZE_UNKNOWN) == 0 && WriteChunkBytes(iw, "B2", 2) == 2 && PopChunk(iw) == 0,
+              "EA-IFF85 write FORM 2 BODY");
+        CHECK(PopChunk(iw) == 0 && PopChunk(iw) == 0, "EA-IFF85 pop FORM 2 & LIST");
+        ULONG list_len = iw->iff_BufSize;
+        CloseIFF(iw);
+
+        /* Verify read-side scoping, hooks, FindPropContext, StopChunk, StopOnExit, and purge */
+        g_iff_entry_hits = g_iff_exit_hits = g_iff_purge_hits = 0;
+        struct Hook eh, xh, ph;
+        memset(&eh, 0, sizeof(eh)); memset(&xh, 0, sizeof(xh)); memset(&ph, 0, sizeof(ph));
+        eh.h_Entry = iff_test_entry_cb; xh.h_Entry = iff_test_exit_cb; ph.h_Entry = iff_test_purge_cb;
+        InitIFFasBuf(iw, list_buf, list_len, FALSE);
+        CHECK(OpenIFF(iw, IFFF_READ) == 0, "EA-IFF85 read open");
+        PropChunk(iw, ID_ILBM, ID_NAME);
+        StopChunk(iw, ID_ILBM, ID_BODY);
+        StopOnExit(iw, ID_ILBM, ID_FORM);
+        EntryHandler(iw, ID_ILBM, ID_BODY, IFFSLI_ROOT, &eh, NULL);
+        ExitHandler(iw, ID_ILBM, ID_BODY, IFFSLI_ROOT, &xh, NULL);
+        APTR uitem = AllocLocalItem(ID_ILBM, ID_NAME, MAKE_ID('u','s','e','r'), 8);
+        SetLocalItemPurge(uitem, &ph);
+        CHECK(StoreLocalItem(iw, uitem, IFFSLI_ROOT) == 0, "EA-IFF85 StoreLocalItem ROOT");
+        CHECK(FindLocalItem(iw, ID_ILBM, ID_NAME, MAKE_ID('u','s','e','r')) == uitem, "EA-IFF85 FindLocalItem");
+
+        /* Stop at FORM 1 BODY */
+        CHECK(ParseIFF(iw, IFFPARSE_SCAN) == 0, "EA-IFF85 stop at FORM 1 BODY");
+        CHECK(FindPropContext(iw) != NULL && FindPropContext(iw)->cn_ID == ID_LIST, "EA-IFF85 FindPropContext == LIST");
+        struct StoredProperty *sp1 = FindProp(iw, ID_ILBM, ID_NAME);
+        CHECK(sp1 && sp1->sp_Size == 5 && memcmp(sp1->sp_Data, "Over!", 5) == 0, "EA-IFF85 FORM 1 overrides PROP");
+        /* StopOnExit at FORM 1 */
+        CHECK(ParseIFF(iw, IFFPARSE_SCAN) == IFFERR_EOC, "EA-IFF85 StopOnExit FORM 1");
+        /* Stop at FORM 2 BODY — must inherit PROP "Base3"! */
+        CHECK(ParseIFF(iw, IFFPARSE_SCAN) == 0, "EA-IFF85 stop at FORM 2 BODY");
+        struct StoredProperty *sp2 = FindProp(iw, ID_ILBM, ID_NAME);
+        CHECK(sp2 && sp2->sp_Size == 5 && memcmp(sp2->sp_Data, "Base3", 5) == 0, "EA-IFF85 FORM 2 reverts to PROP");
+        CHECK(g_iff_entry_hits == 2 && g_iff_exit_hits == 1, "EA-IFF85 EntryHandler & ExitHandler invoked");
+        FreeIFF(iw);
+        CHECK(g_iff_purge_hits == 1, "EA-IFF85 LocalContextItem purge hook invoked on CloseIFF");
+
+        /* Overrun / truncated child chunk rejected with IFFERR_MANGLED */
+        UBYTE bad_iff[20];
+        memset(bad_iff, 0, sizeof(bad_iff));
+        DT_W32BE(bad_iff, 0, ID_FORM); DT_W32BE(bad_iff, 4, 12); DT_W32BE(bad_iff, 8, MAKE_ID('T','E','S','T'));
+        DT_W32BE(bad_iff, 12, ID_NAME); DT_W32BE(bad_iff, 16, 999);
+        struct IFFHandle *ib = AllocIFF();
+        InitIFFasBuf(ib, bad_iff, sizeof(bad_iff), FALSE);
+        OpenIFF(ib, IFFF_READ);
+        CHECK(ParseIFF(ib, IFFPARSE_SCAN) == IFFERR_MANGLED, "EA-IFF85 virtual-EOF overrun -> IFFERR_MANGLED");
+        FreeIFF(ib);
+
+        /* B. ILBM: OCS 4-bit CMAP scaling (0xF0->0xFF), GRAB, SPRT, CRNG, NAME, AUTH, (c) , ANNO, FVER, PDTA_BitMapHeader */
+        UBYTE ilbm_b[256];
+        struct IFFHandle *im = AllocIFF();
+        InitIFFasBuf(im, ilbm_b, sizeof(ilbm_b), TRUE);
+        OpenIFF(im, IFFF_WRITE);
+        PushChunk(im, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE bmhd[20]; memset(bmhd, 0, sizeof(bmhd));
+        DT_W16BE(bmhd, 0, 8); DT_W16BE(bmhd, 2, 2); bmhd[8] = 1; bmhd[9] = mskHasTransparentColor;
+        DT_W16BE(bmhd, 12, 0); bmhd[14] = 10; bmhd[15] = 11;
+        PushChunk(im, 0, ID_BMHD, IFFSIZE_UNKNOWN); WriteChunkBytes(im, bmhd, 20); PopChunk(im);
+        UBYTE cmap[6] = { 0x00,0x00,0x00, 0xF0,0x80,0x00 }; /* OCS 4-bit left-justified */
+        PushChunk(im, 0, ID_CMAP, IFFSIZE_UNKNOWN); WriteChunkBytes(im, cmap, 6); PopChunk(im);
+        UBYTE grab[4] = { 0,3, 0,1 };
+        PushChunk(im, 0, ID_GRAB, IFFSIZE_UNKNOWN); WriteChunkBytes(im, grab, 4); PopChunk(im);
+        UBYTE sprt[2] = { 0,2 };
+        PushChunk(im, 0, ID_SPRT, IFFSIZE_UNKNOWN); WriteChunkBytes(im, sprt, 2); PopChunk(im);
+        UBYTE crng[8] = { 0,0, 0x10,0x00, 0,1, 0,1 };
+        PushChunk(im, 0, ID_CRNG, IFFSIZE_UNKNOWN); WriteChunkBytes(im, crng, 8); PopChunk(im);
+        PushChunk(im, 0, ID_NAME, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "TestPic", 7); PopChunk(im);
+        PushChunk(im, 0, ID_AUTH, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "EA85", 4); PopChunk(im);
+        PushChunk(im, 0, ID_COPY, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "1987 EA", 7); PopChunk(im);
+        PushChunk(im, 0, ID_ANNO, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "Note", 4); PopChunk(im);
+        PushChunk(im, 0, ID_FVER, IFFSIZE_UNKNOWN); WriteChunkBytes(im, "1.0", 3); PopChunk(im);
+        UBYTE ibody[4] = { 0xAA,0x00, 0x55,0x00 };
+        PushChunk(im, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(im, ibody, 4); PopChunk(im);
+        PopChunk(im);
+        ULONG ilbm_sz = im->iff_BufSize;
+        FreeIFF(im);
+        dt_object_t *do_ilbm = dt_open_memory("meta.ilbm", ilbm_b, ilbm_sz);
+        CHECK(do_ilbm && do_ilbm->dt_GroupID == GID_PICTURE && do_ilbm->iff_has_bmhd, "EA-IFF85 ILBM decode + BMHD");
+        CHECK(do_ilbm && (do_ilbm->pic_argb[0] >> 24) == 0xFF && (do_ilbm->pic_argb[1] >> 24) == 0x00,
+              "EA-IFF85 ILBM mskHasTransparentColor");
+        CHECK(do_ilbm && (do_ilbm->pic_argb[0] & 0x00FFFFFFU) == 0x00FF8800U, "EA-IFF85 ILBM OCS 4-bit CMAP scale 0xF0->0xFF");
+        CHECK(do_ilbm && do_ilbm->iff_grab_x == 3 && do_ilbm->iff_grab_y == 1 && do_ilbm->iff_sprt == 2 &&
+              do_ilbm->iff_crng_count == 1 && strcmp(do_ilbm->meta_title, "TestPic") == 0 &&
+              strcmp(do_ilbm->meta_artist, "EA85") == 0 && strcmp(do_ilbm->iff_copyright, "1987 EA") == 0,
+              "EA-IFF85 ILBM GRAB/SPRT/CRNG/NAME/AUTH/(c)");
+        struct BitMapHeader *pbmhd = NULL;
+        struct TagItem gtags[2] = { { PDTA_BitMapHeader, (IPTR)&pbmhd }, { TAG_DONE, 0 } };
+        CHECK(do_ilbm && GetDTAttrsA(do_ilbm, gtags) == 1 && pbmhd && pbmhd->w == 8 && pbmhd->xAspect == 10,
+              "EA-IFF85 GetDTAttrsA PDTA_BitMapHeader");
+        DisposeDTObject(do_ilbm);
+
+        /* C. 8SVX: Stereo CHAN=6 + VHDR + bounds safety on truncated fib-delta */
+        UBYTE svx[128];
+        struct IFFHandle *is = AllocIFF();
+        InitIFFasBuf(is, svx, sizeof(svx), TRUE);
+        OpenIFF(is, IFFF_WRITE);
+        PushChunk(is, ID_8SVX, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE vhdr[20]; memset(vhdr, 0, sizeof(vhdr));
+        DT_W32BE(vhdr, 0, 4); DT_W16BE(vhdr, 12, 11025); vhdr[14] = 1; vhdr[15] = 0; DT_W32BE(vhdr, 16, 0x00010000U);
+        PushChunk(is, 0, ID_VHDR, IFFSIZE_UNKNOWN); WriteChunkBytes(is, vhdr, 20); PopChunk(is);
+        UBYTE chan6[4] = { 0,0,0,6 };
+        PushChunk(is, 0, ID_CHAN, IFFSIZE_UNKNOWN); WriteChunkBytes(is, chan6, 4); PopChunk(is);
+        UBYTE pan0[4] = { 0,0,0x80,0 };
+        PushChunk(is, 0, ID_PAN, IFFSIZE_UNKNOWN); WriteChunkBytes(is, pan0, 4); PopChunk(is);
+        signed char sbody[8] = { 10, 20, 30, 40, -10, -20, -30, -40 };
+        PushChunk(is, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(is, sbody, 8); PopChunk(is);
+        PopChunk(is);
+        ULONG svx_sz = is->iff_BufSize;
+        FreeIFF(is);
+        dt_object_t *do_svx = dt_open_memory("stereo.8svx", svx, svx_sz);
+        CHECK(do_svx && do_svx->dt_GroupID == GID_SOUND && do_svx->pcm_ch == 2 && do_svx->pcm16 &&
+              do_svx->pcm16_ch == 2 && do_svx->pcm16_frames == 4 && do_svx->iff_chan == 6 && do_svx->iff_pan == 0x8000,
+              "EA-IFF85 8SVX stereo CHAN=6 & PAN");
+        DisposeDTObject(do_svx);
+
+        /* Truncated FibDelta (bsz=1) must NOT crash/underflow */
+        UBYTE bad_svx[64];
+        struct IFFHandle *is2 = AllocIFF();
+        InitIFFasBuf(is2, bad_svx, sizeof(bad_svx), TRUE);
+        OpenIFF(is2, IFFF_WRITE);
+        PushChunk(is2, ID_8SVX, ID_FORM, IFFSIZE_UNKNOWN);
+        vhdr[15] = 1; /* cmpFibDelta */
+        PushChunk(is2, 0, ID_VHDR, IFFSIZE_UNKNOWN); WriteChunkBytes(is2, vhdr, 20); PopChunk(is2);
+        UBYTE tiny[1] = { 0 };
+        PushChunk(is2, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(is2, tiny, 1); PopChunk(is2);
+        PopChunk(is2);
+        ULONG bsvx_sz = is2->iff_BufSize;
+        FreeIFF(is2);
+        dt_object_t *do_bsvx = dt_open_memory("bad.8svx", bad_svx, bsvx_sz);
+        CHECK(do_bsvx == NULL || do_bsvx->pcm_samples == NULL, "EA-IFF85 8SVX FibDelta bsz=1 safe reject");
+        if (do_bsvx) DisposeDTObject(do_bsvx);
+
+        /* D. FTXT: FONS FontSpecifier + CSI/ESC/CR stripping */
+        UBYTE ftxt_b[128];
+        struct IFFHandle *ift = AllocIFF();
+        InitIFFasBuf(ift, ftxt_b, sizeof(ftxt_b), TRUE);
+        OpenIFF(ift, IFFF_WRITE);
+        PushChunk(ift, ID_FTXT, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE fons[10] = { 1,0,1,1, 'T','o','p','a','z',0 };
+        PushChunk(ift, 0, ID_FONS, IFFSIZE_UNKNOWN); WriteChunkBytes(ift, fons, 10); PopChunk(ift);
+        const char *ftxt_raw = "\x1B[1mHi\x1B[0m\r\nOk\x9B" "31m!";
+        PushChunk(ift, 0, ID_CHRS, IFFSIZE_UNKNOWN); WriteChunkBytes(ift, ftxt_raw, (LONG)strlen(ftxt_raw)); PopChunk(ift);
+        PopChunk(ift);
+        ULONG ftxt_sz = ift->iff_BufSize;
+        FreeIFF(ift);
+        dt_object_t *do_ftxt = dt_open_memory("strip.ftxt", ftxt_b, ftxt_sz);
+        CHECK(do_ftxt && do_ftxt->text_buf && strstr(do_ftxt->text_buf, "Topaz") &&
+              strstr(do_ftxt->text_buf, "Hi\nOk!") && !strchr(do_ftxt->text_buf, '\r') && !strchr(do_ftxt->text_buf, '\x1B'),
+              "EA-IFF85 FTXT FONS + ANSI CSI/CR stripper");
+        DisposeDTObject(do_ftxt);
+
+        /* E. SMUS: SHDR + INS1 + TRAK SEvents incl. March 1987 SID_Clef (135) & SID_Tempo (136) */
+        UBYTE smus_b[128];
+        struct IFFHandle *ism = AllocIFF();
+        InitIFFasBuf(ism, smus_b, sizeof(smus_b), TRUE);
+        OpenIFF(ism, IFFF_WRITE);
+        PushChunk(ism, ID_SMUS, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE shdr[4] = { 0x3C, 0x00, 127, 1 }; /* 120 BPM */
+        PushChunk(ism, 0, ID_SHDR, IFFSIZE_UNKNOWN); WriteChunkBytes(ism, shdr, 4); PopChunk(ism);
+        UBYTE ins1[9] = { 0, 0, 0, 0, 'P','i','a','n','o' };
+        PushChunk(ism, 0, ID_INS1, IFFSIZE_UNKNOWN); WriteChunkBytes(ism, ins1, 9); PopChunk(ism);
+        UBYTE trak[8] = { SID_Clef, 0, SID_Tempo, 140, 60, 2, SID_Rest, 2 };
+        PushChunk(ism, 0, ID_TRAK, IFFSIZE_UNKNOWN); WriteChunkBytes(ism, trak, 8); PopChunk(ism);
+        PopChunk(ism);
+        ULONG smus_sz = ism->iff_BufSize;
+        FreeIFF(ism);
+        dt_object_t *do_smus = dt_open_memory("march87.smus", smus_b, smus_sz);
+        CHECK(do_smus && do_smus->text_buf && strstr(do_smus->text_buf, "Piano") &&
+              strstr(do_smus->text_buf, "clef=treble") && strstr(do_smus->text_buf, "tempo=140 BPM") &&
+              strstr(do_smus->text_buf, "1 notes, 1 rests"),
+              "EA-IFF85 SMUS SHDR/INS1/SID_Clef/SID_Tempo");
+        DisposeDTObject(do_smus);
+
+        /* F. ANIM: Keyframe + ANHD/DLTA Method 2 (LongDelta) + Method 3 (ShortDelta) + reltime */
+        UBYTE anim_b[512];
+        struct IFFHandle *ian = AllocIFF();
+        InitIFFasBuf(ian, anim_b, sizeof(anim_b), TRUE);
+        OpenIFF(ian, IFFF_WRITE);
+        PushChunk(ian, ID_ANIM, ID_FORM, IFFSIZE_UNKNOWN);
+        /* Frame 0: 32x1 1-plane all zeros, pal[0]=black, pal[1]=white */
+        PushChunk(ian, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE abmhd[20]; memset(abmhd, 0, sizeof(abmhd));
+        DT_W16BE(abmhd, 0, 32); DT_W16BE(abmhd, 2, 1); abmhd[8] = 1;
+        PushChunk(ian, 0, ID_BMHD, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, abmhd, 20); PopChunk(ian);
+        UBYTE acmap[6] = { 0,0,0, 255,255,255 };
+        PushChunk(ian, 0, ID_CMAP, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, acmap, 6); PopChunk(ian);
+        UBYTE abody[4] = { 0,0,0,0 };
+        PushChunk(ian, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, abody, 4); PopChunk(ian);
+        PopChunk(ian);
+        /* Frame 1: Method 2 LongDelta sets first 32-bit word to 0x80000000 (pixel 0 = white) */
+        PushChunk(ian, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        UBYTE anhd[40]; memset(anhd, 0, sizeof(anhd));
+        anhd[0] = 2; DT_W32BE(anhd, 14, 5); /* 5 jiffies = 12 fps */
+        PushChunk(ian, 0, ID_ANHD, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, anhd, 40); PopChunk(ian);
+        UBYTE dlta2[40]; memset(dlta2, 0, sizeof(dlta2));
+        DT_W32BE(dlta2, 0, 32); /* plane 0 offset */
+        DT_W16BE(dlta2, 32, 0); /* skip 0 longs */
+        dlta2[34] = 0x80;       /* write 0x80000000 */
+        DT_W16BE(dlta2, 38, 0xFFFF);
+        PushChunk(ian, 0, ID_DLTA, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, dlta2, 40); PopChunk(ian);
+        PopChunk(ian);
+        /* Frame 2: Method 3 ShortDelta sets word 0 to 0x4000 (pixel 1 = white) */
+        PushChunk(ian, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        anhd[0] = 3;
+        PushChunk(ian, 0, ID_ANHD, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, anhd, 40); PopChunk(ian);
+        UBYTE dlta3[38]; memset(dlta3, 0, sizeof(dlta3));
+        DT_W32BE(dlta3, 0, 32);
+        DT_W16BE(dlta3, 32, 0);
+        DT_W16BE(dlta3, 34, 0x4000);
+        DT_W16BE(dlta3, 36, 0xFFFF);
+        PushChunk(ian, 0, ID_DLTA, IFFSIZE_UNKNOWN); WriteChunkBytes(ian, dlta3, 38); PopChunk(ian);
+        PopChunk(ian);
+        PopChunk(ian);
+        ULONG anim_sz = ian->iff_BufSize;
+        FreeIFF(ian);
+        dt_object_t *do_anim = dt_open_memory("delta.anim", anim_b, anim_sz);
+        CHECK(do_anim && do_anim->dt_GroupID == GID_ANIMATION && do_anim->anim_count == 3 &&
+              do_anim->anim_fps == 12 &&
+              do_anim->anim_frames[0].argb[0] == 0xFF000000U &&
+              do_anim->anim_frames[1].argb[0] == 0xFFFFFFFFU &&
+              do_anim->anim_frames[2].argb[1] == 0xFFFFFFFFU,
+              "EA-IFF85 ANIM ANHD/DLTA methods 2+3 & reltime");
+        DisposeDTObject(do_anim);
+
+        /* G. FORM HEAD (Flow outline), FORM WORD (ProWrite), FORM PREF */
+        UBYTE doc_b[128];
+        struct IFFHandle *ih = AllocIFF();
+        InitIFFasBuf(ih, doc_b, sizeof(doc_b), TRUE);
+        OpenIFF(ih, IFFF_WRITE);
+        PushChunk(ih, ID_HEAD, ID_FORM, IFFSIZE_UNKNOWN);
+        PushChunk(ih, 0, ID_TEXT, IFFSIZE_UNKNOWN); WriteChunkBytes(ih, "Root", 4); PopChunk(ih);
+        UBYTE nest1[2] = { 0,1 };
+        PushChunk(ih, 0, ID_NEST, IFFSIZE_UNKNOWN); WriteChunkBytes(ih, nest1, 2); PopChunk(ih);
+        PushChunk(ih, 0, ID_TEXT, IFFSIZE_UNKNOWN); WriteChunkBytes(ih, "Child", 5); PopChunk(ih);
+        PopChunk(ih);
+        ULONG head_sz = ih->iff_BufSize; FreeIFF(ih);
+        dt_object_t *do_head = dt_open_memory("out.head", doc_b, head_sz);
+        CHECK(do_head && do_head->dt_GroupID == GID_DOCUMENT && strstr(do_head->text_buf, "  - Child"),
+              "EA-IFF85 FORM HEAD outline");
+        DisposeDTObject(do_head);
+
+        struct IFFHandle *iwd = AllocIFF();
+        InitIFFasBuf(iwd, doc_b, sizeof(doc_b), TRUE);
+        OpenIFF(iwd, IFFF_WRITE);
+        PushChunk(iwd, ID_WORD, ID_FORM, IFFSIZE_UNKNOWN);
+        PushChunk(iwd, 0, ID_TEXT, IFFSIZE_UNKNOWN); WriteChunkBytes(iwd, "Page \x80", 6); PopChunk(iwd);
+        PushChunk(iwd, 0, ID_PAGE, IFFSIZE_UNKNOWN); PopChunk(iwd);
+        PopChunk(iwd);
+        ULONG word_sz = iwd->iff_BufSize; FreeIFF(iwd);
+        dt_object_t *do_word = dt_open_memory("doc.word", doc_b, word_sz);
+        CHECK(do_word && do_word->dt_GroupID == GID_DOCUMENT && strstr(do_word->text_buf, "[PAGE#]") &&
+              strstr(do_word->text_buf, "Page Break"),
+              "EA-IFF85 FORM WORD document");
+        DisposeDTObject(do_word);
+
+        /* H. Top-level LIST ILBM with shared PROP ILBM inherited by 2 child FORMs */
+        UBYTE li_b[256];
+        struct IFFHandle *il = AllocIFF();
+        InitIFFasBuf(il, li_b, sizeof(li_b), TRUE);
+        OpenIFF(il, IFFF_WRITE);
+        PushChunk(il, ID_ILBM, ID_LIST, IFFSIZE_UNKNOWN);
+        PushChunk(il, ID_ILBM, ID_PROP, IFFSIZE_UNKNOWN);
+        UBYTE pbm[20]; memset(pbm, 0, sizeof(pbm)); DT_W16BE(pbm, 0, 8); DT_W16BE(pbm, 2, 1); pbm[8] = 1;
+        PushChunk(il, 0, ID_BMHD, IFFSIZE_UNKNOWN); WriteChunkBytes(il, pbm, 20); PopChunk(il);
+        UBYTE pcm[6] = { 0,0,0, 0,255,0 };
+        PushChunk(il, 0, ID_CMAP, IFFSIZE_UNKNOWN); WriteChunkBytes(il, pcm, 6); PopChunk(il);
+        PopChunk(il);
+        UBYTE fb1[2] = { 0x80, 0x00 }, fb2[2] = { 0x40, 0x00 };
+        PushChunk(il, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        PushChunk(il, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(il, fb1, 2); PopChunk(il);
+        PopChunk(il);
+        PushChunk(il, ID_ILBM, ID_FORM, IFFSIZE_UNKNOWN);
+        PushChunk(il, 0, ID_BODY, IFFSIZE_UNKNOWN); WriteChunkBytes(il, fb2, 2); PopChunk(il);
+        PopChunk(il);
+        PopChunk(il);
+        ULONG li_sz = il->iff_BufSize; FreeIFF(il);
+        dt_object_t *do_li = dt_open_memory("gallery.iff", li_b, li_sz);
+        CHECK(do_li && do_li->iff_is_container == 1 && do_li->anim_count == 2 &&
+              do_li->anim_frames[0].argb[0] == 0xFF00FF00U &&
+              do_li->anim_frames[1].argb[1] == 0xFF00FF00U,
+              "EA-IFF85 LIST ILBM with shared PROP inheritance");
+        DisposeDTObject(do_li);
+    }
+
+    /* ==================== DataTypes v47.5: 54 Aminet util/dtype Decoders ==================== */
+    {
+        CHECK(datatypes_count() >= 171, "datatypes_count() >= 171 (v47.5 Aminet)");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.faxx", NULL)->dtn_Header.dth_BaseName, "faxx") == 0, "DT obtain faxx");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.deep", NULL)->dtn_Header.dth_BaseName, "deep") == 0, "DT obtain deep");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.psd",  NULL)->dtn_Header.dth_BaseName, "psd") == 0,  "DT obtain psd");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.dds",  NULL)->dtn_Header.dth_BaseName, "dds") == 0,  "DT obtain dds");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.scr",  NULL)->dtn_Header.dth_BaseName, "zxscr") == 0,"DT obtain zxscr");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.qoa",  NULL)->dtn_Header.dth_BaseName, "qoa") == 0,  "DT obtain qoa");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.cdxl", NULL)->dtn_Header.dth_BaseName, "cdxl") == 0, "DT obtain cdxl");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.lzx",  NULL)->dtn_Header.dth_BaseName, "lzx") == 0,  "DT obtain lzx");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.catalog", NULL)->dtn_Header.dth_BaseName, "catalog") == 0, "DT obtain catalog");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.dxf",  NULL)->dtn_Header.dth_BaseName, "dxf") == 0,  "DT obtain dxf");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.vtx",  NULL)->dtn_Header.dth_BaseName, "vtx") == 0,  "DT obtain vtx");
+        CHECK(strcmp(ObtainDataTypeA(0, "a.ttf",  NULL)->dtn_Header.dth_BaseName, "ttf") == 0,  "DT obtain ttf");
+
+        #define AM_W16BE(b,o,v) do { (b)[(o)]=(UBYTE)((v)>>8); (b)[(o)+1]=(UBYTE)(v); } while(0)
+        #define AM_W32BE(b,o,v) do { (b)[(o)]=(UBYTE)((v)>>24); (b)[(o)+1]=(UBYTE)((v)>>16); (b)[(o)+2]=(UBYTE)((v)>>8); (b)[(o)+3]=(UBYTE)(v); } while(0)
+        #define AM_W16LE(b,o,v) do { (b)[(o)]=(UBYTE)(v); (b)[(o)+1]=(UBYTE)((v)>>8); } while(0)
+        #define AM_W32LE(b,o,v) do { (b)[(o)]=(UBYTE)(v); (b)[(o)+1]=(UBYTE)((v)>>8); (b)[(o)+2]=(UBYTE)((v)>>16); (b)[(o)+3]=(UBYTE)((v)>>24); } while(0)
+        #define AM_PIC(nm, buf, len, base) do { \
+            dt_object_t *_o = dt_open_memory((nm), (buf), (ULONG)(len)); \
+            CHECK(_o && strcmp(_o->dt_Type.dtn_Header.dth_BaseName, (base)) == 0 && _o->dt_GroupID == GID_PICTURE && _o->pic_argb != NULL && _o->pic_w > 0, \
+                  "DT v47.5 pic " nm " -> " base); \
+            if (_o) DisposeDTObject(_o); \
+        } while(0)
+        #define AM_SND(nm, buf, len, base) do { \
+            dt_object_t *_o = dt_open_memory((nm), (buf), (ULONG)(len)); \
+            CHECK(_o && strcmp(_o->dt_Type.dtn_Header.dth_BaseName, (base)) == 0 && _o->dt_GroupID == GID_SOUND && (_o->pcm16 != NULL || _o->pcm_samples != NULL) && _o->pcm_rate > 0, \
+                  "DT v47.5 snd " nm " -> " base); \
+            if (_o) DisposeDTObject(_o); \
+        } while(0)
+        #define AM_ANM(nm, buf, len, base) do { \
+            dt_object_t *_o = dt_open_memory((nm), (buf), (ULONG)(len)); \
+            CHECK(_o && strcmp(_o->dt_Type.dtn_Header.dth_BaseName, (base)) == 0 && _o->dt_GroupID == GID_ANIMATION && _o->anim_count >= 1, \
+                  "DT v47.5 anim " nm " -> " base); \
+            if (_o) DisposeDTObject(_o); \
+        } while(0)
+
+        /* 1. FAXX */
+        { UBYTE b[48] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,40); memcpy(b+8,"FAXX",4);
+          memcpy(b+12,"FXHD",4); AM_W32BE(b,16,10); AM_W16BE(b,20,8); AM_W16BE(b,22,4); b[29]=0;
+          memcpy(b+30,"PAGE",4); AM_W32BE(b,34,4); b[38]=0xAA; b[39]=0x55; AM_PIC("t.faxx",b,42,"faxx"); }
+        /* 2. DEEP */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"DEEP",4);
+          memcpy(b+12,"DGBL",4); AM_W32BE(b,16,8); AM_W16BE(b,20,2); AM_W16BE(b,22,2);
+          memcpy(b+28,"DPEL",4); AM_W32BE(b,32,4); AM_W32BE(b,36,3);
+          memcpy(b+40,"DBOD",4); AM_W32BE(b,44,12); b[48]=255; AM_PIC("t.deep",b,60,"deep"); }
+        /* 3. RGFX */
+        { UBYTE b[80] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,72); memcpy(b+8,"RGFX",4);
+          memcpy(b+12,"RGHD",4); AM_W32BE(b,16,32); AM_W32BE(b,28,2); AM_W32BE(b,32,2); AM_W32BE(b,44,24);
+          memcpy(b+52,"RBOD",4); AM_W32BE(b,56,12); b[60]=200; AM_PIC("t.rgfx",b,72,"rgfx"); }
+        /* 4. RGB8 */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"RGB8",4);
+          memcpy(b+12,"BMHD",4); AM_W32BE(b,16,20); AM_W16BE(b,20,2); AM_W16BE(b,22,2);
+          memcpy(b+40,"BODY",4); AM_W32BE(b,44,8); b[48]=255; b[51]=4; AM_PIC("t.rgb8",b,56,"rgbx"); }
+        /* 5. YUVN */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"YUVN",4);
+          memcpy(b+12,"YCHD",4); AM_W32BE(b,16,10); AM_W16BE(b,20,2); AM_W16BE(b,22,2); b[29]=3;
+          memcpy(b+30,"DATY",4); AM_W32BE(b,34,4); memset(b+38,180,4);
+          memcpy(b+42,"DATU",4); AM_W32BE(b,46,4); memset(b+50,128,4); AM_PIC("t.yuvn",b,54,"yuvn"); }
+        /* 6. NAIL */
+        { UBYTE b[40] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,32); memcpy(b+8,"NAIL",4);
+          memcpy(b+12,"NAIL",4); AM_W32BE(b,16,12); AM_W16BE(b,20,2); AM_W16BE(b,22,2); AM_W16BE(b,24,8);
+          AM_PIC("t.nail",b,32,"nail"); }
+        /* 7. IFF-PBM */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"PBM ",4);
+          memcpy(b+12,"BMHD",4); AM_W32BE(b,16,20); AM_W16BE(b,20,4); AM_W16BE(b,22,2);
+          memcpy(b+40,"BODY",4); AM_W32BE(b,44,8); memset(b+48,100,8); AM_PIC("t.lbm",b,56,"iffpbm"); }
+        /* 8. REKO */
+        { UBYTE b[64] = {0}; memcpy(b,"REKO",4); AM_W16BE(b,12,8); AM_W16BE(b,14,8); b[20]=24; b[21]=1;
+          AM_PIC("cards.reko",b,256 > sizeof(b) ? sizeof(b) : 64,"reko"); }
+        /* 9. PSD */
+        { UBYTE b[64] = {0}; memcpy(b,"8BPS",4); AM_W16BE(b,4,1); AM_W16BE(b,12,3);
+          AM_W32BE(b,14,2); AM_W32BE(b,18,2); AM_W16BE(b,22,8); AM_W16BE(b,24,3);
+          memset(b+40,200,12); AM_PIC("t.psd",b,52,"psd"); }
+        /* 10. DDS (DXT1) */
+        { UBYTE b[128+8] = {0}; memcpy(b,"DDS ",4); AM_W32LE(b,4,124); AM_W32LE(b,12,4); AM_W32LE(b,16,4);
+          AM_W32LE(b,80,4); memcpy(b+84,"DXT1",4); AM_W16LE(b,128,0xF800); AM_W16LE(b,130,0x001F);
+          AM_PIC("t.dds",b,sizeof(b),"dds"); }
+        /* 11. Sun Raster */
+        { UBYTE b[48] = {0}; AM_W32BE(b,0,0x59A66A95U); AM_W32BE(b,4,2); AM_W32BE(b,8,2); AM_W32BE(b,12,24);
+          AM_W32BE(b,20,1); AM_PIC("t.ras",b,44,"sunraster"); }
+        /* 12. SGI RGB */
+        { static UBYTE b[528]; memset(b,0,sizeof(b)); AM_W16BE(b,0,0x01DA); b[2]=0; b[3]=1;
+          AM_W16BE(b,6,2); AM_W16BE(b,8,2); AM_W16BE(b,10,3); AM_PIC("t.sgi",b,sizeof(b),"sgi"); }
+        /* 13. QRT */
+        { UBYTE b[4+16] = {0}; AM_W16LE(b,0,2); AM_W16LE(b,2,2); memset(b+4,120,16); AM_PIC("t.qrt",b,sizeof(b),"qrt"); }
+        /* 14. MSP */
+        { UBYTE b[40] = {0}; memcpy(b,"DanM",4); AM_W16LE(b,4,8); AM_W16LE(b,6,4); AM_PIC("t.msp",b,36,"msp"); }
+        /* 15. WBMP */
+        { UBYTE b[10] = {0,0,8,4,0xAA,0x55,0xAA,0x55}; AM_PIC("t.wbmp",b,8,"wbmp"); }
+        /* 16. ZX Spectrum SCR */
+        { static UBYTE b[6912]; memset(b,0xAA,6144); memset(b+6144,0x42,768); AM_PIC("t.scr",b,sizeof(b),"zxscr"); }
+        /* 17. RISC OS Sprite */
+        { UBYTE b[80] = {0}; AM_W32LE(b,0,1); AM_W32LE(b,4,16); AM_W32LE(b,28,0); AM_W32LE(b,32,1);
+          AM_W32LE(b,40,31); AM_W32LE(b,44,44); AM_W32LE(b,52,21); AM_PIC("t.spr",b,64,"riscossprite"); }
+        /* 18. Sinclair QL */
+        { static UBYTE b[32768]; memset(b,0xF0,sizeof(b)); AM_PIC("t.ql",b,sizeof(b),"ql"); }
+        /* 19. Palm IMGV */
+        { UBYTE b[32] = {0}; AM_W16BE(b,0,8); AM_W16BE(b,2,4); AM_W16BE(b,4,1); b[8]=1; AM_PIC("t.imgv",b,20,"palmimg"); }
+        /* 20. Kodak PhotoCD */
+        { static UBYTE b[2100]; memset(b,0,sizeof(b)); memcpy(b+2048,"PCD_IPI",7); AM_PIC("t.pcd",b,sizeof(b),"pcd"); }
+        /* 21. JPEG 2000 */
+        { UBYTE b[32] = {0,0,0,0x0C,'j','P',' ',' '}; memcpy(b+12,"ihdr",4); AM_W32BE(b,16,64); AM_W32BE(b,20,96);
+          AM_W16BE(b,24,3); AM_PIC("t.jp2",b,sizeof(b),"jp2"); }
+        /* 22. AVIF */
+        { UBYTE b[36] = {0,0,0,16,'f','t','y','p','a','v','i','f'}; memcpy(b+16,"ispe",4);
+          AM_W32BE(b,24,128); AM_W32BE(b,28,96); AM_PIC("t.avif",b,sizeof(b),"avif"); }
+        /* 23. HEIC */
+        { UBYTE b[36] = {0,0,0,16,'f','t','y','p','h','e','i','c'}; memcpy(b+16,"ispe",4);
+          AM_W32BE(b,24,128); AM_W32BE(b,28,96); AM_PIC("t.heic",b,sizeof(b),"heic"); }
+        /* 24. JXL */
+        { UBYTE b[16] = {0,0,0,0x0C,'J','X','L',' '}; AM_PIC("t.jxl",b,sizeof(b),"jxl"); }
+        /* 25. Canon CR2 */
+        { UBYTE b[32] = {'I','I',0x2A,0x00,16,0,0,0,'C','R',2,0}; AM_PIC("t.cr2",b,sizeof(b),"cr2"); }
+        /* 26. WPG */
+        { UBYTE b[32] = {0xFF,'W','P','C',16,0,0,0,1,0x16}; b[16]=0x04; b[17]=8; AM_W16LE(b,18,10); AM_W16LE(b,20,10);
+          AM_W16LE(b,22,40); AM_W16LE(b,24,40); AM_PIC("t.wpg",b,sizeof(b),"wpg"); }
+        /* 27. BeBox Screen */
+        { UBYTE b[32] = {'B','e','S','c'}; AM_W32BE(b,4,2); AM_W32BE(b,8,2); AM_W32BE(b,12,32); AM_PIC("t.be",b,sizeof(b),"bescreen"); }
+        /* 28. DXF */
+        { const char *s = "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n100\n21\n100\n0\nENDSEC\n";
+          AM_PIC("t.dxf",(const UBYTE*)s,(ULONG)strlen(s),"dxf"); }
+        /* 29. XFig */
+        { const char *s = "#FIG 3.2\nLandscape\n1 3 0 1 0 7 50 -1 -1 0.0 1 0.0 1000 1000 400 400 0 0 0 0\n";
+          AM_PIC("t.fig",(const UBYTE*)s,(ULONG)strlen(s),"xfig"); }
+        /* 30. AMF */
+        { UBYTE b[32] = {'A','M','F',' '}; AM_W16BE(b,12,2); AM_W16BE(b,14,4); AM_PIC("t.amf",b,sizeof(b),"amf"); }
+        /* 31. PostScript */
+        { const char *s = "%!PS-Adobe-3.0\n10 10 moveto 100 100 lineto stroke\n";
+          AM_PIC("t.ps",(const UBYTE*)s,(ULONG)strlen(s),"postscript"); }
+        /* 32. Teletext VTX */
+        { UBYTE b[960]; memset(b,' ',sizeof(b)); b[0]=0x03; memcpy(b+1,"AMIGA TELETEXT",14); AM_PIC("t.vtx",b,sizeof(b),"vtx"); }
+
+        /* 33. QOA (verify exact non-zero LMS decode) */
+        { UBYTE b[8+8+16+8] = {0}; memcpy(b,"qoaf",4); AM_W32BE(b,4,20);
+          b[8]=1; b[9]=0; b[10]=0x2B; b[11]=0x11; AM_W16BE(b,12,20); AM_W16BE(b,14,32);
+          AM_W16BE(b,28,(UWORD)-8192); AM_W16BE(b,30,16384); b[32]=0x60; b[33]=0x12;
+          dt_object_t *qo = dt_open_memory("t.qoa", b, sizeof(b));
+          CHECK(qo && qo->dt_GroupID == GID_SOUND && strcmp(qo->dt_Type.dtn_Header.dth_BaseName, "qoa") == 0 && qo->pcm16 && qo->pcm16_frames == 20 && qo->pcm_rate == 11025 && qo->pcm16[0] != 0,
+                "DT v47.5 QOA exact LMS decode");
+          if (qo) DisposeDTObject(qo); }
+        /* 34. WavPack */
+        { UBYTE b[32] = {0}; memcpy(b,"wvpk",4); AM_W32LE(b,12,256); AM_W32LE(b,24,4 | (9U << 23)); AM_SND("t.wv",b,sizeof(b),"wavpack"); }
+        /* 35. AMR */
+        { UBYTE b[20] = "#!AMR\n\x04\x11\x22\x33\x44\x55\x66\x77\x88\x99\xAA\xBB\xCC"; AM_SND("t.amr",b,sizeof(b),"amr"); }
+        /* 36. AAC ADTS */
+        { UBYTE b[16] = {0xFF,0xF1,0x50,0x40,0x02,0x00,0xFC}; AM_SND("t.aac",b,sizeof(b),"aac"); }
+        /* 37. Bonk */
+        { UBYTE b[24] = {0,'\x42','O','N','K',0}; AM_W32LE(b,6,256); AM_W32LE(b,10,44100); b[14]=1; AM_SND("t.bonk",b,sizeof(b),"bonk"); }
+        /* 38. Westwood AUD */
+        { UBYTE b[28] = {0}; AM_W16LE(b,0,22050); AM_W32LE(b,6,16); b[10]=0; b[11]=99;
+          AM_W16LE(b,12,8); AM_W32LE(b,16,0x0000DEAFU); memset(b+20,0x35,8); AM_SND("t.aud",b,sizeof(b),"aud"); }
+        /* 39. SampleVision SMP */
+        { UBYTE b[132] = {0}; memcpy(b,"SOUND SAMPLE DATA ",18); AM_W32LE(b,112,8); AM_SND("t.smp",b,sizeof(b),"smp"); }
+        /* 40. Yamaha TX16W */
+        { UBYTE b[44] = {0}; memcpy(b,"LM8953",6); b[23]=0x06; b[32]=0x10; b[33]=0x23; b[34]=0x45; AM_SND("t.w01",b,sizeof(b),"tx16w"); }
+        /* 41. MaxonMagic HSN */
+        { UBYTE b[32] = {0}; memcpy(b,"HSND",4); AM_W32BE(b,8,22050); AM_W32BE(b,12,16); AM_SND("t.hsn",b,sizeof(b),"hsn"); }
+        /* 42. Mac snd */
+        { UBYTE b[64] = {0}; AM_W16BE(b,0,1); AM_W16BE(b,2,1); AM_W16BE(b,10,1); AM_W16BE(b,12,0x8051);
+          AM_W32BE(b,16,20); AM_W32BE(b,24,16); AM_W32BE(b,28,22050U<<16); AM_SND("t.sndr",b,sizeof(b),"macsnd"); }
+        /* 43. IFF RSND */
+        { UBYTE b[48] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,40); memcpy(b+8,"RSND",4);
+          memcpy(b+12,"RSHD",4); AM_W32BE(b,16,8); AM_W32BE(b,20,22050); b[24]=1; b[25]=8;
+          memcpy(b+28,"RBOD",4); AM_W32BE(b,32,8); AM_SND("t.rsnd",b,44,"rsnd"); }
+        /* 44. CDXL */
+        { UBYTE b[128] = {0}; AM_W32BE(b,2,96); AM_W16BE(b,14,16); AM_W16BE(b,16,8); AM_W16BE(b,18,1);
+          AM_W16BE(b,20,4); AM_W16BE(b,22,16); AM_W16BE(b,34,0x0F00); AM_ANM("t.cdxl",b,96,"cdxl"); }
+        /* 45. IFF FILM */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,56); memcpy(b+8,"FILM",4);
+          memcpy(b+12,"BMHD",4); AM_W32BE(b,16,4); AM_W16BE(b,20,4); AM_W16BE(b,22,4);
+          memcpy(b+24,"CELL",4); AM_W32BE(b,28,16); AM_ANM("t.film",b,48,"film"); }
+        /* 46. MNG (wrap 1x1 PNG frame) */
+        { static const UBYTE png1[] = {
+            0,0,0,13,'I','H','D','R', 0,0,0,1, 0,0,0,1, 8,2,0,0,0, 0x90,0x77,0x53,0xDE,
+            0,0,0,12,'I','D','A','T', 0x78,0x9C,0x63,0xF8,0xCF,0xC0,0x00,0x00,0x03,0x01,0x01,0x00, 0x18,0xDD,0x8D,0xB0,
+            0,0,0,0,'I','E','N','D', 0xAE,0x42,0x60,0x82
+          };
+          UBYTE b[8 + 20 + sizeof(png1)];
+          memcpy(b,"\x8AMNG\r\n\x1A\n",8); AM_W32BE(b,8,8); memcpy(b+12,"MHDR",4); memset(b+16,0,12);
+          memcpy(b+28,png1,sizeof(png1)); AM_ANM("t.mng",b,sizeof(b),"mng"); }
+        /* 47. DFA */
+        { UBYTE b[32] = {'D','F','I','A'}; AM_W16BE(b,4,4); AM_W16BE(b,6,4); AM_W16BE(b,8,1); AM_W16BE(b,10,10);
+          AM_W32BE(b,12,16); AM_ANM("t.dfa",b,sizeof(b),"dfa"); }
+        /* 48. Binary Hex View */
+        { UBYTE b[32] = {0,1,2,3,'A','B','C',0xDE,0xAD,0xBE,0xEF};
+          dt_object_t *bo = dt_open_memory("rom.dat", b, sizeof(b));
+          CHECK(bo && strcmp(bo->dt_Type.dtn_Header.dth_BaseName, "binary") == 0 && bo->text_buf && strstr(bo->text_buf, "000000:") && strstr(bo->text_buf, "DE AD BE EF"),
+                "DT v47.5 binary hex dump");
+          if (bo) DisposeDTObject(bo); }
+        /* 49. Directory */
+        { dt_object_t *diro = NewDTObjectA(".", NULL);
+          CHECK(diro && strcmp(diro->dt_Type.dtn_Header.dth_BaseName, "directory") == 0 && diro->text_buf && strstr(diro->text_buf, "Directory"),
+                "DT v47.5 directory listing");
+          if (diro) DisposeDTObject(diro); }
+        /* 50. DocDT (PalmDOC TEXtREAd) */
+        { UBYTE b[128] = {0}; memcpy(b+60,"TEXtREAd",8); AM_W16BE(b,76,2);
+          AM_W32BE(b,78,96); AM_W32BE(b,86,104); AM_W16BE(b,96,1); memcpy(b+104,"Hello PalmDOC!",14);
+          dt_object_t *po = dt_open_memory("doc.pdb", b, 118);
+          CHECK(po && strcmp(po->dt_Type.dtn_Header.dth_BaseName, "docdt") == 0 && po->text_buf && strstr(po->text_buf, "Hello PalmDOC!"),
+                "DT v47.5 docdt PalmDOC");
+          if (po) DisposeDTObject(po); }
+        /* 51. LZX (+ Store extract) */
+        { UBYTE b[64] = {'L','Z','X',0}; const char *fn = "hi.txt", *pl = "LZXDATA";
+          AM_W32LE(b,12,7); AM_W32LE(b,16,7); b[21]=0; b[24]=6;
+          memcpy(b+41,fn,6); memcpy(b+47,pl,7);
+          dt_object_t *lo = dt_open_memory("a.lzx", b, 54);
+          CHECK(lo && strcmp(lo->dt_Type.dtn_Header.dth_BaseName, "lzx") == 0 && lo->arc_count == 1 && strcmp(lo->arc_entries[0].name, "hi.txt") == 0,
+                "DT v47.5 lzx archive");
+          int ex_n = 0;
+          CHECK(dt_lzx_extract(b, 54, "/tmp/test_lzx_ext", &ex_n) == 0 && ex_n == 1, "DT v47.5 lzx store extract");
+          if (lo) DisposeDTObject(lo); }
+        /* 52. IFF CTLG Catalog */
+        { UBYTE b[64] = {0}; memcpy(b,"FORM",4); AM_W32BE(b,4,52); memcpy(b+8,"CTLG",4);
+          memcpy(b+12,"LANG",4); AM_W32BE(b,16,8); memcpy(b+20,"english",7);
+          memcpy(b+28,"STRS",4); AM_W32BE(b,32,20); AM_W32BE(b,36,42); AM_W32BE(b,40,8); memcpy(b+44,"Greeting",8);
+          dt_object_t *co = dt_open_memory("app.catalog", b, 56);
+          CHECK(co && strcmp(co->dt_Type.dtn_Header.dth_BaseName, "catalog") == 0 && co->text_buf && strstr(co->text_buf, "[42] Greeting"),
+                "DT v47.5 IFF CTLG catalog");
+          if (co) DisposeDTObject(co); }
+        /* 53. TTF Specimen */
+        { UBYTE b[128] = {0}; AM_W32BE(b,0,0x00010000U); AM_W16BE(b,4,2);
+          memcpy(b+12,"maxp",4); AM_W32BE(b,20,48); AM_W32BE(b,24,6); AM_W16BE(b,52,256);
+          memcpy(b+28,"name",4); AM_W32BE(b,36,64); AM_W32BE(b,40,32);
+          AM_W16BE(b,66,1); AM_W16BE(b,68,18); AM_W16BE(b,70,1); AM_W16BE(b,76,1); AM_W16BE(b,78,5);
+          memcpy(b+82,"Topaz",5); AM_PIC("topaz.ttf",b,sizeof(b),"ttf"); }
+        /* 54. Script */
+        { const char *s = "/* Demo ARexx */\nSAY 'Hello'\n";
+          dt_object_t *so = dt_open_memory("go.rexx", (const UBYTE*)s, (ULONG)strlen(s));
+          CHECK(so && strcmp(so->dt_Type.dtn_Header.dth_BaseName, "script") == 0 && so->text_buf && strstr(so->text_buf, "  1: /* Demo ARexx */"),
+                "DT v47.5 script listing");
+          if (so) DisposeDTObject(so); }
     }
 
     printf("[workbench_subsystems] ALL %d CHECKS PASSED!\n", g_passed);

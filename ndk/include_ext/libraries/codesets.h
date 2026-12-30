@@ -1,4 +1,4 @@
-/* Clean-room codesets.h for Ai XBench 64 v0.7 (codesets.library v6.22) */
+/* Clean-room codesets.h for AmI x64 v0.7 (codesets.library v6.22) */
 #ifndef LIBRARIES_CODESETS_H
 #define LIBRARIES_CODESETS_H
 #include <exec/types.h>

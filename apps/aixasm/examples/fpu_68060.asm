@@ -1,4 +1,4 @@
-; AiXAsm 1.0 Example 4: MC68060 Integer + FPU + Control Register Demo
+; AmI x64 Asm 1.0 Example 4: MC68060 Integer + FPU + Control Register Demo
 ; Ideal for stepping in Debugger & inspecting hotspots in Profiler!
         INCLUDE "hardware/mc68060.i"
 

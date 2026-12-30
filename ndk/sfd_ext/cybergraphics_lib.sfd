@@ -1,4 +1,4 @@
-==id $Id: cybergraphics_lib.sfd 41.20 2026/12/20 AmigaOS68k $
+==id $Id: cybergraphics_lib.sfd 52.0 2026/12/29 AmigaOS68k $
 ==base _CyberGfxBase
 ==basetype struct Library *
 ==libname cybergraphics.library
@@ -48,5 +48,23 @@ VOID UnLockBitMapTagList(APTR handle, struct TagItem *tags) (a0,a1)
 ==varargs
 VOID UnLockBitMapTags(APTR handle, Tag tag1, ...) (a0,a1)
 ULONG ExtractColor(struct RastPort *rp, struct BitMap *bm, ULONG colour, ULONG srcX, ULONG srcY, ULONG width, ULONG height) (a0,a1,d0,d1,d2,d3,d4)
+==reserve 1
 ULONG WriteLUTPixelArray(APTR srcRect, UWORD srcX, UWORD srcY, UWORD srcMod, struct RastPort *rp, APTR colorTab, UWORD destX, UWORD destY, UWORD sizeX, UWORD sizeY, UBYTE ctabFmt) (a0,d0,d1,d2,a1,a2,d3,d4,d5,d6,d7)
+==reserve 2
+ULONG WritePixelArrayAlpha(APTR srcRect, UWORD srcX, UWORD srcY, UWORD srcMod, struct RastPort *rp, UWORD destX, UWORD destY, UWORD sizeX, UWORD sizeY, ULONG globalAlpha) (a0,d0,d1,d2,a1,d3,d4,d5,d6,d7)
+VOID BltTemplateAlpha(UBYTE *srcTemplate, LONG srcX, LONG srcMod, struct RastPort *rp, LONG destX, LONG destY, LONG sizeX, LONG sizeY) (a0,d0,d1,a1,d2,d3,d4,d5)
+VOID ProcessPixelArray(struct RastPort *rp, ULONG destX, ULONG destY, ULONG sizeX, ULONG sizeY, ULONG operation, LONG value, struct TagItem *tags) (a1,d0,d1,d2,d3,d4,d5,a2)
+==varargs
+VOID ProcessPixelArrayTags(struct RastPort *rp, ULONG destX, ULONG destY, ULONG sizeX, ULONG sizeY, ULONG operation, LONG value, Tag tag1, ...) (a1,d0,d1,d2,d3,d4,d5,a2)
+ULONG BltBitMapAlpha(struct BitMap *srcBM, WORD srcX, WORD srcY, struct BitMap *dstBM, WORD dstX, WORD dstY, WORD sizeX, WORD sizeY, struct TagItem *tags) (a0,d0,d1,a1,d2,d3,d4,d5,a2)
+==varargs
+ULONG BltBitMapAlphaTags(struct BitMap *srcBM, WORD srcX, WORD srcY, struct BitMap *dstBM, WORD dstX, WORD dstY, WORD sizeX, WORD sizeY, Tag tag1, ...) (a0,d0,d1,a1,d2,d3,d4,d5,a2)
+ULONG BltBitMapRastPortAlpha(struct BitMap *srcBM, WORD srcX, WORD srcY, struct RastPort *dstRP, WORD dstX, WORD dstY, WORD sizeX, WORD sizeY, struct TagItem *tags) (a0,d0,d1,a1,d2,d3,d4,d5,a2)
+==varargs
+ULONG BltBitMapRastPortAlphaTags(struct BitMap *srcBM, WORD srcX, WORD srcY, struct RastPort *dstRP, WORD dstX, WORD dstY, WORD sizeX, WORD sizeY, Tag tag1, ...) (a0,d0,d1,a1,d2,d3,d4,d5,a2)
+==reserve 1
+LONG ScalePixelArrayAlpha(APTR srcRect, UWORD srcW, UWORD srcH, UWORD srcMod, struct RastPort *rp, UWORD destX, UWORD destY, UWORD destW, UWORD destH, ULONG globalAlpha) (a0,d0,d1,d2,a1,d3,d4,d5,d6,d7)
+LONG ScaleMapRastPortAlpha(struct BitMap *srcBM, ULONG srcX, ULONG srcY, ULONG srcW, ULONG srcH, struct RastPort *rp, ULONG destX, ULONG destY, ULONG destW, ULONG destH, struct TagItem *tags) (a0,d0,d1,d2,d3,a1,d4,d5,d6,d7,a2)
+==varargs
+LONG ScaleMapRastPortAlphaTags(struct BitMap *srcBM, ULONG srcX, ULONG srcY, ULONG srcW, ULONG srcH, struct RastPort *rp, ULONG destX, ULONG destY, ULONG destW, ULONG destH, Tag tag1, ...) (a0,d0,d1,d2,d3,a1,d4,d5,d6,d7,a2)
 ==end

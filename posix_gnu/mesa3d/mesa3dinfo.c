@@ -11,7 +11,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--bench") == 0) do_bench = 1;
     }
 
-    puts("=== Ai XBench 64 Mesa 3D / OpenGL / GLES / Vulkan Stack ===");
+    puts("=== AmI x64 Mesa 3D / OpenGL / GLES / Vulkan Stack ===");
     if (mesa_pv_available()) {
         char info[512], stats[256];
         if (mesa_pv_query_info(info, sizeof(info)) > 0) {

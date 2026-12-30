@@ -1,6 +1,6 @@
 # Manual 09: Standard AmigaOS 3.1/3.2 Libraries & Devices Reference
 
-> **Ai XBench 64 v0.7 Documentation Suite** | **Manual 09 of 10** | **Audit Score:** **85** FD-mapped modules, **1,201** LVOs, **39/39** ReAction classes, **30/30** Exec devices (`scripts/audit_ndk32_lvos.py`, `scripts/audit_devices_handlers.py`).
+> **AmI x64 v0.7 Documentation Suite** | **Manual 09 of 10** | **Audit Score:** **85** FD-mapped modules, **1,201** LVOs, **39/39** ReAction classes, **30/30** Exec devices (`scripts/audit_ndk32_lvos.py`, `scripts/audit_devices_handlers.py`).
 
 ## 1. Core ROM-Resident Kickstart & Workbench Libraries
 

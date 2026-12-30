@@ -917,7 +917,7 @@ LVO4 lvo2_gfx_getrgb32,  GetRGB32,           %a0, %d0, %d1, %a1
 LVO2 lvo2_gfx_loadrgb32, LoadRGB32,          %a0, %a1
 LVO7 lvo2_gfx_wrchunky,  WriteChunkyPixels,  %a0, %d0, %d1, %d2, %d3, %a2, %d4
 
-/* ==================== cybergraphics.library v41.20 (22 LVOs) ==================== */
+/* ==================== cybergraphics.library v52.0 (29 LVOs) ==================== */
 LVO1  lvo2_cgx_iscyber,   CGX_IsCyberModeID,        %d0
 LVO1  lvo2_cgx_bestid,    CGX_BestCModeIDTagList,   %a0
 LVO2  lvo2_cgx_modereq,   CGX_CModeRequestTagList,  %a0, %a1
@@ -940,6 +940,13 @@ LVO1  lvo2_cgx_unlockbm,  CGX_UnLockBitMap,         %a0
 LVO2  lvo2_cgx_unlockbmt, CGX_UnLockBitMapTagList,  %a0, %a1
 LVO7  lvo2_cgx_extract,   CGX_ExtractColor,         %a0, %a1, %d0, %d1, %d2, %d3, %d4
 LVO11 lvo2_cgx_writelut,  CGX_WriteLUTPixelArray,   %a0, %d0, %d1, %d2, %a1, %a2, %d3, %d4, %d5, %d6, %d7
+LVO10 lvo2_cgx_writepaa,  CGX_WritePixelArrayAlpha, %a0, %d0, %d1, %d2, %a1, %d3, %d4, %d5, %d6, %d7
+LVO8  lvo2_cgx_blttmpla,  CGX_BltTemplateAlpha,     %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5
+LVO8  lvo2_cgx_procpa,    CGX_ProcessPixelArray,    %a1, %d0, %d1, %d2, %d3, %d4, %d5, %a2
+LVO9  lvo2_cgx_bltbma,    CGX_BltBitMapAlpha,       %a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %a2
+LVO9  lvo2_cgx_bltbmrpa,  CGX_BltBitMapRastPortAlpha,%a0, %d0, %d1, %a1, %d2, %d3, %d4, %d5, %a2
+LVO10 lvo2_cgx_scalepaa,  CGX_ScalePixelArrayAlpha, %a0, %d0, %d1, %d2, %a1, %d3, %d4, %d5, %d6, %d7
+LVO11 lvo2_cgx_scalemrpa, CGX_ScaleMapRastPortAlpha,%a0, %d0, %d1, %d2, %d3, %a1, %d4, %d5, %d6, %d7, %a2
 
 /* ==================== Picasso96API.library v2.40 (28 LVOs) ==================== */
 LVO6 lvo2_p96_allocbm,    P96_AllocBitMap,          %d0, %d1, %d2, %d3, %a0, %d7
@@ -1990,5 +1997,101 @@ LVO2 lvo2_mmu_physloc,       MMU_PhysicalPageLocation,%a0, %a1
 LVO1 lvo2_mmu_superctx,      MMU_SuperContext,       %a0
 LVO0 lvo2_mmu_defctx,        MMU_DefaultContext
 LVO1 lvo2_mmu_curctx,        MMU_CurrentContext,     %a1
+
+/* Roadshow v4 / AmiTCP 4.3 / MiamiDX bsdsocket.library extensions (-144..-822) */
+LVO4 lvo3_bsd_obtain,        bsd_obtain_socket,          %d0, %d1, %d2, %d3
+LVO2 lvo3_bsd_release,       bsd_release_socket,         %d0, %d1
+LVO2 lvo3_bsd_relcopy,       bsd_release_copy_of_socket, %d0, %d1
+LVO1 lvo3_bsd_lnaof,         bsd_inet_lnaof,             %d0
+LVO1 lvo3_bsd_netof,         bsd_inet_netof,             %d0
+LVO2 lvo3_bsd_makeaddr,      bsd_inet_makeaddr,          %d0, %d1
+LVO1 lvo3_bsd_inetnet,       bsd_inet_network,           %a0
+LVO3 lvo3_bsd_ghba,          bsd_gethostbyaddr,          %a0, %d0, %d1
+LVO1 lvo3_bsd_gnbyname,      bsd_getnetbyname,           %a0
+LVO2 lvo3_bsd_gnbyaddr,      bsd_getnetbyaddr,           %d0, %d1
+LVO2 lvo3_bsd_gsbyname,      bsd_getservbyname,          %a0, %a1
+LVO2 lvo3_bsd_gsbyport,      bsd_getservbyport,          %d0, %a0
+LVO1 lvo3_bsd_gpbyname,      bsd_getprotobyname,         %a0
+LVO1 lvo3_bsd_gpbynum,       bsd_getprotobynumber,       %d0
+LVO3 lvo3_bsd_vsyslog,       bsd_vsyslog,                %d0, %a0, %a1
+LVO2 lvo3_bsd_dup2,          bsd_dup2_socket,            %d0, %d1
+LVO3 lvo3_bsd_sendmsg,       bsd_sendmsg,                %d0, %a0, %d1
+LVO3 lvo3_bsd_recvmsg,       bsd_recvmsg,                %d0, %a0, %d1
+LVO1 lvo3_bsd_getevents,     bsd_get_socket_events,      %a0
+LVO1 lvo3_bsd_bpf_open,      bsd_bpf_open,               %d0
+LVO1 lvo3_bsd_bpf_close,     bsd_bpf_close,              %d0
+LVO3 lvo3_bsd_bpf_read,      bsd_bpf_read,               %d0, %a0, %d1
+LVO3 lvo3_bsd_bpf_write,     bsd_bpf_write,              %d0, %a0, %d1
+LVO2 lvo3_bsd_bpf_nmask,     bsd_bpf_set_notify_mask,    %d1, %d0
+LVO2 lvo3_bsd_bpf_imask,     bsd_bpf_set_interrupt_mask, %d0, %d1
+LVO3 lvo3_bsd_bpf_ioctl,     bsd_bpf_ioctl,              %d0, %d1, %a0
+LVO1 lvo3_bsd_bpf_wait,      bsd_bpf_data_waiting,       %d0
+LVO1 lvo3_bsd_addroute,      bsd_add_route_tag_list,     %a0
+LVO1 lvo3_bsd_delroute,      bsd_delete_route_tag_list,  %a0
+LVO1 lvo3_bsd_chgroute,      bsd_change_route_tag_list,  %a0
+LVO1 lvo3_bsd_freeroute,     bsd_free_route_info,        %a0
+LVO2 lvo3_bsd_getroute,      bsd_get_route_info,         %d0, %d1
+LVO4 lvo3_bsd_addif,         bsd_add_interface_tag_list, %a0, %a1, %d0, %a2
+LVO2 lvo3_bsd_cfgif,         bsd_configure_interface_tag_list, %a0, %a1
+LVO1 lvo3_bsd_reliflist,     bsd_release_interface_list, %a0
+LVO0 lvo3_bsd_obtiflist,     bsd_obtain_interface_list
+LVO2 lvo3_bsd_qryif,         bsd_query_interface_tag_list, %a0, %a1
+LVO5 lvo3_bsd_craam,         bsd_create_addr_alloc_message_a, %d0, %d1, %a0, %a1, %a2
+LVO1 lvo3_bsd_delaam,        bsd_delete_addr_alloc_message, %a0
+LVO1 lvo3_bsd_begincfg,      bsd_begin_interface_config, %a0
+LVO1 lvo3_bsd_abortcfg,      bsd_abort_interface_config, %a0
+LVO3 lvo3_bsd_addmon,        bsd_add_net_monitor_hook_tag_list, %d0, %a0, %a1
+LVO1 lvo3_bsd_remmon,        bsd_remove_net_monitor_hook,%a0
+LVO4 lvo3_bsd_getstats,      bsd_get_network_statistics, %d0, %d1, %a0, %d2
+LVO1 lvo3_bsd_adddns,        bsd_add_dns,                %a0
+LVO1 lvo3_bsd_remdns,        bsd_remove_dns,             %a0
+LVO1 lvo3_bsd_reldnslist,    bsd_release_dns_list,       %a0
+LVO0 lvo3_bsd_obtdnslist,    bsd_obtain_dns_list
+LVO1 lvo3_bsd_setnetent,     bsd_setnetent,              %d0
+LVO0 lvo3_bsd_endnetent,     bsd_endnetent
+LVO0 lvo3_bsd_getnetent,     bsd_getnetent
+LVO1 lvo3_bsd_setprotoent,   bsd_setprotoent,            %d0
+LVO0 lvo3_bsd_endprotoent,   bsd_endprotoent
+LVO0 lvo3_bsd_getprotoent,   bsd_getprotoent
+LVO1 lvo3_bsd_setservent,    bsd_setservent,             %d0
+LVO0 lvo3_bsd_endservent,    bsd_endservent
+LVO0 lvo3_bsd_getservent,    bsd_getservent
+LVO2 lvo3_bsd_inet_aton,     bsd_inet_aton,              %a0, %a1
+LVO4 lvo3_bsd_inet_ntop,     bsd_inet_ntop,              %d0, %a0, %a1, %d1
+LVO3 lvo3_bsd_inet_pton,     bsd_inet_pton,              %d0, %a0, %a1
+LVO1 lvo3_bsd_inlocal,       bsd_in_local_addr,          %d0
+LVO1 lvo3_bsd_incanfwd,      bsd_in_can_forward,         %d0
+LVO3 lvo3_bsd_m_copym,       bsd_mbuf_copym,             %a0, %d0, %d1
+LVO4 lvo3_bsd_m_copyback,    bsd_mbuf_copyback,          %a0, %d0, %d1, %a1
+LVO4 lvo3_bsd_m_copydata,    bsd_mbuf_copydata,          %a0, %d0, %d1, %a1
+LVO1 lvo3_bsd_m_free,        bsd_mbuf_free,              %a0
+LVO1 lvo3_bsd_m_freem,       bsd_mbuf_freem,             %a0
+LVO0 lvo3_bsd_m_get,         bsd_mbuf_get
+LVO0 lvo3_bsd_m_gethdr,      bsd_mbuf_gethdr
+LVO2 lvo3_bsd_m_prepend,     bsd_mbuf_prepend,           %a0, %d0
+LVO2 lvo3_bsd_m_cat,         bsd_mbuf_cat,               %a0, %a1
+LVO2 lvo3_bsd_m_adj,         bsd_mbuf_adj,               %a0, %d0
+LVO2 lvo3_bsd_m_pullup,      bsd_mbuf_pullup,            %a0, %d0
+LVO1 lvo3_bsd_procissrv,     bsd_process_is_server,      %a0
+LVO0 lvo3_bsd_obtsrvsock,    bsd_obtain_server_socket
+LVO2 lvo3_bsd_getdefdom,     bsd_get_default_domain_name,%a0, %d0
+LVO1 lvo3_bsd_setdefdom,     bsd_set_default_domain_name,%a0
+LVO1 lvo3_bsd_obtrsdata,     bsd_obtain_roadshow_data,   %d0
+LVO1 lvo3_bsd_relrsdata,     bsd_release_roadshow_data,  %a0
+LVO4 lvo3_bsd_chgrsdata,     bsd_change_roadshow_data,   %a0, %a1, %d0, %a2
+LVO2 lvo3_bsd_remif,         bsd_remove_interface,       %a0, %d0
+LVO5 lvo3_bsd_ghbn_r,        bsd_gethostbyname_r,        %a0, %a1, %a2, %d0, %a3
+LVO7 lvo3_bsd_ghba_r,        bsd_gethostbyaddr_r,        %a0, %d0, %d1, %a1, %a2, %d2, %a3
+LVO1 lvo3_bsd_ipf_open,      bsd_ipf_open,               %d0
+LVO1 lvo3_bsd_ipf_close,     bsd_ipf_close,              %d0
+LVO3 lvo3_bsd_ipf_ioctl,     bsd_ipf_ioctl,              %d0, %d1, %a0
+LVO3 lvo3_bsd_ipf_lread,     bsd_ipf_log_read,           %d0, %a0, %d1
+LVO1 lvo3_bsd_ipf_lwait,     bsd_ipf_log_data_waiting,   %d0
+LVO2 lvo3_bsd_ipf_nmask,     bsd_ipf_set_notify_mask,    %d0, %d1
+LVO2 lvo3_bsd_ipf_imask,     bsd_ipf_set_interrupt_mask, %d0, %d1
+LVO1 lvo3_bsd_freeai,        bsd_freeaddrinfo,           %a0
+LVO4 lvo3_bsd_getai,         bsd_getaddrinfo,            %a0, %a1, %a2, %a3
+LVO1 lvo3_bsd_gaistr,        bsd_gai_strerror,           %a0
+LVO7 lvo3_bsd_getni,         bsd_getnameinfo,            %a0, %d0, %a1, %d1, %a2, %d2, %d3
 
 .section .note.GNU-stack,"",@progbits

@@ -1,46 +1,39 @@
-# Ai-XPi — Ai XBench 64 v0.7 (Raspberry Pi 5 / BCM2712 Fork)
+<p align="center">
+  <img src="assets/branding/ami_x64_logo_tagline_cutout.png" alt="AmI x64 — Ami Compatible OS on X64 PC" width="420" />
+</p>
 
-> **Source-Only GitHub Repository:** This repository contains **source code, headers, build scripts, and documentation only**. The ready-to-flash `Ai-XPi-RPi5-SD.img` (`660 MiB`), `kernel_2712.img`, `BOOTAA64.EFI`, `ukernel_rpi5.elf`, and `Ai-XPi-src.tar.gz` are published in the **Ai-XPi** Google Drive folder.
+# Ai-XPi — AmI x64 v0.7 (Raspberry Pi 5 / BCM2712 Fork)
 
-**Ai-XPi** is the **Raspberry Pi 5 (BCM2712, ARM Cortex-A76 AArch64)** fork of **[KarlSheldon/AI-X](https://github.com/KarlSheldon/AI-X)**, synced with the latest **Ai XBench 64 v0.7** / **Ai X Rom v.07** / **Ai X Shell** codebase (Kickstart `40.68` / Workbench `40.42` compatibility).
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
----
+> **Source-Only GitHub Repository:** This repository contains **source code, headers, build scripts, and documentation only**. The ready-to-flash `Ai-XPi-RPi5-SD.img`, `kernel_2712.img`, `BOOTAA64.EFI`, `ukernel_rpi5.elf`, and `Ai-XPi-src.tar.gz` are published in the **Ai-XPi** Google Drive folder.
 
-## Included Applications & Subsystems (Synced with Main X64)
-
-- **Dual-Mode RPi5 Boot:** Ready-to-flash MBR microSD image (`config.txt`, `cmdline.txt`, bare-metal `kernel_2712.img` w/ embedded Kickstart ROMs + UEFI `BOOTAA64.EFI` / `ukernel_rpi5.elf` sharing the same 592 MiB PFS3 `AmigaSys` partition).
-- **Desktop & Shell:** 13-Theme Live Engine, 9 Icon Sets, `AmiDock`, `MagicMenu`, `TaskManager`, 16 Commodities, 29+ Prefs editors, `toolbar.library` v47.1, 107 AmigaDOS commands, ARexx 1.15.
-- **Web, Internet & Productivity:** **`AmigaWeb 2.0`** (CSS2.1/3 engine, IFC/Flex/Grid/Float/2-pass Table, lazy 8-face FreeType, `aw_fast_ascii.h`, GIF/BMP/ICO/`data:image/`, HTTP/1.1 keep-alive, QuickJS/Wasm3/Lua 5.4), `AminetSearch 1.0`, `AmiWork`, `AmigaFTP60`, `AmiTelnet`, `AmigaWebIRC`, `AmiJS`, `AmigaMarkdown`, `AmigaJSON`, `GDRIVE:`, **`AmigaPDF 2.0`**, **`AiXHelp 1.0`**.
-- **Development, Speech & Demos:** GCC 13.3.0 (C/C++/Fortran/Obj-C/Obj-C++, **128/128** POSIX/glibc compliance), `AiXDev 1.0` + `amigaconv` (7 legacy toolchains), **`AiXAsm 1.0`**, Borland/Free Pascal (`bpc`/`BP7IDE`), NDK 3.2R4, **25** Aminet `.library` ports (incl. `wbstart`, `mpega`, StormMesa `agl`/`aglu`/`aglut`, `Listtree.mcc`), **Klatt-80 5-formant** `narrator.device` / `SPEAK:` / `Say`, `MultiView` + 120 DataTypes (upgraded Web DataTypes), `BoingBall`, `BOBsDemo`, `PascalSprites`.
+**Ai-XPi** is the **Raspberry Pi 5 (BCM2712, ARM Cortex-A76 AArch64)** fork of **[KarlSheldon/AI-X](https://github.com/KarlSheldon/AI-X)**, synced with **AmI x64 v0.7** / **AmI x64 Rom v.07** / **AmI x64 Shell** (Kickstart `40.68` / Workbench `40.42` compatibility).
 
 ---
 
-## Building from Source (Ubuntu 24.04 / Linux)
+## Included Applications & Subsystems (Synced with Main `AmI x64`)
 
-### 1. Install Dependencies
-```bash
-sudo apt-get update && sudo apt-get install -y \
-  clang lld gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
-  mtools dosfstools parted qemu-system-aarch64 qemu-efi-aarch64 python3 python3-pil
-```
+- **Dual-Mode RPi5 Boot:** Ready-to-flash MBR microSD image (`config.txt`, `cmdline.txt`, bare-metal `kernel_2712.img` w/ embedded Kickstart ROMs + UEFI `BOOTAA64.EFI` / `ukernel_rpi5.elf` sharing the dynamic PFS3 `AmigaSys` partition).
+- **Desktop, Splash & Shell:** Centered **AmI x64** launch splash with stereo whoosh dissolve, 13-Theme Engine, 9 Icon Sets, `AmiDock`, `MagicMenu`, `TaskManager`, 16 Commodities, 30+ Prefs editors, **`toolbar.library` v47.1**, **`ribbon.library` v47.1**, **Enhanced Clipboard v47.2** (`CLIP:0..15`, `ClipManager`, `Clipboard Prefs`), **MS Core + Google Web Fonts** (`scripts/install_web_fonts.sh`), 107 AmigaDOS commands, GNU Coreutils 9.5, ARexx 1.15.
+- **Suite & Productivity Apps:** **KarlSheldon Suite** (`AiWriter`, `AiPage`, `AiSheet`, `AmiGimp`, `AmigaBasic`, `ABasiC` w/ manuals & examples), **`Aerion Mail`** (from `hkdb/aerion`, OAuth2 Gmail/Contacts, `MAILTO:`), **`AmigaWeb 2.0`** (CSS3, MS Core Fonts preference, 13 upstream C libs, WebP/WebM/Wasm), **`AmI x64 Opus`**, **`AmI x64 Packer`**, `AminetSearch 1.0`, `AmiWork`, `AmigaFTP60`, `AmiTelnet`, `AmigaWebIRC`, `AmiJS`, `AmigaMarkdown`, `AmigaJSON`, `GDRIVE:`, `AmigaPDF 2.0`, `AmI x64 Help 1.0`.
+- **Development, Graphics & Media:** GCC 13.3.0, `glibc 2.39`, `ncurses 6.5`, `git 2.47.1`, `AmI x64 GitHub`, `MEmacs`, `AmI x64 Dev 1.0`, `amigaconv`, `AmI x64 Asm 1.0`, Borland/Free Pascal, **Mesa 3D / OpenGL / Vulkan / WebGL / Warp3D**, **X11R7 / Wayland**, `cybergraphics.library` v52.0, **Roadshow/AmiTCP/Miami + AmiSSL v5**, **EA IFF 85**, **103** Aminet `.library` files, **68** `.device` drivers, **171** DataTypes (`v47.5`), Klatt-80 `narrator.device`, `BoingBall`, `BOBsDemo`, `PascalSprites`.
 
-### 2. Build SD Image, Bare-Metal Kernel & UEFI Bootloader
-Requires `kickstart31.rom`, `kickstart31_ext.rom`, and `AmigaOS68k-AmigaDOS-USB.img` (built from `KarlSheldon/AI-X`, default `KICKSTART_DIR=/home/antigravity/AmigaDev/build/linux-full`).
+---
+
+## Build Instructions
+
 ```bash
-git clone https://github.com/KarlSheldon/Ai-XPi.git
-cd Ai-XPi
+bash scripts/install_web_fonts.sh   # optional: MS Core + Google Web Fonts on build host
 bash scripts/build_aix_pi.sh
 ```
-Outputs inside `build/aarch64-rpi5/`: `Ai-XPi-RPi5-SD.img`, `kernel_2712.img`, `ukernel_rpi5.elf`, `BOOTAA64.EFI`, `config.txt`, `cmdline.txt`, and `.sha256` files.
 
-### 3. Verify in QEMU AArch64 (Bare-Metal + Graphical UEFI)
-```bash
-python3 scripts/test_aix_pi_qemu.sh
-```
+See [`docs/RASPBERRY_PI_5_BOOT.md`](docs/RASPBERRY_PI_5_BOOT.md) for SD flashing and boot details.
 
-### 4. Flash to Raspberry Pi 5 microSD Card (>= 1 GB)
-Use Raspberry Pi Imager (*Use custom*), BalenaEtcher, or:
-```bash
-sudo dd if=build/aarch64-rpi5/Ai-XPi-RPi5-SD.img of=/dev/sdX bs=4M status=progress conv=fsync
-```
-See [`docs/RASPBERRY_PI_5_BOOT.md`](docs/RASPBERRY_PI_5_BOOT.md), [`README_AI_XPI.md`](README_AI_XPI.md), and [`docs/pdf/`](docs/pdf/) for full details.
+---
+
+## License & Acknowledgements
+
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [`LICENSE`](LICENSE).
+
+All incorporated upstream software, libraries, fonts, and technical standards — including **KarlSheldon** suite apps (MIT), **AmigaWork** (MIT), **MuJS 1.3.12** (ISC), **Aerion** (`hkdb/aerion`), all 13 **AmigaWeb 2.0** C libraries, **GNU Toolchain/Userland**, **Google Web Fonts** (OFL/Apache-2.0), host-installed **Microsoft TrueType Core Fonts** (EULA, not in Git), **AmigaOS NDK 3.2R4**, and **EA IFF 85** — are fully acknowledged in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

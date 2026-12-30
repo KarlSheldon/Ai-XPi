@@ -63,7 +63,7 @@ struct Library *bg_init(struct Library *lib, APTR seg, struct Library *sysbase) 
     return lib;
 }
 
-static APTR bg_make_stub_class(ULONG num) {
+static APTR bg_make_gadget_class(ULONG num) {
     if (!g_int) g_int = am_OpenLibrary("intuition.library", 36);
     if (!g_int) return NULL;
     const char *super = (num == BGUI_WINDOW_OBJECT) ? "rootclass" : "gadgetclass";
@@ -77,7 +77,7 @@ static APTR bg_make_stub_class(ULONG num) {
 
 APTR c_BGUI_GetClassPtr(ULONG num) {
     if (num >= BGUI_MAX_CLASSES) return NULL;
-    if (!g_classes[num]) g_classes[num] = bg_make_stub_class(num);
+    if (!g_classes[num]) g_classes[num] = bg_make_gadget_class(num);
     return g_classes[num];
 }
 
@@ -337,8 +337,64 @@ ULONG c_BGUI_UnpackStructureTags(APTR pack, ULONG *tab, const struct TagItem *ta
     r.a[0] = (ULONG)(uintptr_t)pack; r.a[1] = (ULONG)(uintptr_t)tab; r.a[2] = (ULONG)(uintptr_t)tags;
     return __amiga_lvo_call(g_util, -216 /* UnpackStructureTags */, &r);
 }
-ULONG c_bg_zero(void) { return 0; }
-void  c_bg_noop(void) {}
+typedef struct {
+    ULONG bp_Version;
+    ULONG bp_Spacing;
+    ULONG bp_BevelStyle;
+    ULONG bp_FontFlags;
+    ULONG bp_BgPen;
+    ULONG bp_FgPen;
+    ULONG bp_HiPen;
+    ULONG bp_ShPen;
+} bgui_prefs_t;
+
+static bgui_prefs_t g_bg_prefs = {
+    41, 4, 1, 0, 0, 1, 2, 1
+};
+
+static const struct TagItem g_bg_default_tags[] = {
+    { TAG_USER + 0x20101U, 4 },  /* spacing */
+    { TAG_USER + 0x20102U, 1 },  /* bevel style */
+    { TAG_USER + 0x20103U, 0 },  /* font flags */
+    { TAG_USER + 0x20104U, 2 },  /* highlight pen */
+    { TAG_USER + 0x20105U, 1 },  /* shadow pen */
+    { TAG_DONE, 0 }
+};
+
+const struct TagItem *c_BGUI_GetDefaultTags(void) {
+    return g_bg_default_tags;
+}
+
+void c_BGUI_DefaultPrefs(APTR prefs) {
+    g_bg_prefs.bp_Version    = 41;
+    g_bg_prefs.bp_Spacing    = 4;
+    g_bg_prefs.bp_BevelStyle = 1;
+    g_bg_prefs.bp_FontFlags  = 0;
+    g_bg_prefs.bp_BgPen      = 0;
+    g_bg_prefs.bp_FgPen      = 1;
+    g_bg_prefs.bp_HiPen      = 2;
+    g_bg_prefs.bp_ShPen      = 1;
+    if (prefs) memcpy(prefs, &g_bg_prefs, sizeof(g_bg_prefs));
+}
+
+ULONG c_BGUI_LoadPrefs(CONST_STRPTR path) {
+    struct Library *dos = am_OpenLibrary("dos.library", 36);
+    if (dos) {
+        CONST_STRPTR fn = (path && path[0]) ? path : "ENV:bgui.prefs";
+        BPTR fh = am_dos_Open(dos, fn, 1005);
+        if (fh) {
+            bgui_prefs_t tmp;
+            LONG got = am_dos_Read(dos, fh, &tmp, (LONG)sizeof(tmp));
+            am_dos_Close(dos, fh);
+            if (got == (LONG)sizeof(tmp) && tmp.bp_Version >= 36) {
+                g_bg_prefs = tmp;
+            }
+        }
+        am_CloseLibrary(dos);
+    }
+    return TRUE;
+}
+
 APTR c_BGUI_AllocPoolMemDbg(ULONG sz, APTR f, ULONG l) { (void)f; (void)l; return c_BGUI_AllocPoolMem(sz); }
 void c_BGUI_FreePoolMemDbg(APTR m, APTR f, ULONG l) { (void)f; (void)l; c_BGUI_FreePoolMem(m); }
 
@@ -366,8 +422,9 @@ LVO_FN1(lvo_bg_mkcls,  c_BGUI_MakeClassA,          "%a0")
 LVO_FN1(lvo_bg_fcls,   c_BGUI_FreeClass,           "%a0")
 LVO_FN3(lvo_bg_pack,   c_BGUI_PackStructureTags,   "%a0", "%a1", "%a2")
 LVO_FN3(lvo_bg_unpack, c_BGUI_UnpackStructureTags, "%a0", "%a1", "%a2")
-LVO_FN0(lvo_bg_zero,   c_bg_zero)
-LVO_FN0(lvo_bg_noop,   c_bg_noop)
+LVO_FN0(lvo_bg_deftag, c_BGUI_GetDefaultTags)
+LVO_FN1(lvo_bg_defprf, c_BGUI_DefaultPrefs,        "%a0")
+LVO_FN1(lvo_bg_ldprf,  c_BGUI_LoadPrefs,           "%a0")
 LVO_FN3(lvo_bg_apoold, c_BGUI_AllocPoolMemDbg,     "%d0", "%a0", "%d1")
 LVO_FN3(lvo_bg_fpoold, c_BGUI_FreePoolMemDbg,      "%a0", "%a1", "%d0")
 
@@ -399,9 +456,9 @@ static const APTR g_bg_functable[] = {
     (APTR)lvo_bg_fcls,    /* -150 */
     (APTR)lvo_bg_pack,    /* -156 */
     (APTR)lvo_bg_unpack,  /* -162 */
-    (APTR)lvo_bg_zero,    /* -168 private GetDefaultTags */
-    (APTR)lvo_bg_noop,    /* -174 private DefaultPrefs */
-    (APTR)lvo_bg_zero,    /* -180 private LoadPrefs */
+    (APTR)lvo_bg_deftag,  /* -168 GetDefaultTags */
+    (APTR)lvo_bg_defprf,  /* -174 DefaultPrefs */
+    (APTR)lvo_bg_ldprf,   /* -180 LoadPrefs */
     (APTR)lvo_bg_apoold,  /* -186 private AllocPoolMemDebug */
     (APTR)lvo_bg_fpoold,  /* -192 private FreePoolMemDebug */
     (APTR)-1

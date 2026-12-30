@@ -405,7 +405,7 @@ done:
 typedef struct mpeg_pqmf {
     double v[2][1024];
     double win[512];
-    double cos64[16][32]; /* M[i][k] = cos((16+i)*(2*k+1)*pi/64) */
+    double cos64[64][32]; /* M[i][k] = cos((16+i)*(2*k+1)*pi/64) */
     int init;
 } mpeg_pqmf_t;
 
@@ -423,10 +423,6 @@ static void pqmf_init(mpeg_pqmf_t *p) {
         p->win[i] = d * 2.0;
     }
     for (int i = 0; i < 64; i++) {
-        if (i >= 16) break;
-    }
-    /* Wait: compute matrix on the fly or store full 64x32? 16x32 uses symmetry! */
-    for (int i = 0; i < 16; i++) {
         for (int k = 0; k < 32; k++) {
             p->cos64[i][k] = dt_cos_d(((double)(16 + i) * (double)(2 * k + 1) * DT_PI) / 64.0);
         }
@@ -438,9 +434,10 @@ static void pqmf_synth(mpeg_pqmf_t *p, int ch, const double sb[32], int16_t out3
     double *v = p->v[ch];
     for (int i = 1023; i >= 64; i--) v[i] = v[i - 64];
     for (int i = 0; i < 64; i++) {
+        const double *crow = p->cos64[i];
         double s = 0.0;
         for (int k = 0; k < 32; k++) {
-            s += dt_cos_d(((double)(16 + i) * (double)(2 * k + 1) * DT_PI) / 64.0) * sb[k];
+            if (sb[k] != 0.0) s += crow[k] * sb[k];
         }
         v[i] = s;
     }
@@ -973,40 +970,56 @@ static const int g_sf_sfb_l_24000[23] = {0,6,12,18,24,30,36,44,54,66,80,96,114,1
 static const int g_sf_sfb_l_16000[23] = {0,6,12,18,24,30,36,44,54,66,80,96,116,140,168,200,238,284,336,396,464,522,576};
 static const int g_sf_sfb_s_44100[14] = {0,4,8,12,16,22,30,40,52,66,84,106,136,192};
 
-static void l3_imdct36(const double in[18], double out[36], int block_type) {
+static void l3_imdct_init(double c36[36][18], double w36[4][36], double c12[12][6], double w12[12]) {
     for (int i = 0; i < 36; i++) {
-        double sum = 0.0;
         for (int k = 0; k < 18; k++) {
-            sum += in[k] * dt_cos_d((DT_PI / 72.0) * (double)(2 * i + 1 + 18) * (double)(2 * k + 1));
+            c36[i][k] = dt_cos_d((DT_PI / 72.0) * (double)(2 * i + 1 + 18) * (double)(2 * k + 1));
         }
-        double w = 1.0;
-        if (block_type == 0) {
-            w = dt_sin_d((DT_PI / 36.0) * ((double)i + 0.5));
-        } else if (block_type == 1) { /* start */
-            if (i < 18) w = dt_sin_d((DT_PI / 36.0) * ((double)i + 0.5));
-            else if (i < 24) w = 1.0;
-            else if (i < 30) w = dt_sin_d((DT_PI / 12.0) * ((double)(i - 18) + 0.5));
-            else w = 0.0;
-        } else { /* stop (3) */
-            if (i < 6) w = 0.0;
-            else if (i < 12) w = dt_sin_d((DT_PI / 12.0) * ((double)(i - 6) + 0.5));
-            else if (i < 18) w = 1.0;
-            else w = dt_sin_d((DT_PI / 36.0) * ((double)i + 0.5));
+        double s36 = dt_sin_d((DT_PI / 36.0) * ((double)i + 0.5));
+        w36[0][i] = s36;
+        w36[1][i] = (i < 18) ? s36 : ((i < 24) ? 1.0 : ((i < 30) ? dt_sin_d((DT_PI / 12.0) * ((double)(i - 18) + 0.5)) : 0.0));
+        w36[2][i] = s36;
+        w36[3][i] = (i < 6) ? 0.0 : ((i < 12) ? dt_sin_d((DT_PI / 12.0) * ((double)(i - 6) + 0.5)) : ((i < 18) ? 1.0 : s36));
+    }
+    for (int i = 0; i < 12; i++) {
+        for (int k = 0; k < 6; k++) {
+            c12[i][k] = dt_cos_d((DT_PI / 24.0) * (double)(2 * i + 1 + 6) * (double)(2 * k + 1));
         }
-        out[i] = sum * w;
+        w12[i] = dt_sin_d((DT_PI / 12.0) * ((double)i + 0.5));
     }
 }
 
-static void l3_imdct12(const double in[18], double out[36]) {
+static void l3_imdct36_fast(const double in[18], double out[36], int block_type,
+                            const double c36[36][18], const double w36[4][36]) {
+    int nz = 0;
+    for (int k = 0; k < 18; k++) if (in[k] != 0.0) { nz = 1; break; }
+    if (!nz) { wb_memset(out, 0, 36 * sizeof(double)); return; }
+    const double *w = w36[block_type & 3];
+    for (int i = 0; i < 36; i++) {
+        const double *cr = c36[i];
+        double sum = 0.0;
+        for (int k = 0; k < 18; k++) {
+            if (in[k] != 0.0) sum += in[k] * cr[k];
+        }
+        out[i] = sum * w[i];
+    }
+}
+
+static void l3_imdct12_fast(const double in[18], double out[36],
+                            const double c12[12][6], const double w12[12]) {
     wb_memset(out, 0, 36 * sizeof(double));
     for (int widx = 0; widx < 3; widx++) {
+        const double *inp = in + widx * 6;
+        int nz = 0;
+        for (int k = 0; k < 6; k++) if (inp[k] != 0.0) { nz = 1; break; }
+        if (!nz) continue;
         for (int i = 0; i < 12; i++) {
+            const double *cr = c12[i];
             double sum = 0.0;
             for (int k = 0; k < 6; k++) {
-                sum += in[widx * 6 + k] * dt_cos_d((DT_PI / 24.0) * (double)(2 * i + 1 + 6) * (double)(2 * k + 1));
+                if (inp[k] != 0.0) sum += inp[k] * cr[k];
             }
-            double win = dt_sin_d((DT_PI / 12.0) * ((double)i + 0.5));
-            out[6 + widx * 6 + i] += sum * win;
+            out[6 + widx * 6 + i] += sum * w12[i];
         }
     }
 }
@@ -1027,6 +1040,10 @@ typedef struct mp3_ws {
     double is[2][576];
     double xr[2][576];
     double sb[2][18][32];
+    double c36[36][18];
+    double w36[4][36];
+    double c12[12][6];
+    double w12[12];
 } mp3_ws_t;
 
 int dt_decode_mp3(const UBYTE *d, ULONG len, dt_object_t *out) {
@@ -1071,6 +1088,7 @@ int dt_decode_mp3(const UBYTE *d, ULONG len, dt_object_t *out) {
     int16_t *pcm = (int16_t *)wb_malloc((size_t)max_pcm * (size_t)est_ch * 2U);
     if (!ws || !pcm) { if (ws) wb_free(ws); if (pcm) wb_free(pcm); return -1; }
     pqmf_init(&ws->pqmf);
+    l3_imdct_init(ws->c36, ws->w36, ws->c12, ws->w12);
 
     ULONG p = skip, op = 0, rate = 44100; UBYTE och = est_ch;
     int decoded = 0;
@@ -1287,8 +1305,8 @@ int dt_decode_mp3(const UBYTE *d, ULONG len, dt_object_t *out) {
                 }
                 for (int sb = 0; sb < 32; sb++) {
                     double raw36[36];
-                    if (gc->win_sw && gc->block_type == 2) l3_imdct12(&ws->xr[c][sb * 18], raw36);
-                    else l3_imdct36(&ws->xr[c][sb * 18], raw36, gc->block_type);
+                    if (gc->win_sw && gc->block_type == 2) l3_imdct12_fast(&ws->xr[c][sb * 18], raw36, ws->c12, ws->w12);
+                    else l3_imdct36_fast(&ws->xr[c][sb * 18], raw36, gc->block_type, ws->c36, ws->w36);
                     for (int i = 0; i < 18; i++) {
                         double val = raw36[i] + ws->overlap[c][sb][i];
                         if ((sb & 1) && (i & 1)) val = -val;

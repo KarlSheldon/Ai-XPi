@@ -1,6 +1,6 @@
-# Ai XBench 64 v0.7 API Reference (AmigaOS 3.1/3.2 Compatible)
+# AmI x64 v0.7 API Reference (AmigaOS 3.1/3.2 Compatible)
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 ## Core Kickstart & Workbench Libraries (ROM-Resident)
 
@@ -132,7 +132,7 @@ See `docs/PASCAL_GUIDE.md` for clean-room Borland Pascal 7.0 with Objects (`bpc`
   - Extended `struct Window` strictly past its 136-byte NDK 3.2R4 prefix with `ContentW`, `ContentH`, `ScrollX`, `ScrollY`, and `CustomScroll`.
   - `intuition_set_scroll(win, content_w, content_h, scroll_x, scroll_y)` computes proportional `VertBody`/`VertPot` and `HorizBody`/`HorizPot` clamped cleanly to content bounds; `intuition_sync_auto_scroll()` maintains bounds automatically across `OpenWindowTagList()` and `SizeWindow()` for auto-scroll windows.
   - Scrollbar input supports proportional arrow stepping, track paging (above/below/left/right of knob), zero-jump knob dragging (`g_scroll_grab_off`), and inner-window clipping without altering classic non-scroll 3rd-party window borders.
-  - All Workbench Drawers, `Ai X Shell`, `MultiView`/`More`/`AmigaGuide`, `TextEdit`, `Find` (64 hits), `UnArc`, `HDToolBox`, `ShowConfig`, `FontViewer`, Tools, Utilities, Scanner, Commodities, and Prefs windows expose working vertical & horizontal scrollbars.
+  - All Workbench Drawers, `AmI x64 Shell`, `MultiView`/`More`/`AmigaGuide`, `TextEdit`, `Find` (64 hits), `UnArc`, `HDToolBox`, `ShowConfig`, `FontViewer`, Tools, Utilities, Scanner, Commodities, and Prefs windows expose working vertical & horizontal scrollbars.
 - **ReAction Interactive Windows (`reaction_classes.c`, NDK Example 13):**
   - `window.class` `WM_OPEN` supplies `WA_IDCMP` (`CLOSEWINDOW | MOUSEBUTTONS | VANILLAKEY | RAWKEY | NEWSIZE`), `WFLG_HASZOOM | WFLG_SIZEGADGET`, and `MinWidth`/`MinHeight`; `RXK_STRING`/`RXK_INTEGER` support focus bevel, caret rendering, and inline keyboard editing.
   - `SYS:Tools/ReActionDemo` runs an interactive `Wait(sigmask | SIGBREAKF_CTRL_C)` + `WM_HANDLEINPUT` loop (interactive `OK` fuelgauge update, checkbox status, `Close` / `Esc` / close-gadget / `Ctrl-C` exit). Pass `--selftest [--hold N]` (CLI) or `SELFTEST` (WBStartup) for automated non-interactive runs.
@@ -296,7 +296,7 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
   - `TitleClock`: configurable Workbench titlebar formatter (`wb_titleclock_format()` — date, seconds, 12h/24h, free Exec/POSIX memory).
   - `MouseAccel`: neutral-default (`thresh=0`, `1x`, normal buttons) acceleration threshold/multiplier and left/right button swap.
 - **Desktop & Asset Integration:** `workbench_desktop.c` registers all 16 commodities, parses `CX_PRIORITY=` and `CX_POPKEY=` in `wb_run_wbstartup()`, dispatches all 16 UIs, and invokes `wb_titleclock_format()` in the screen bar; `build_wb_assets.py` ships all 16 items + ToolTypes + GlowIcons in `SYS:Tools/Commodities/` and `SYS:WBStartup/` and bumps `commodities.library` to `47.2`.
-- **Verification:** `test_workbench_subsystems` (**898 / 898** checks passing, +69 new Commodities v47.2 tests across all 28 functions), `ctest` (**5 / 5**), permanent live MC68060 QEMU test `scripts/test_commodities_qemu.sh` (cross-compiled NDK 3.2R4 Hunk binary testing all LVOs incl. `-186/-192/-198`, `InvertKeyMap('A')+AddIEvents()` typing live into Ai X Shell, all 16 commodities verified in `SYS:Tools/Commodities/`, `MMU faults=0`, screenshots `commodities_exchange_v47.png` & `commodities_aminet_suite.png`).
+- **Verification:** `test_workbench_subsystems` (**898 / 898** checks passing, +69 new Commodities v47.2 tests across all 28 functions), `ctest` (**5 / 5**), permanent live MC68060 QEMU test `scripts/test_commodities_qemu.sh` (cross-compiled NDK 3.2R4 Hunk binary testing all LVOs incl. `-186/-192/-198`, `InvertKeyMap('A')+AddIEvents()` typing live into AmI x64 Shell, all 16 commodities verified in `SYS:Tools/Commodities/`, `MMU faults=0`, screenshots `commodities_exchange_v47.png` & `commodities_aminet_suite.png`).
 
 ## SYS:Prefs & `ENVARC:Sys` IFF `FORM PREF` (All 19 Apps / 17 Canonical Formats — NDK 3.2R4)
 
@@ -526,9 +526,9 @@ Expanded clean-room `datatypes.library` (`kickstart/libs/datatypes_lib.c`, `kick
 - **Workbench Apps / Prefs / Commodities:** **16** Commodities (`SYS:Tools/Commodities/`), **29** Prefs editors (`SYS:Prefs/`), **107 / 107** canonical AmigaDOS commands, **7** x86_64 microkernel `.kmod` drivers.
 - **ARexx 1.15 Ports:** **20** resident system ports + **14** live POSIX ELF app ports (`AMIGAWEB`, `BPIDE`, `AMIGAPDF`, `AMIGAJSON`, `AMIGAMD`, `AMIWORK`, `AMITELNET`, `AMIGAWEBIRC`, `AMIGAFTP`, `AMIDOCK`, `SYSSPEED`, `AMINETSEARCH`, `AIXDEV`, `AIXHELP` — see `scripts/audit_arexx.py`).
 - **13-Theme Live Engine (`m68k_kernel/gui/theme_engine.c`):** Presets `wb13`, `wb20`, `wb31` (default), `wb4`, `mac7`, `aqua`, `macos`, `win95`, `winxp`, `win11`, `beos`, `next`, `gem`; persisted in `ENV:/ENVARC:Sys/theme.prefs` (`FORM PREF` `THME`); controlled via `SYS:Prefs/Themes` and `THEME [LIST|SHOW|SET <id|slug|name> [SAVE]]`.
-- **AminetSearch 1.0 & AiXDev 1.0 / `amigaconv`:** GUI Aminet browser (`AMINETSEARCH` port) exporting & compiling into `AiXDev` (`AIXDEV` port) via ARexx; `amigaconv` converts Lattice C, SAS/C & C++, HiSoft C/C++, StormC, VBCC, Maxon C/C++, and older Amiga GCC projects. `BP7IDE` remains installed alongside `AiXDev`.
+- **AminetSearch 1.0 & AmI x64 Dev 1.0 / `amigaconv`:** GUI Aminet browser (`AMINETSEARCH` port) exporting & compiling into `AmI x64 Dev` (`AIXDEV` port) via ARexx; `amigaconv` converts Lattice C, SAS/C & C++, HiSoft C/C++, StormC, VBCC, Maxon C/C++, and older Amiga GCC projects. `BP7IDE` remains installed alongside `AmI x64 Dev`.
 - **Expanded NDK & GCC 13.3.0 Compilers:** Clean-room linker archives `libauto.a`, `libnix_amiga.a`, `libclassact.a`, `libmui.a` + 3rd-party headers (`reqtools.h`, `openurl.h`, `triton.h`, `gtlayout.h`, `classact.h`). Native MC68060 compilers: `gcc`, `g++`, `gfortran`, `gcc -x objective-c` (`cc1obj`), `g++ -x objective-c++` (`cc1objplus`) + `libobjc.a`/`libobjc.so.4.0.0`, and `bpc`/`tpc`/`fpc` (45 units, 14 includes, 15 examples).
-- **AmigaPDF 2.0 & AiXHelp 1.0 (`apps/amigawork/amigapdf/`, `apps/aixhelp/`):** Shared clean-room C11 PDF 1.4 engine (`pdf_core.c`, zlib `/FlateDecode`, `/Outlines`, `/Link` annotations, search, styled page renderer, thumbnails, 2-up spread, rotation, Light/Sepia/Night modes). `AmigaPDF 2.0` uses `toolbar.library` window-attached menus + docked icon toolbar; `AiXHelp 1.0` indexes all 10 PDF manuals in `SYS:Documentation/PDF/` with cross-manual search.
+- **AmigaPDF 2.0 & AmI x64 Help 1.0 (`apps/amigawork/amigapdf/`, `apps/aixhelp/`):** Shared clean-room C11 PDF 1.4 engine (`pdf_core.c`, zlib `/FlateDecode`, `/Outlines`, `/Link` annotations, search, styled page renderer, thumbnails, 2-up spread, rotation, Light/Sepia/Night modes). `AmigaPDF 2.0` uses `toolbar.library` window-attached menus + docked icon toolbar; `AmI x64 Help 1.0` indexes all 10 PDF manuals in `SYS:Documentation/PDF/` with cross-manual search.
 
 ## Mixed-Mode Z-Order Screens, Enhanced Sprites & BOBs (Library & `SYS_AMIGA_LVO` op `40`)
 

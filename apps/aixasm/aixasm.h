@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* =========================================================================
- * AiXAsm 1.0 — Clean-Room MC68000-MC68060 Assembly IDE, Assembler, Linker,
+ * AmI x64 Asm 1.0 — Clean-Room MC68000-MC68060 Assembly IDE, Assembler, Linker,
  * Disassembler, Debugger, Profiler, Monitor, Hunk/Hex/ASCII & Gemini AI
  * ========================================================================= */
 

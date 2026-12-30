@@ -43,7 +43,7 @@ EGLBoolean eglTerminate(EGLDisplay dpy) {
 const char *eglQueryString(EGLDisplay dpy, EGLint name) {
     if (dpy != &g_dpy) return NULL;
     switch (name) {
-        case EGL_VENDOR:      return "Mesa Project / Ai XBench 64";
+        case EGL_VENDOR:      return "Mesa Project / AmI x64";
         case EGL_VERSION:     return "1.5 Mesa 24.3";
         case EGL_CLIENT_APIS: return "OpenGL OpenGL_ES";
         case EGL_EXTENSIONS:  return "EGL_KHR_create_context EGL_KHR_surfaceless_context EGL_MESA_platform_surfaceless";

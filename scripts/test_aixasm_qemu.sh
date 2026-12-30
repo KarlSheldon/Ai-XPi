@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Live QEMU verification for AiXAsm 1.0 (Main Line x64):
+"""Live QEMU verification for AmI x64 Asm 1.0 (Main Line x64):
 - Verifies 68060 .i includes & examples staged on SYS:
 - Assembles hello_dos.asm, pic_reloc.asm (--pic), and link_main+link_helper (--obj + --link)
-- Executes all 3 assembled Amiga Hunk binaries natively in Ai X Shell!
+- Executes all 3 assembled Amiga Hunk binaries natively in AmI x64 Shell!
 - Tests live memory & task inspection via SYS_AMIGA_LVO op 39 (Monitor TS / M / D)
 - Captures GUI screenshots of Editor, Debug, Profile, Hunk, Monitor & Gemini AI tabs.
 """
@@ -32,7 +32,7 @@ def main():
             ("Dir SYS:NDK/Include_I/hardware", ("mc68060.i",), 20),
             ("Dir SYS:Examples/Asm", ("hello_dos.asm", "link_main.asm"), 20),
             ("/usr/bin/aixasm --assemble /sys/Examples/Asm/hello_dos.asm -o /tmp/hello_asm", ("ASM OK", "Wrote /tmp/hello_asm"), 30),
-            ("/tmp/hello_asm", ("Hello from AiXAsm 1.0",), 20),
+            ("/tmp/hello_asm", ("Hello from AmI x64 Asm 1.0",), 20),
             ("/usr/bin/aixasm --assemble /sys/Examples/Asm/pic_reloc.asm --pic -o /tmp/pic_asm", ("ASM OK [PIC]", "0 reloc(s)"), 30),
             ("/usr/bin/aixasm --hunk /tmp/pic_asm", ("Relocs: 0", "CODE"), 20),
             ("/tmp/pic_asm", ("[PIC] Zero HUNK_RELOC32",), 20),
@@ -75,7 +75,7 @@ def main():
         # Test ARexx AIXASM automation end-to-end (live port or CLI --rexx-cmd)
         ok_rx, msg_rx, _ = q.run(
             "RX REXX:aixasm_demo.rexx",
-            expects=("AiXAsm status:", "Assemble:", "ASM OK", "Profile:", "INSNS=", "AI:"),
+            expects=("AmI x64 Asm status:", "Assemble:", "ASM OK", "Profile:", "INSNS=", "AI:"),
             timeout_s=90,
         )
         if not ok_rx:

@@ -85,7 +85,7 @@ def ensure_archives():
             print(f"[AMINEXP] Downloading {url} ...")
             for attempt in range(3):
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "AiX-Tester/1.0"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "AmI x64-Tester/1.0"})
                     with urllib.request.urlopen(req, timeout=25) as r, open(dst, "wb") as fp:
                         fp.write(r.read())
                     break
@@ -140,7 +140,7 @@ def make_ilbm(path, width=64, height=64, nplanes=4):
 def make_mod(path):
     """Create a minimal valid 4-channel M.K. ProTracker module with 1 sine sample."""
     buf = bytearray(1084 + 1024 + 64)
-    buf[0:20] = b"AiX Aminet Test Mod\x00"
+    buf[0:20] = b"AmI x64 Aminet Test Mod\x00"
     # Sample 1 header @ offset 20 (30 bytes)
     s1 = 20
     buf[s1:s1 + 22] = b"sine64".ljust(22, b"\x00")
@@ -177,7 +177,7 @@ def build_fixtures():
 
     with open(os.path.join(FIX_DIR, "README_TEST.txt"), "w") as f:
         f.write(
-            "Ai XBench 64 v0.7 - Expanded Aminet Compatibility Test Fixture\n"
+            "AmI x64 v0.7 - Expanded Aminet Compatibility Test Fixture\n"
             "Line 2: Testing unmodified m68k AmigaOS applications on MC68060.\n"
             "Line 3: AMIGA_68060_COMPAT_TOKEN verified marker line.\n"
             "Line 4: Approx token: AMIGA_68060_COMPT_TOKEN (1 edit).\n"
@@ -239,7 +239,7 @@ def build_fixtures():
     for i, c in enumerate(colors):
         dr.rectangle([i * 53, 0, (i + 1) * 53, 140], fill=c)
     dr.rectangle([20, 150, 300, 190], fill=(24, 24, 36), outline=(255, 255, 255))
-    dr.text((36, 165), "Ai XBench 64 - Aminet Viewer Test", fill=(255, 255, 255))
+    dr.text((36, 165), "AmI x64 - Aminet Viewer Test", fill=(255, 255, 255))
     im.save(os.path.join(FIX_DIR, "test_img.png"))
     im.convert("P", palette=Image.ADAPTIVE, colors=32).save(os.path.join(FIX_DIR, "test_img.gif"))
 

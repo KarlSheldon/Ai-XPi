@@ -127,7 +127,7 @@ def make_handler(ca_pem_bytes):
 
         def do_GET(self):
             if self.path == "/hello.txt":
-                self._send(200, "Hello from Ai X 68060 HTTP!\n")
+                self._send(200, "Hello from AmI x64 68060 HTTP!\n")
             elif self.path == "/redir":
                 self._send(302, "Redirecting\n", extra_headers={"Location": "/target.txt"})
             elif self.path == "/target.txt":
@@ -197,7 +197,7 @@ def main():
                 (f"WGet http://10.0.2.2:{http_port}/mock_ca.crt OUT /tmp/mock_ca.crt", ("HTTP 200",), 30),
                 # GNU Wget HTTP download
                 (f"wget -q -O /tmp/wg_http.txt http://10.0.2.2:{http_port}/hello.txt", (), 30),
-                ("Type /tmp/wg_http.txt", ("Hello from Ai X 68060 HTTP!",), 15),
+                ("Type /tmp/wg_http.txt", ("Hello from AmI x64 68060 HTTP!",), 15),
                 # GNU Wget redirect + custom header (quote whole arg for AmigaDOS tokenizer)
                 (f'wget -q "--header=X-Amiga: 68060" -O /tmp/wg_redir.txt http://10.0.2.2:{http_port}/redir', (), 30),
                 ("Type /tmp/wg_redir.txt", ("REDIR_OK header=68060",), 15),
@@ -226,7 +226,7 @@ def main():
                 tests.extend([
                     (f"WGet http://10.0.2.2:{http_port}/curl_app.c OUT /tmp/curl_app.c", ("HTTP 200",), 30),
                     ("/bin/bash -c 'gcc -O0 /tmp/curl_app.c -o /tmp/curl_app $(pkg-config --cflags --libs libcurl)'", (), 900),
-                    (f"/tmp/curl_app http://10.0.2.2:{http_port}/hello.txt", ("LIBCURL_OK: Hello from Ai X 68060 HTTP!",), 90),
+                    (f"/tmp/curl_app http://10.0.2.2:{http_port}/hello.txt", ("LIBCURL_OK: Hello from AmI x64 68060 HTTP!",), 90),
                 ])
             for cmd, exps, to in tests:
                 t0 = time.time()

@@ -1,4 +1,4 @@
-; AiXAsm 1.0 Example 5a: Multi-Object Linker (main module)
+; AmI x64 Asm 1.0 Example 5a: Multi-Object Linker (main module)
         INCLUDE "exec/exec_lib.i"
         INCLUDE "dos/dos_lib.i"
         XREF    print_banner

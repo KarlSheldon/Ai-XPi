@@ -6,6 +6,7 @@
 #include "k68_kernel.h"
 #include "utility/date.h"
 #include "devices/narrator_synth.h"
+#include "devices/amiga_devices.h"
 #include "k68_net.h"
 #include "../../m68k_kernel/dos/dos_aminet_handlers.h"
 
@@ -262,6 +263,10 @@ static void resolve_dos_path(const char *in, char *out, size_t sz) {
     vfs_translate_path(in, g_cwd, out, sz);
 }
 
+void dos_resolve_path(const char *in, char *out, size_t sz) {
+    resolve_dos_path(in, out, sz);
+}
+
 static void dos_posix_to_amiga(const char *px, char *out, size_t sz) {
     if (!out || sz == 0) return;
     if (!px || !px[0]) { k68_strncpy(out, "SYS:", sz - 1); out[sz - 1] = '\0'; return; }
@@ -468,9 +473,48 @@ BPTR dos_Open(const char *name, LONG mode) {
         return MKBADDR(fh);
     }
     if (k68_strnicmp(name, "CLIP:", 5) == 0) {
-        fh->dev_kind = 3U;
         const char *up = name + 5;
-        fh->clip_unit = (up[0] >= '0' && up[0] <= '3') ? (uint8_t)(up[0] - '0') : 0U;
+        if (k68_stricmp(up, "STATUS") == 0) {
+            uint8_t *sb = (uint8_t *)exec_alloc_mem(1024U, MEMF_PUBLIC | MEMF_CLEAR);
+            if (sb) {
+                (void)sys_clip_format_status((char *)sb, 1024U);
+                fh->spool_buf = sb;
+                fh->spool_cap = 1024U;
+                fh->spool_len = (uint32_t)k68_strlen((const char *)sb);
+                fh->size = fh->spool_len;
+            }
+            fh->dev_kind = 6U;
+            goto ok_fs;
+        }
+        if (k68_strnicmp(up, "CLEAR", 5) == 0) {
+            const char *cp = up + 5;
+            int clr_unit = -1;
+            if (cp[0] >= '0' && cp[0] <= '9') {
+                clr_unit = (int)(cp[0] - '0');
+                if (cp[1] >= '0' && cp[1] <= '9') clr_unit = clr_unit * 10 + (int)(cp[1] - '0');
+                if (clr_unit >= CLIP_MAX_UNITS) clr_unit = 0;
+            }
+            sys_clip_clear(clr_unit);
+            uint8_t *sb = (uint8_t *)exec_alloc_mem(64U, MEMF_PUBLIC | MEMF_CLEAR);
+            if (sb) {
+                if (clr_unit < 0) k68_strcpy((char *)sb, "Cleared all clipboard units\n");
+                else k68_snprintf((char *)sb, 64U, "Cleared CLIP:%d\n", clr_unit);
+                fh->spool_buf = sb;
+                fh->spool_cap = 64U;
+                fh->spool_len = (uint32_t)k68_strlen((const char *)sb);
+                fh->size = fh->spool_len;
+            }
+            fh->dev_kind = 6U;
+            goto ok_fs;
+        }
+        fh->dev_kind = 3U;
+        int unit = 0;
+        if (up[0] >= '0' && up[0] <= '9') {
+            unit = (int)(up[0] - '0');
+            if (up[1] >= '0' && up[1] <= '9') unit = unit * 10 + (int)(up[1] - '0');
+            if (unit < 0 || unit >= CLIP_MAX_UNITS) unit = 0;
+        }
+        fh->clip_unit = (uint8_t)unit;
         goto ok_fs;
     }
     if (k68_strnicmp(name, "AUDIO:", 6) == 0 || k68_strnicmp(name, "AHI:", 4) == 0) {
@@ -494,29 +538,54 @@ BPTR dos_Open(const char *name, LONG mode) {
         }
         goto ok_fs;
     }
-    if (k68_strnicmp(name, "TCP:", 4) == 0 || k68_strnicmp(name, "INET:", 5) == 0) {
+    if (k68_strnicmp(name, "TCP:", 4) == 0 || k68_strnicmp(name, "INET:", 5) == 0 || k68_strnicmp(name, "NET:", 4) == 0) {
         const char *hp = (name[0] == 'I' || name[0] == 'i') ? (name + 5) : (name + 4);
         char host[96]; size_t hi = 0;
         while (*hp && *hp != '/' && *hp != ':' && hi + 1 < sizeof(host)) host[hi++] = *hp++;
         host[hi] = '\0';
+        char svc[32]; size_t si = 0;
         uint32_t port = 0U;
         if (*hp == '/' || *hp == ':') {
             hp++;
-            while (*hp >= '0' && *hp <= '9') port = port * 10U + (uint32_t)(*hp++ - '0');
+            while (*hp && *hp != '/' && si + 1 < sizeof(svc)) svc[si++] = *hp++;
+            svc[si] = '\0';
+            int all_dig = (si > 0);
+            for (size_t k = 0; k < si; k++) {
+                if (svc[k] < '0' || svc[k] > '9') { all_dig = 0; break; }
+            }
+            if (all_dig) {
+                for (size_t k = 0; k < si; k++) port = port * 10U + (uint32_t)(svc[k] - '0');
+            } else if (si > 0) {
+                uint32_t *sv = (uint32_t *)bsd_getservbyname(svc, "tcp");
+                if (sv) port = sv[2]; /* s_port at offset 8 */
+            }
         }
-        if (!host[0] || port == 0U || port > 65535U) { err = ERR_OBJECT_NOT_FOUND; goto fail_err; }
-        uint32_t ip_be = 0U;
-        if (net_dns_resolve(host, &ip_be) != 0) { err = ERR_OBJECT_NOT_FOUND; goto fail_err; }
+        /* Options (/NOSIG, /BUFFER=n, /KEEPALIVE) are accepted cleanly */
+        if (port == 0U || port > 65535U) { err = ERR_OBJECT_NOT_FOUND; goto fail_err; }
         int s = bsd_socket(2, 1, 0);
         if (s < 0) { err = ERR_NO_FREE_STORE; goto fail_err; }
         k68_sockaddr_in_t sa;
         k68_memset(&sa, 0, sizeof(sa));
         sa.sin_family = 2;
         sa.sin_port = (uint16_t)(((port & 0xFFU) << 8) | ((port >> 8) & 0xFFU));
-        sa.sin_addr = ip_be;
-        if (bsd_connect(s, &sa, sizeof(sa)) != 0) {
-            bsd_close_socket(s);
-            err = ERR_OBJECT_NOT_FOUND; goto fail_err;
+        if (!host[0]) {
+            /* Passive listening socket TCP:/<port> */
+            sa.sin_addr = 0U;
+            if (bsd_bind(s, &sa, sizeof(sa)) != 0 || bsd_listen(s, 4) != 0) {
+                bsd_close_socket(s);
+                err = ERR_OBJECT_NOT_FOUND; goto fail_err;
+            }
+        } else {
+            uint32_t ip_be = 0U;
+            if (net_dns_resolve(host, &ip_be) != 0) {
+                bsd_close_socket(s);
+                err = ERR_OBJECT_NOT_FOUND; goto fail_err;
+            }
+            sa.sin_addr = ip_be;
+            if (bsd_connect(s, &sa, sizeof(sa)) != 0) {
+                bsd_close_socket(s);
+                err = ERR_OBJECT_NOT_FOUND; goto fail_err;
+            }
         }
         fh->dev_kind = 5U;
         fh->sock_fd = s;
@@ -740,7 +809,7 @@ BOOL dos_Close(BPTR fh_b) {
         exec_free_mem(fh->spool_buf, fh->spool_cap);
         fh->spool_buf = NULL; fh->spool_len = 0; fh->spool_cap = 0;
     } else if (fh->dev_kind == 3U && fh->spool_buf && fh->spool_len > 0) {
-        (void)sys_clip_write((int)fh->clip_unit, 0, fh->spool_buf, fh->spool_len);
+        (void)sys_clip_write_ex((int)fh->clip_unit, 0, fh->spool_buf, fh->spool_len, 0U, "CLIP:");
     } else if (fh->dev_kind == 4U && fh->spool_buf && fh->spool_len > 0) {
         ULONG cap_s = 16000U;
         ULONG n_s = 0U;
@@ -1124,14 +1193,15 @@ static BPTR dos_volume_bptr_for_path(const char *px);
 
 BPTR dos_Lock(const char *name, LONG mode) {
     if (!g_locks) dos_lib_init();
-    int is_root = dos_ext_is_root_path(name);
+    int vdir_kind = dos_ext_is_vdir_path(name);
     char px[192];
     fs_stat_t st;
-    if (is_root) {
-        k68_strcpy(px, "ROOT:");
+    if (vdir_kind) {
+        k68_strncpy(px, (vdir_kind == 1) ? "ROOT:" : ((vdir_kind == 2) ? "PROC:" : name), sizeof(px) - 1);
+        px[sizeof(px) - 1] = '\0';
         k68_memset(&st, 0, sizeof(st));
         st.mode = FS_MODE_IFDIR | 0555U;
-        st.ino = 0x726F6F74U;
+        st.ino = (vdir_kind == 1) ? 0x726F6F74U : ((vdir_kind == 2) ? 0x70726F63U : 0x61726368U);
     } else {
         const char *target = name;
         char rvol[192];
@@ -1162,13 +1232,13 @@ BPTR dos_Lock(const char *name, LONG mode) {
             k68_memset(lk, 0, sizeof(*lk));
             lk->magic = 0x444C4B31U;
             lk->in_use = 1;
-            lk->is_root = is_root;
+            lk->is_root = vdir_kind;
             lk->mode = mode;
             extern APTR dos_GetFileSysTask(void);
             lk->fl_Key = (LONG)(st.ino ? st.ino : (uint32_t)(i + 1));
             lk->fl_Access = mode;
             lk->fl_Task = (struct MsgPort *)dos_GetFileSysTask();
-            lk->fl_Volume = is_root ? 0 : dos_volume_bptr_for_path(px);
+            lk->fl_Volume = vdir_kind ? 0 : dos_volume_bptr_for_path(px);
             k68_strncpy(lk->path, px, sizeof(lk->path) - 1);
             dos_set_ioerr(0);
             return MKBADDR(lk);
@@ -1252,15 +1322,17 @@ BOOL dos_Examine(BPTR lock_b, APTR fib_p) {
     if (!lk || !fib_p) { dos_set_ioerr(ERR_INVALID_LOCK); return FALSE; }
     fs_stat_t st;
     if (lk->is_root) {
+        const char *vn = (lk->is_root == 1) ? "ROOT" : ((lk->is_root == 2) ? "PROC" : "ARC");
+        uint32_t vino = (lk->is_root == 1) ? 0x726F6F74U : ((lk->is_root == 2) ? 0x70726F63U : 0x61726368U);
         k68_memset(&st, 0, sizeof(st));
         st.mode = FS_MODE_IFDIR | 0555U;
-        st.ino = 0x726F6F74U;
-        fill_fib_from_stat((uint8_t *)fib_p, "ROOT", &st, 0x726F6F74U);
+        st.ino = vino;
+        fill_fib_from_stat((uint8_t *)fib_p, vn, &st, vino);
         if (lk->entries) { k68_free(lk->entries); lk->entries = NULL; }
         lk->ent_count = 0; lk->ent_idx = 0;
         fs_dirent_t *ents = (fs_dirent_t *)k68_malloc(sizeof(fs_dirent_t) * 512);
         if (ents) {
-            int n = dos_ext_root_fill_entries(ents, 512);
+            int n = dos_ext_vdir_fill_entries(lk->path, ents, 512);
             if (n > 0) { lk->entries = ents; lk->ent_count = n; }
             else k68_free(ents);
         }
@@ -1296,7 +1368,8 @@ BOOL dos_ExNext(BPTR lock_b, APTR fib_p) {
     fs_stat_t st;
     k68_memset(&st, 0, sizeof(st));
     if (lk->is_root) {
-        st.mode = FS_MODE_IFDIR | 0555U;
+        st.mode = e->is_dir ? (FS_MODE_IFDIR | 0555U) : (FS_MODE_IFREG | 0444U);
+        st.size = e->size;
         st.ino = e->ino;
         fill_fib_from_stat((uint8_t *)fib_p, e->name, &st, e->ino);
         dos_set_ioerr(0);

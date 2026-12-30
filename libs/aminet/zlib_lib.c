@@ -203,8 +203,6 @@ ULONG c_GZ_FileLength(APTR handle) {
     return handle ? ((gz_han_t *)handle)->len : 0;
 }
 
-LONG c_zlb_stub(void) { return 0; }
-
 AMINET_LIB_BASE_STUBS(zlb, zlb_init)
 LVO_FN4(lvo_zlb_open,   c_GZ_Open,          "%a0", "%d0", "%d1", "%d2")
 LVO_FN4(lvo_zlb_openfh, c_GZ_OpenFromFH,    "%a0", "%d0", "%d1", "%d2")
@@ -213,7 +211,6 @@ LVO_FN3(lvo_zlb_read,   c_GZ_Read,          "%a0", "%a1", "%d0")
 LVO_FN3(lvo_zlb_fgets,  c_GZ_FGetS,         "%a0", "%a1", "%d0")
 LVO_FN1(lvo_zlb_fgetc,  c_GZ_FGetC,         "%a0")
 LVO_FN3(lvo_zlb_write,  c_GZ_Write,         "%a0", "%a1", "%d0")
-LVO_FN0(lvo_zlb_ppc0,   c_zlb_stub)
 LVO_FN7(lvo_zlb_cmem,   c_GZ_CompressMem,   "%a0", "%d0", "%a1", "%d1", "%d2", "%d3", "%a2")
 LVO_FN4(lvo_zlb_dmem,   c_GZ_DecompressMem, "%a0", "%d0", "%a1", "%d1")
 LVO_FN1(lvo_zlb_flen,   c_GZ_FileLength,    "%a0")
@@ -223,26 +220,26 @@ static const APTR g_zlb_functable[] = {
     (APTR)_zlb_close_entry,
     (APTR)_zlb_expunge_entry,
     (APTR)_zlb_extfunc_entry,
-    (APTR)lvo_zlb_open,   /* -30 */
-    (APTR)lvo_zlb_openfh, /* -36 */
-    (APTR)lvo_zlb_close,  /* -42 */
-    (APTR)lvo_zlb_read,   /* -48 */
-    (APTR)lvo_zlb_fgets,  /* -54 */
-    (APTR)lvo_zlb_fgetc,  /* -60 */
-    (APTR)lvo_zlb_write,  /* -66 */
-    (APTR)lvo_zlb_ppc0,   /* -72 PPCGZ_Open */
-    (APTR)lvo_zlb_ppc0,   /* -78 PPCGZ_OpenFromFH */
-    (APTR)lvo_zlb_ppc0,   /* -84 PPCGZ_Close */
-    (APTR)lvo_zlb_ppc0,   /* -90 PPCGZ_Read */
-    (APTR)lvo_zlb_ppc0,   /* -96 PPCGZ_FGetS */
-    (APTR)lvo_zlb_ppc0,   /* -102 PPCGZ_FGetC */
-    (APTR)lvo_zlb_ppc0,   /* -108 PPCGZ_Write */
-    (APTR)lvo_zlb_cmem,   /* -114 */
-    (APTR)lvo_zlb_dmem,   /* -120 */
-    (APTR)lvo_zlb_ppc0,   /* -126 PPCGZ_CompressMem */
-    (APTR)lvo_zlb_ppc0,   /* -132 PPCGZ_DecompressMem */
-    (APTR)lvo_zlb_flen,   /* -138 */
-    (APTR)lvo_zlb_ppc0,   /* -144 PPCGZ_FileLength */
+    (APTR)lvo_zlb_open,   /* -30 GZ_Open */
+    (APTR)lvo_zlb_openfh, /* -36 GZ_OpenFromFH */
+    (APTR)lvo_zlb_close,  /* -42 GZ_Close */
+    (APTR)lvo_zlb_read,   /* -48 GZ_Read */
+    (APTR)lvo_zlb_fgets,  /* -54 GZ_FGetS */
+    (APTR)lvo_zlb_fgetc,  /* -60 GZ_FGetC */
+    (APTR)lvo_zlb_write,  /* -66 GZ_Write */
+    (APTR)lvo_zlb_open,   /* -72 PPCGZ_Open */
+    (APTR)lvo_zlb_openfh, /* -78 PPCGZ_OpenFromFH */
+    (APTR)lvo_zlb_close,  /* -84 PPCGZ_Close */
+    (APTR)lvo_zlb_read,   /* -90 PPCGZ_Read */
+    (APTR)lvo_zlb_fgets,  /* -96 PPCGZ_FGetS */
+    (APTR)lvo_zlb_fgetc,  /* -102 PPCGZ_FGetC */
+    (APTR)lvo_zlb_write,  /* -108 PPCGZ_Write */
+    (APTR)lvo_zlb_cmem,   /* -114 GZ_CompressMem */
+    (APTR)lvo_zlb_dmem,   /* -120 GZ_DecompressMem */
+    (APTR)lvo_zlb_cmem,   /* -126 PPCGZ_CompressMem */
+    (APTR)lvo_zlb_dmem,   /* -132 PPCGZ_DecompressMem */
+    (APTR)lvo_zlb_flen,   /* -138 GZ_FileLength */
+    (APTR)lvo_zlb_flen,   /* -144 PPCGZ_FileLength */
     (APTR)-1
 };
 

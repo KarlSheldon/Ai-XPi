@@ -225,7 +225,7 @@ int cmd_hdinstall(const char *args) {
                         (uint32_t)((off + ch) / 2048ULL), (uint32_t)(esp_copy_secs / 2048ULL));
         }
     }
-    kcon_puts("[HDInstall] 2/3 UEFI ESP cloned (BOOTX64.EFI + ukernel.elf + Ai X Rom v.07 + kmods)\n");
+    kcon_puts("[HDInstall] 2/3 UEFI ESP cloned (BOOTX64.EFI + ukernel.elf + AmI x64 Rom v.07 + kmods)\n");
 
     /* 3. Clone PFS3 AmigaSys partition (copy metadata + up to highest allocated cluster) */
     uint64_t sys_copy = src_sys_secs;

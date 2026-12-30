@@ -584,7 +584,7 @@ int aixasm_disasm_to_source(const uint8_t *buf, size_t len, uint32_t base_pc,
     if (!buf || !out || out_cap == 0) return 0;
     size_t o = 0, off = 0;
     o += (size_t)snprintf(out + o, out_cap - o,
-        "; Disassembled by AiXAsm 1.0 (MC68060)\n"
+        "; Disassembled by AmI x64 Asm 1.0 (MC68060)\n"
         "        INCLUDE \"exec/exec_lib.i\"\n"
         "        INCLUDE \"dos/dos_lib.i\"\n"
         "        ORG     $%08X\n\nstart:\n", base_pc);

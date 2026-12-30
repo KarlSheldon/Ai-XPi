@@ -167,12 +167,12 @@ def build_disk(force=False):
     fix_dir = "/tmp/aminet_w7_probe/fixtures"
     os.makedirs(fix_dir, exist_ok=True)
     with open(os.path.join(fix_dir, "sample.txt"), "w") as f:
-        f.write("Ai XBench 64 Wave 7 Aminet Compatibility Test Fixture\n")
+        f.write("AmI x64 Wave 7 Aminet Compatibility Test Fixture\n")
         f.write("Line 2: Testing Next, AmigaTEd, Annotate, ADoc.\n")
         f.write("Line 3: 68060 Kickstart 40.68 / Workbench 40.42.\n")
     with open(os.path.join(fix_dir, "sample.guide"), "w") as f:
         f.write("@database sample.guide\n@node Main \"Wave 7 Guide\"\n")
-        f.write("Welcome to Ai XBench 64 Wave 7 AmigaGuide fixture.\n")
+        f.write("Welcome to AmI x64 Wave 7 AmigaGuide fixture.\n")
         f.write("@{\"Next Page\" link Page2}\n@endnode\n")
         f.write("@node Page2 \"Second Page\"\nPage 2 content ok.\n@endnode\n")
     make_test_ilbm(os.path.join(fix_dir, "sample.ilbm"), 64, 48)

@@ -68,7 +68,7 @@ static struct Screen *g_wb_scr = NULL;
 static struct Menu *g_wb_menu = NULL;
 static struct TextFont *g_icon_tf = NULL;
 static struct TextFont *g_scr_tf = NULL;
-static char g_last_msg[96] = "Ai XBench 64 v0.7 ready.";
+static char g_last_msg[96] = "AmI x64 v0.7 ready.";
 
 /* Desktop volume/left-out icons */
 #define MAX_DESK_ICONS 24
@@ -371,7 +371,7 @@ void wb_shell_open(void) {
     struct TagItem tags[] = {
         { WA_Left, 150 }, { WA_Top, 38 }, { WA_Width, 680 }, { WA_Height, 330 },
         { WA_MinWidth, 240 }, { WA_MinHeight, 120 },
-        { WA_Title, (ULONG)(uintptr_t)"Ai X Shell (MC68060 / POSIX glibc 2.39)" },
+        { WA_Title, (ULONG)(uintptr_t)"AmI x64 Shell (MC68060 / POSIX glibc 2.39)" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_HASZOOM | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { TAG_DONE, 0 }
     };
@@ -944,7 +944,7 @@ void wb_app_taskmanager(void) {
     WORD wy = (scr && scr->Height > 340) ? (WORD)((scr->Height - 324) / 2) : 32;
     struct TagItem wt[] = {
         { WA_Left, (IPTR)wx }, { WA_Top, (IPTR)wy }, { WA_Width, 568 }, { WA_Height, 326 },
-        { WA_Title, (IPTR)"Ai XBench Task Manager (Priority)" },
+        { WA_Title, (IPTR)"AmI x64 Task Manager (Priority)" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
         { WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_MOUSEBUTTONS },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
@@ -1388,6 +1388,7 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "ToolsMenu") == 0) { wb_app_toolsmenu(); return; }
     if (wb_stricmp(base, "TitleClock") == 0) { wb_app_titleclock_prefs(); return; }
     if (wb_stricmp(base, "MouseAccel") == 0) { wb_app_mouseaccel_prefs(); return; }
+    if (wb_stricmp(base, "MailtoHandler") == 0) { wb_app_mailtohandler(); return; }
     if (wb_stricmp(base, "Font") == 0) { wb_app_prefs_font(); return; }
     if (wb_stricmp(base, "Palette") == 0) { wb_app_prefs_palette(); return; }
     if (wb_stricmp(base, "ScreenMode") == 0) { wb_app_prefs_screenmode(); return; }
@@ -1417,7 +1418,9 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "Shares") == 0 || wb_stricmp(base, "SharePrefs") == 0 || wb_stricmp(base, "NetAnnounce") == 0) { wb_app_prefs_shares(); return; }
     if (wb_stricmp(base, "DeviceSetup") == 0 || wb_stricmp(base, "SetupDevices") == 0) { wb_app_prefs_devicesetup(); return; }
     if (wb_stricmp(base, "x86Apps") == 0 || wb_stricmp(base, "x64Apps") == 0) { wb_app_prefs_x86apps(); return; }
-    if (wb_stricmp(base, "Mesa3D") == 0 || wb_stricmp(base, "Mesa") == 0 || wb_stricmp(base, "Warp3D") == 0 || wb_stricmp(base, "Vulkan") == 0) { wb_app_prefs_mesa3d(); return; }
+    if (wb_stricmp(base, "Mesa3D") == 0 || wb_stricmp(base, "Mesa") == 0 || wb_stricmp(base, "Warp3D") == 0 || wb_stricmp(base, "Vulkan") == 0 ||
+        wb_stricmp(base, "X11Wayland") == 0 || wb_stricmp(base, "DisplayGfx") == 0 || wb_stricmp(base, "X11") == 0 || wb_stricmp(base, "Wayland") == 0) { wb_app_prefs_mesa3d(); return; }
+    if (wb_stricmp(base, "Internet") == 0 || wb_stricmp(base, "InternetPrefs") == 0 || wb_stricmp(base, "Browser") == 0) { wb_app_prefs_internet(); return; }
     if (wb_stricmp(base, "Mesa3DDemo") == 0) { wb_app_mesa3ddemo(NULL); return; }
     if (wb_stricmp(base, "KModCtl") == 0) { wb_app_kmodctl(); return; }
     if (wb_stricmp(base, "HDInstall") == 0) { wb_app_hdinstall(); return; }
@@ -1602,6 +1605,16 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "MEmacs") == 0 || wb_stricmp(app_name, "MicroEmacs") == 0 || wb_stricmp(app_name, "Emacs") == 0) { wb_app_memacs(arg); return; }
     if (wb_stricmp(app_name, "WBMenuPrefs") == 0 || wb_stricmp(app_name, "MenuEditor") == 0 || wb_stricmp(app_name, "WBMenuEdit") == 0) { wb_app_wbmenuprefs(arg); return; }
     if (wb_stricmp(app_name, "GitHub") == 0 || wb_stricmp(app_name, "AiXGitHub") == 0 || wb_stricmp(app_name, "AmiGitHub") == 0) { wb_app_github(arg); return; }
+    if (wb_stricmp(app_name, "AiXOpus") == 0 || wb_stricmp(app_name, "DOpus") == 0 || wb_stricmp(app_name, "Opus") == 0 || wb_stricmp(app_name, "FileManager") == 0) { wb_app_aixopus(arg); return; }
+    if (wb_stricmp(app_name, "Aerion") == 0 || wb_stricmp(app_name, "Email") == 0 || wb_stricmp(app_name, "Mail") == 0) { wb_app_aerion(arg); return; }
+    if (wb_stricmp(app_name, "ClipManager") == 0 || wb_stricmp(app_name, "ClipboardManager") == 0 || wb_stricmp(app_name, "ClipMan") == 0) { wb_app_clipmanager(arg); return; }
+    if (wb_stricmp(app_name, "Clipboard") == 0 || wb_stricmp(app_name, "ClipboardPrefs") == 0 || wb_stricmp(app_name, "ClipPrefs") == 0) { wb_app_clipprefs(arg); return; }
+    if (wb_stricmp(app_name, "AiWriter") == 0 || wb_stricmp(app_name, "AiWiter") == 0) { wb_app_aiwriter(arg); return; }
+    if (wb_stricmp(app_name, "AmigaBasic") == 0) { wb_app_amigabasic(arg); return; }
+    if (wb_stricmp(app_name, "AiSheet") == 0) { wb_app_aisheet(arg); return; }
+    if (wb_stricmp(app_name, "AiPage") == 0) { wb_app_aipage(arg); return; }
+    if (wb_stricmp(app_name, "ABasiC") == 0 || wb_stricmp(app_name, "Ai-Basic") == 0 || wb_stricmp(app_name, "AiBasic") == 0) { wb_app_abasic(arg); return; }
+    if (wb_stricmp(app_name, "AmiGimp") == 0) { wb_app_amigimp(arg); return; }
     if (wb_stricmp(app_name, "Scanner") == 0) { wb_app_scanner(); return; }
     if (wb_stricmp(app_name, "ScannerPrefs") == 0) { wb_app_prefs_scanner(); return; }
     if (wb_stricmp(app_name, "DownloadsPrefs") == 0) { wb_app_prefs_downloads(); return; }
@@ -1643,6 +1656,7 @@ void wb_launch_named_app(const char *app_name, const char *arg) {
     if (wb_stricmp(app_name, "ToolsMenu") == 0) { wb_app_toolsmenu(); return; }
     if (wb_stricmp(app_name, "TitleClock") == 0) { wb_app_titleclock_prefs(); return; }
     if (wb_stricmp(app_name, "MouseAccel") == 0) { wb_app_mouseaccel_prefs(); return; }
+    if (wb_stricmp(app_name, "MailtoHandler") == 0) { wb_app_mailtohandler(); return; }
     wb_desktop_open_file(app_name);
 }
 
@@ -2016,10 +2030,10 @@ static void open_arexx_dialog(void) {
 
 static void open_about_dialog(void) {
     struct EasyStruct es = {
-        sizeof(struct EasyStruct), 0, "About Ai XBench 64 v0.7",
-        "Ai XBench 64 v0.7 (compat. Workbench 3.1/3.2 v47.10)\n"
-        "Ai X Rom v.07 (compat. Kickstart 40.68) | MC68060+FPU+MMU\n"
-        "Ai X Shell | POSIX + glibc 2.39 | Native GCC 13.3.0\n"
+        sizeof(struct EasyStruct), 0, "About AmI x64 v0.7",
+        "AmI x64 v0.7 (compat. Workbench 3.1/3.2 v47.10)\n"
+        "AmI x64 Rom v.07 (compat. Kickstart 40.68) | MC68060+FPU+MMU\n"
+        "AmI x64 Shell | POSIX + glibc 2.39 | Native GCC 13.3.0\n"
         "Fonts: Amiga Bitmap, Intellifont, TTF, OTF",
         "OK"
     };
@@ -2175,9 +2189,12 @@ static void wb_menu_populate_defaults(void) {
     wbm_add_ent(0, "Bluetooth Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_bluetooth");
     wbm_add_ent(0, "Joypad Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_joypad");
     wbm_add_ent(0, "x86Apps Control...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_x86apps");
-    wbm_add_ent(0, "Mesa3D / Warp3D Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_mesa3d");
+    wbm_add_ent(0, "Internet & AmigaWeb Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_internet");
+    wbm_add_ent(0, "X11 / Wayland / Mesa3D Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_mesa3d");
+    wbm_add_ent(0, "X11 Display Server (XaiX)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "xaix_start");
+    wbm_add_ent(0, "Wayland Compositor (aixwayland)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixwayland_start");
     wbm_add_ent(0, "Mesa3D / Vulkan Demo...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "mesa3ddemo");
-    wbm_add_ent(0, "AiXAsm 68060 IDE...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixasm");
+    wbm_add_ent(0, "AmI x64 Asm 68060 IDE...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixasm");
 
     /* 4: Internet */
     wbm_add_menu("Internet");
@@ -2206,7 +2223,7 @@ static void wb_menu_populate_defaults(void) {
 
     /* 6: Help */
     wbm_add_menu("Help");
-    wbm_add_ent(0, "AiXHelp Documentation Center...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixhelp");
+    wbm_add_ent(0, "AmI x64 Help Documentation Center...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixhelp");
     wbm_add_ent(0, "---", 0, WBM_KIND_SEP, 0, WBM_ACT_NONE, "");
     wbm_add_ent(0, "ROM & Shell Guide", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "help_rom");
     wbm_add_ent(0, "Desktop & Themes Guide", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "help_desktop");
@@ -2214,7 +2231,7 @@ static void wb_menu_populate_defaults(void) {
     wbm_add_ent(0, "Libraries & Handlers Ref", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "help_libs");
     wbm_add_ent(0, "---", 0, WBM_KIND_SEP, 0, WBM_ACT_NONE, "");
     wbm_add_ent(0, "AmigaPDF Viewer...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "amigapdf");
-    wbm_add_ent(0, "About Ai XBench 64 v0.7", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "about");
+    wbm_add_ent(0, "About AmI x64 v0.7", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "about");
 
     /* 7: Demos */
     wbm_add_menu("Demos");
@@ -2344,7 +2361,7 @@ int wb_desktop_export_menus(const char *path) {
     char *out = (char *)wb_zalloc(24576U);
     if (!out) return -1;
     size_t o = 0;
-    const char *hdr = "# Ai XBench 64 Workbench Menus\n";
+    const char *hdr = "# AmI x64 Workbench Menus\n";
     size_t hl = wb_strlen(hdr);
     wb_memcpy(out + o, hdr, hl);
     o += hl;
@@ -2421,7 +2438,7 @@ static void wb_sysopt_apply(const char *opt, BOOL state) {
     if (!opt || !opt[0]) return;
     if (wb_stricmp(opt, "backdrop") == 0) {
         g_wb_prefs.backdrop = state;
-        wb_desktop_set_status(state ? "Ai XBench 64 v0.7 Backdrop enabled." : "Ai XBench 64 v0.7 Backdrop disabled.");
+        wb_desktop_set_status(state ? "AmI x64 v0.7 Backdrop enabled." : "AmI x64 v0.7 Backdrop disabled.");
         wb_desktop_redraw_all();
     } else if (wb_stricmp(opt, "mm_enabled") == 0) {
         g_wb_prefs.mm_enabled = state;
@@ -2858,7 +2875,7 @@ static void wbm_exec_builtin(const char *t, struct Window *aw, drawer_win_t *dw)
                 }
                 if (bd) wb_free(bd);
                 populate_desktop_icons(); intuition_redraw_all();
-                wb_desktop_set_status("Icon left out on Ai XBench 64 v0.7.");
+                wb_desktop_set_status("Icon left out on AmI x64 v0.7.");
             } else if (wb_strcmp(t, "icon_putaway") == 0) {
                 UBYTE *bd = NULL; ULONG bd_len = 0;
                 if (wb_file_read_all("SYS:.backdrop", &bd, &bd_len) == 0 && bd) {
@@ -2877,7 +2894,7 @@ static void wbm_exec_builtin(const char *t, struct Window *aw, drawer_win_t *dw)
                     wb_free(bd);
                 }
                 populate_desktop_icons(); intuition_redraw_all();
-                wb_desktop_set_status("Icon put away from Ai XBench 64 v0.7.");
+                wb_desktop_set_status("Icon put away from AmI x64 v0.7.");
             }
         }
         return;
@@ -2921,7 +2938,10 @@ static void wbm_exec_builtin(const char *t, struct Window *aw, drawer_win_t *dw)
     if (wb_strcmp(t, "prefs_bluetooth") == 0) { wb_app_prefs_bluetooth(); return; }
     if (wb_strcmp(t, "prefs_joypad") == 0) { wb_app_prefs_joypad(); return; }
     if (wb_strcmp(t, "prefs_x86apps") == 0) { wb_app_prefs_x86apps(); return; }
+    if (wb_strcmp(t, "prefs_internet") == 0) { wb_app_prefs_internet(); return; }
     if (wb_strcmp(t, "prefs_mesa3d") == 0) { wb_app_prefs_mesa3d(); return; }
+    if (wb_strcmp(t, "xaix_start") == 0) { (void)posix_spawn_async("/usr/bin/XaiX", ""); return; }
+    if (wb_strcmp(t, "aixwayland_start") == 0) { (void)posix_spawn_async("/usr/bin/aixwayland", ""); return; }
     if (wb_strcmp(t, "mesa3ddemo") == 0) { wb_app_mesa3ddemo(NULL); return; }
     if (wb_strcmp(t, "aixasm") == 0) { wb_app_aixasm(NULL); return; }
     if (wb_strcmp(t, "amigaweb") == 0) { wb_app_amigaweb(NULL); return; }
@@ -3141,6 +3161,430 @@ static void wb_run_wbstartup(void) {
     wb_free(ents);
 }
 
+/* ==================== AmI x64 Launch Splash & Whoosh Dissolve ==================== */
+#ifdef PFS3_FREESTANDING
+static float splash_sin01(float u) {
+    /* Bhaskara I approximation for sin(pi * u), u in [0, 1] (<0.17% err) */
+    if (u <= 0.0f || u >= 1.0f) return 0.0f;
+    float p = 4.0f * u * (1.0f - u);
+    return (4.0f * p) / (5.0f - p);
+}
+
+static float splash_sin_turn(float turn) {
+    /* sin(2*pi*turn) via Bhaskara I, zero libm dependency */
+    turn = turn - (float)((int)turn);
+    if (turn < 0.0f) turn += 1.0f;
+    if (turn < 0.5f) return splash_sin01(turn * 2.0f);
+    return -splash_sin01((turn - 0.5f) * 2.0f);
+}
+
+static void splash_ser_puts(const char *s) {
+    while (s && *s) kcon_serial_putc_raw(*s++);
+}
+
+static void splash_play_pcm_stereo16(const UBYTE *pcm, ULONG bytes, ULONG sr) {
+    if (!pcm || bytes < 4U) return;
+    if (sr < 8000U || sr > 48000U) sr = 22050U;
+    pv_w32(KPV_AUD_BASE + 0x04, sr);
+    pv_w32(KPV_AUD_BASE + 0x08, (2U << 8) | 16U); /* stereo 16-bit LE */
+    pv_w32(KPV_AUD_BASE + 0x00, 1); /* open */
+    pv_w32(KPV_AUD_BASE + 0x0C, k68_pv_buf_to_pa(pcm));
+    pv_w32(KPV_AUD_BASE + 0x10, bytes);
+    pv_w32(KPV_AUD_BASE + 0x00, 2); /* write_pcm (async DMA) */
+    pv_w32(KPV_AUD_BASE + 0x00, 3); /* close */
+}
+
+static UBYTE *splash_load_whoosh_wav(ULONG *out_bytes, ULONG *out_rate, ULONG *out_alloc_sz) {
+    *out_bytes = 0; *out_rate = 22050U; *out_alloc_sz = 0;
+    fs_stat_t st;
+    const char *path = "SYS:Prefs/Presets/amix64_whoosh.wav";
+    if (vfs_stat(path, &st) != 0) {
+        path = "/sys/Prefs/Presets/amix64_whoosh.wav";
+        if (vfs_stat(path, &st) != 0) return NULL;
+    }
+    if (st.size <= 44U || st.size > 512U * 1024U) return NULL;
+    ULONG sz = (ULONG)st.size;
+    UBYTE *buf = (UBYTE *)exec_alloc_mem(sz, MEMF_ANY);
+    if (!buf) return NULL;
+    uint32_t got = 0;
+    if (vfs_read_all(path, buf, sz, &got) != 0 || got <= 44U ||
+        buf[0] != 'R' || buf[1] != 'I' || buf[2] != 'F' || buf[3] != 'F') {
+        exec_free_mem(buf, sz);
+        return NULL;
+    }
+    ULONG sr = (ULONG)buf[24] | ((ULONG)buf[25] << 8) | ((ULONG)buf[26] << 16) | ((ULONG)buf[27] << 24);
+    ULONG data_sz = (ULONG)buf[40] | ((ULONG)buf[41] << 8) | ((ULONG)buf[42] << 16) | ((ULONG)buf[43] << 24);
+    if (44U + data_sz > got) data_sz = got - 44U;
+    *out_bytes = data_sz;
+    *out_rate = (sr >= 8000U && sr <= 48000U) ? sr : 22050U;
+    *out_alloc_sz = sz;
+    return buf;
+}
+
+static void wb_play_whoosh_sfx(const UBYTE *preloaded_wav, ULONG wav_bytes, ULONG wav_rate) {
+    if (g_tray_muted) return;
+    if (preloaded_wav && wav_bytes >= 4U) {
+        splash_play_pcm_stereo16(preloaded_wav + 44, wav_bytes, wav_rate);
+        return;
+    }
+    const ULONG sr = 22050U;
+    const ULONG frames = 17200U; /* ~0.78 s stereo */
+    const ULONG bytes = frames * 4U;
+    UBYTE *pcm = (UBYTE *)exec_alloc_mem(bytes, MEMF_ANY);
+    if (!pcm) return;
+
+    ULONG rng = 0x5A17C3D1U;
+    float lp_l = 0.0f, bp_l = 0.0f, lp_r = 0.0f, bp_r = 0.0f;
+    float phase = 0.0f;
+    const float q = 0.42f;
+    const float inv_n = 1.0f / (float)(frames - 1U);
+
+    for (ULONG i = 0; i < frames; i++) {
+        float t = (float)i * inv_n;
+        float s_env = splash_sin01(t);
+        float env = s_env * (0.45f + 0.55f * s_env) * (1.0f - 0.14f * t);
+        float sw = splash_sin01(t * (0.82f + 0.18f * t));
+        float fc = 180.0f + 2420.0f * sw * (0.65f + 0.35f * sw);
+        float fn = fc / (float)sr;
+        if (fn > 0.35f) fn = 0.35f;
+        float f = 6.283185f * fn;
+        if (f > 1.35f) f = 1.35f;
+
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        float nl = ((float)(rng & 0xFFFFU) / 32768.0f) - 1.0f;
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        float nr = ((float)(rng & 0xFFFFU) / 32768.0f) - 1.0f;
+
+        float hp_l = nl - lp_l - q * bp_l;
+        bp_l += f * hp_l;
+        lp_l += f * bp_l;
+        float hp_r = nr - lp_r - q * bp_r;
+        bp_r += f * hp_r;
+        lp_r += f * bp_r;
+
+        phase += (240.0f + 760.0f * sw) / (float)sr;
+        if (phase >= 1.0f) phase -= 1.0f;
+        float shimmer = 0.14f * splash_sin_turn(phase) * sw * sw;
+
+        float pan = 0.25f + 0.50f * t;
+        float pan_l = (1.0f - 0.55f * pan) * 1.05f;
+        float pan_r = (0.45f + 0.55f * pan) * 1.05f;
+
+        float sl = (bp_l * 0.85f + lp_l * 0.22f + shimmer) * env * pan_l;
+        float sr_s = (bp_r * 0.85f + lp_r * 0.22f + shimmer) * env * pan_r;
+        if (sl > 1.0f) sl = 1.0f; else if (sl < -1.0f) sl = -1.0f;
+        if (sr_s > 1.0f) sr_s = 1.0f; else if (sr_s < -1.0f) sr_s = -1.0f;
+
+        int iv_l = (int)(sl * 24000.0f);
+        int iv_r = (int)(sr_s * 24000.0f);
+        ULONG off = i * 4U;
+        pcm[off]      = (UBYTE)(iv_l & 0xFF);
+        pcm[off + 1U] = (UBYTE)((iv_l >> 8) & 0xFF);
+        pcm[off + 2U] = (UBYTE)(iv_r & 0xFF);
+        pcm[off + 3U] = (UBYTE)((iv_r >> 8) & 0xFF);
+    }
+
+    splash_play_pcm_stereo16(pcm, bytes, sr);
+    exec_free_mem(pcm, bytes);
+}
+
+static inline ULONG splash_be32(const UBYTE *p) {
+    return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | (ULONG)p[3];
+}
+
+static void splash_blend_px(ULONG *dst, ULONG src, ULONG alpha255) {
+    if (alpha255 == 0U) return;
+    if (alpha255 >= 255U) { *dst = 0xFF000000U | (src & 0x00FFFFFFU); return; }
+    ULONG d = *dst;
+    ULONG inv = 255U - alpha255;
+    ULONG r = (((src >> 16) & 0xFFU) * alpha255 + ((d >> 16) & 0xFFU) * inv) >> 8;
+    ULONG g = (((src >> 8)  & 0xFFU) * alpha255 + ((d >> 8)  & 0xFFU) * inv) >> 8;
+    ULONG b = ((src & 0xFFU)         * alpha255 + (d & 0xFFU)         * inv) >> 8;
+    *dst = 0xFF000000U | (r << 16) | (g << 8) | b;
+}
+
+static void splash_draw_pill(struct Screen *scr, LONG cx, LONG y, const char *txt, ULONG opacity) {
+    if (!scr || !txt || opacity == 0U) return;
+    struct BitMap *bm = gfx_get_screen_bm();
+    if (!bm || !bm->bm_ARGB) return;
+    LONG sw = (LONG)bm->bm_Width, sh = (LONG)bm->bm_Height;
+    LONG len = (LONG)wb_strlen(txt);
+    LONG tw = (LONG)TextLength(&scr->RastPort, txt, (ULONG)len);
+    if (tw < len * 6) tw = len * 7;
+    LONG bl = (scr->RastPort.Font && scr->RastPort.Font->tf_Baseline > 0)
+                  ? (LONG)scr->RastPort.Font->tf_Baseline : 10;
+    LONG pw = tw + 36;
+    LONG ph = bl + 16;
+    if (ph < 26) ph = 26;
+    LONG px = cx - pw / 2;
+    LONG py = y;
+    if (px < 4) px = 4;
+    if (py + ph >= sh - 4) py = sh - ph - 4;
+    if (px + pw > sw - 4) pw = sw - 4 - px;
+    ULONG bg_a = (188U * opacity) >> 8;
+    ULONG bd_a = (220U * opacity) >> 8;
+    for (LONG r = 0; r < ph; r++) {
+        LONG yy = py + r;
+        if (yy < 0 || yy >= sh) continue;
+        LONG inset = (r == 0 || r == ph - 1) ? 6 : ((r == 1 || r == ph - 2) ? 3 : ((r == 2 || r == ph - 3) ? 1 : 0));
+        for (LONG c = inset; c < pw - inset; c++) {
+            LONG xx = px + c;
+            if (xx < 0 || xx >= sw) continue;
+            BOOL border = (r == 0 || r == ph - 1 || c == inset || c == pw - inset - 1);
+            splash_blend_px(&bm->bm_ARGB[yy * (LONG)bm->bm_Stride + xx],
+                            border ? 0xFF6BA8FFU : 0xFF0E1B33U,
+                            border ? bd_a : bg_a);
+        }
+    }
+    if (opacity >= 96U) {
+        LONG text_x = px + (pw - tw) / 2;
+        LONG text_y = py + (ph + bl) / 2 - 1;
+        gfx_draw_text_argb(&scr->RastPort, text_x, text_y, txt, -1, 0xFFFFFFFFU, 0, FALSE);
+    }
+}
+
+static void splash_composite(ULONG *fb, LONG sw, LONG sh, LONG stride,
+                             const ULONG *logo, LONG lw, LONG lh,
+                             LONG dx, LONG dy, ULONG fade255, int drift_y, BOOL use_bayer) {
+    static const UBYTE bayer4[16] = {
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+    };
+    const LONG sh_ox = 5, sh_oy = 6;
+    LONG y0 = dy - drift_y;
+    if (!use_bayer && fade255 > 32U) {
+        ULONG sh_fade = (fade255 * 105U) >> 8;
+        for (LONG r = 0; r < lh; r++) {
+            LONG sy = y0 + r + sh_oy;
+            if (sy < 0 || sy >= sh) continue;
+            ULONG *drow = fb + sy * stride;
+            const ULONG *srow = logo + r * lw;
+            for (LONG c = 0; c < lw; c++) {
+                LONG sx = dx + c + sh_ox;
+                if (sx < 0 || sx >= sw) continue;
+                ULONG a = (srow[c] >> 24) & 0xFFU;
+                if (a < 24U) continue;
+                ULONG sa = (a * sh_fade) >> 8;
+                splash_blend_px(&drow[sx], 0xFF000000U, sa);
+            }
+        }
+    }
+    for (LONG r = 0; r < lh; r++) {
+        LONG sy = y0 + r;
+        if (sy < 0 || sy >= sh) continue;
+        ULONG *drow = fb + sy * stride;
+        const ULONG *srow = logo + r * lw;
+        for (LONG c = 0; c < lw; c++) {
+            LONG sx = dx + c;
+            if (sx < 0 || sx >= sw) continue;
+            ULONG spx = srow[c];
+            ULONG a = (spx >> 24) & 0xFFU;
+            if (a == 0U) continue;
+            if (use_bayer) {
+                ULONG thr = (ULONG)bayer4[((r & 3) << 2) | (c & 3)] * 16U;
+                if (fade255 <= thr) continue;
+                if (fade255 < thr + 24U) {
+                    ULONG edge = ((fade255 - thr) * 255U) / 24U;
+                    a = (a * edge) >> 8;
+                }
+            }
+            ULONG eff_a = (a * fade255) >> 8;
+            splash_blend_px(&drow[sx], spx, eff_a);
+        }
+    }
+}
+
+static int wb_show_launch_splash(struct Screen *scr) {
+    int first_ser = -1;
+    if (!scr) return -1;
+    struct BitMap *bm = gfx_get_screen_bm();
+    if (!bm || !bm->bm_ARGB) return -1;
+
+    fs_stat_t st_logo;
+    const char *logo_path = "SYS:Prefs/Presets/amix64_splash.argb";
+    if (vfs_stat(logo_path, &st_logo) != 0) {
+        logo_path = "/sys/Prefs/Presets/amix64_splash.argb";
+        if (vfs_stat(logo_path, &st_logo) != 0) {
+            splash_ser_puts("[SPLASH] missing logo file\n");
+            return -1;
+        }
+    }
+    if (st_logo.size < 16U || st_logo.size > (4U * 1024U * 1024U)) return -1;
+    uint32_t raw_cap = (uint32_t)st_logo.size;
+    uint8_t *raw = (uint8_t *)exec_alloc_mem(raw_cap, MEMF_ANY);
+    uint32_t raw_len = 0;
+    if (!raw) { splash_ser_puts("[SPLASH] raw alloc fail\n"); return -1; }
+    if (vfs_read_all(logo_path, raw, raw_cap, &raw_len) != 0 || raw_len < 16U ||
+        raw[0] != 'A' || raw[1] != 'M' || raw[2] != 'I' || raw[3] != 'X') {
+        splash_ser_puts("[SPLASH] bad logo header\n");
+        exec_free_mem(raw, raw_cap);
+        return -1;
+    }
+    ULONG lw0 = splash_be32(raw + 4);
+    ULONG lh0 = splash_be32(raw + 8);
+    if (lw0 < 16U || lh0 < 16U || lw0 > 1024U || lh0 > 1024U ||
+        raw_len < 16U + lw0 * lh0 * 4U) {
+        exec_free_mem(raw, raw_cap);
+        return -1;
+    }
+
+    LONG sw = (LONG)bm->bm_Width, sh = (LONG)bm->bm_Height;
+    LONG stride = (LONG)bm->bm_Stride;
+    ULONG *src_logo = (ULONG *)(raw + 16);
+    LONG lw = (LONG)lw0, lh = (LONG)lh0;
+    ULONG *scaled = NULL;
+    ULONG scaled_sz = 0;
+
+    LONG max_w = (sw * 74) / 100;
+    LONG max_h = (sh * 62) / 100;
+    if (lw > max_w || lh > max_h) {
+        LONG nw = lw, nh = lh;
+        if (nw > max_w) { nh = (nh * max_w) / nw; nw = max_w; }
+        if (nh > max_h) { nw = (nw * max_h) / nh; nh = max_h; }
+        if (nw < 32) nw = 32;
+        if (nh < 16) nh = 16;
+        scaled_sz = (ULONG)((size_t)nw * (size_t)nh * 4U);
+        scaled = (ULONG *)exec_alloc_mem(scaled_sz, MEMF_ANY);
+        if (scaled) {
+            for (LONG r = 0; r < nh; r++) {
+                LONG sy = (r * lh) / nh;
+                for (LONG c = 0; c < nw; c++) {
+                    LONG sx = (c * lw) / nw;
+                    scaled[r * nw + c] = src_logo[sy * lw + sx];
+                }
+            }
+            src_logo = scaled;
+            lw = nw;
+            lh = nh;
+        }
+    }
+
+    LONG dx = (sw - lw) / 2;
+    LONG dy = (sh - lh) / 2 - 12;
+    if (dx < 0) dx = 0;
+    if (dy < 20) dy = 20;
+
+    LONG bx = dx - 8; if (bx < 0) bx = 0;
+    LONG by = dy - 28; if (by < 0) by = 0;
+    LONG bx1 = dx + lw + 16; if (bx1 > sw) bx1 = sw;
+    LONG by1 = dy + lh + 64; if (by1 > sh) by1 = sh;
+    LONG bw = bx1 - bx, bh = by1 - by;
+    ULONG bg_sz = (ULONG)((size_t)bw * (size_t)bh * 4U);
+    ULONG *bg = (ULONG *)exec_alloc_mem(bg_sz, MEMF_ANY);
+    if (!bg) {
+        splash_ser_puts("[SPLASH] bg alloc fail\n");
+        if (scaled) exec_free_mem(scaled, scaled_sz);
+        exec_free_mem(raw, raw_cap);
+        return -1;
+    }
+    for (LONG r = 0; r < bh; r++) {
+        wb_memcpy(bg + r * bw, bm->bm_ARGB + (by + r) * stride + bx, (size_t)bw * 4U);
+    }
+
+    /* Render centered AmI x64 logo over live Workbench desktop */
+    const char *prompt = "Press any key or click mouse to continue";
+    LONG pill_y = dy + lh + 18;
+    if (pill_y + 28 > sh) pill_y = sh - 30;
+    splash_composite(bm->bm_ARGB, sw, sh, stride, src_logo, lw, lh, dx, dy, 255U, 0, FALSE);
+    splash_draw_pill(scr, sw / 2, pill_y, prompt, 255U);
+    gfx_invalidate_rect(bx, by, bw, bh);
+    gfx_present();
+
+    /* Preload stereo whoosh WAV while waiting for key/mouse so dissolve fires instantaneously */
+    ULONG wav_bytes = 0, wav_rate = 22050U, wav_alloc = 0;
+    UBYTE *wav_buf = splash_load_whoosh_wav(&wav_bytes, &wav_rate, &wav_alloc);
+
+    splash_ser_puts("[SPLASH] READY\n");
+
+    /* Hold centred on screen until mouse button or key press (or serial byte) */
+    BOOL dismissed = FALSE;
+    while (!dismissed) {
+        while (pv_r32(KPV_HID_BASE + 0x00) != 0) {
+            ULONG type = pv_r32(KPV_HID_BASE + 0x04);
+            (void)pv_r32(KPV_HID_BASE + 0x08);
+            (void)pv_r32(KPV_HID_BASE + 0x0C);
+            ULONG btns = pv_r32(KPV_HID_BASE + 0x10);
+            if (type == 1U) { /* KEY_DOWN */
+                dismissed = TRUE;
+                break;
+            }
+            if ((type == 3U || type == 5U) && (btns & 7U) != 0U) { /* Mouse button press */
+                dismissed = TRUE;
+                break;
+            }
+        }
+        if (dismissed) break;
+        int sc = kcon_serial_try_getc();
+        if (sc >= 0) {
+            first_ser = sc;
+            dismissed = TRUE;
+            break;
+        }
+        for (volatile int d = 0; d < 2500; d++) {}
+    }
+
+    splash_ser_puts("[SPLASH] DISMISS\n");
+
+    /* Fire async stereo whoosh sound via Intel HDA / AC'97 / Paula */
+    wb_play_whoosh_sfx(wav_buf, wav_bytes, wav_rate);
+
+    /* Smooth Bayer + alpha dissolve paced to real time alongside the whoosh (~680 ms) */
+    const int n_frames = 8;
+    const ULONG total_ms = 680U;
+    ULONG t0 = wb_millis();
+    for (int f = 1; f < n_frames; f++) {
+        ULONG elapsed = wb_millis() - t0;
+        ULONG u_num = (elapsed > (ULONG)((f * total_ms) / (ULONG)n_frames))
+                          ? (elapsed > total_ms ? total_ms : elapsed)
+                          : (ULONG)((f * total_ms) / (ULONG)n_frames);
+        float u = (float)u_num / (float)total_ms;
+        if (u >= 0.96f) break;
+        float rem = (1.0f - u) * (1.0f - u * 0.25f);
+        if (rem < 0.0f) rem = 0.0f;
+        ULONG fade = (ULONG)(rem * 255.0f);
+        int drift = (int)(u * u * 14.0f);
+
+        for (LONG r = 0; r < bh; r++) {
+            wb_memcpy(bm->bm_ARGB + (by + r) * stride + bx, bg + r * bw, (size_t)bw * 4U);
+        }
+        if (fade > 0U) {
+            splash_composite(bm->bm_ARGB, sw, sh, stride, src_logo, lw, lh, dx, dy, fade, drift, TRUE);
+            if (u < 0.30f) {
+                ULONG pf = (ULONG)((1.0f - u / 0.30f) * 255.0f);
+                splash_draw_pill(scr, sw / 2, pill_y + drift / 2, prompt, pf);
+            }
+        }
+        gfx_invalidate_rect(bx, by, bw, bh);
+        gfx_present();
+
+        ULONG target_ms = t0 + (ULONG)((f * total_ms) / (ULONG)n_frames);
+        while ((LONG)(target_ms - wb_millis()) > 0) {
+            for (volatile int d = 0; d < 800; d++) {}
+        }
+    }
+
+    /* Restore clean Workbench background and drain trailing button-up / key-up */
+    for (LONG r = 0; r < bh; r++) {
+        wb_memcpy(bm->bm_ARGB + (by + r) * stride + bx, bg + r * bw, (size_t)bw * 4U);
+    }
+    while (pv_r32(KPV_HID_BASE + 0x00) != 0) {
+        (void)pv_r32(KPV_HID_BASE + 0x04);
+        (void)pv_r32(KPV_HID_BASE + 0x08);
+        (void)pv_r32(KPV_HID_BASE + 0x0C);
+        (void)pv_r32(KPV_HID_BASE + 0x10);
+    }
+
+    if (wav_buf) exec_free_mem(wav_buf, wav_alloc);
+    exec_free_mem(bg, bg_sz);
+    if (scaled) exec_free_mem(scaled, scaled_sz);
+    exec_free_mem(raw, raw_cap);
+    splash_ser_puts("[SPLASH] DONE\n");
+    return first_ser;
+}
+#endif
+
 /* ==================== Main LoadWB Event Loop ==================== */
 int wb_desktop_run(void) {
     if (g_wb_running) return 0;
@@ -3153,7 +3597,7 @@ int wb_desktop_run(void) {
     workbench_lib_init();
 
     struct TagItem st[] = {
-        { SA_Title, (ULONG)(uintptr_t)"Ai XBench 64 v0.7" },
+        { SA_Title, (ULONG)(uintptr_t)"AmI x64 v0.7" },
         { TAG_DONE, 0 }
     };
     g_wb_scr = OpenScreenTagList(NULL, st);
@@ -3175,7 +3619,7 @@ int wb_desktop_run(void) {
     wb_shell_open();
     kcon_set_gui_sink(wb_shell_putc, wb_shell_clear, shell_try_getc);
 
-    kcon_puts("Ai XBench 64 v0.7 active! Fonts: Bitmap/Intellifont/TTF/OTF.\n");
+    kcon_puts("AmI x64 v0.7 active! Fonts: Bitmap/Intellifont/TTF/OTF.\n");
     kcon_puts("Right-click top bar for menus, double-click icons, or type commands here.\n");
     shell_print_prompt();
 
@@ -3185,9 +3629,19 @@ int wb_desktop_run(void) {
     char ser_line[384];
     int ser_len = 0;
 
+#ifdef PFS3_FREESTANDING
+    {
+        int pending_sc = wb_show_launch_splash(g_wb_scr);
+        intuition_redraw_all();
+        if (pending_sc >= 32 && pending_sc < 127) {
+            ser_line[ser_len++] = (char)pending_sc;
+        }
+    }
+#endif
+
     while (!g_wb_quit_req) {
         intuition_poll_input();
-        /* Poll serial console so automated QEMU/host scripts execute seamlessly inside AmigaShell! */
+        /* Poll serial console so automated QEMU/host scripts execute seamlessly inside AmI x64 Shell! */
         int sc, sc_n = 0;
         while (sc_n++ < 64 && (sc = kcon_serial_try_getc()) >= 0) {
             if (sc == '\r' || sc == '\n') {
@@ -3243,6 +3697,6 @@ int wb_desktop_run(void) {
     CloseScreen(g_wb_scr); g_wb_scr = NULL;
     g_wb_running = FALSE;
     kcon_clear();
-    kcon_puts("Returned to Ai X Shell. Type 'LoadWB' to relaunch Ai XBench 64 v0.7.\n");
+    kcon_puts("Returned to AmI x64 Shell. Type 'LoadWB' to relaunch AmI x64 v0.7.\n");
     return 0;
 }

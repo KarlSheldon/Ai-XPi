@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define GH_VERSION      "AiXGitHub 1.0 (MC68060)"
+#define GH_VERSION      "AmI x64 GitHub 1.0 (MC68060)"
 #define GH_MAX_FILES    128
 #define GH_MAX_COMMITS  128
 #define GH_MAX_BRANCHES 64

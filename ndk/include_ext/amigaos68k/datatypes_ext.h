@@ -20,6 +20,26 @@
 #define DIDTA_MountedDev  (0x80001000UL + 0x206UL)
 #endif
 
+/* Extended Media / Picture / Memory DataType tags for direct AmigaWeb & app access */
+#ifndef DT_EXT_Dummy
+#define DT_EXT_Dummy        0x80001000UL
+#endif
+#ifndef DTA_MemoryPtr
+#define DTA_MemoryPtr       (DT_EXT_Dummy + 5UL)
+#define DTA_MemoryLen       (DT_EXT_Dummy + 6UL)
+#define PDTA_ARGB32         (DT_EXT_Dummy + 203UL)
+#define PDTA_Width          (DT_EXT_Dummy + 204UL)
+#define PDTA_Height         (DT_EXT_Dummy + 205UL)
+#define SDTA_PCM16          (DT_EXT_Dummy + 404UL)
+#define SDTA_PCM16Frames    (DT_EXT_Dummy + 405UL)
+#define SDTA_PCM16Channels  (DT_EXT_Dummy + 406UL)
+#define ADTA_FrameArray     (DT_EXT_Dummy + 503UL)
+#define MDTA_VideoFrames    (DT_EXT_Dummy + 604UL)
+#define MDTA_DurationMs     (DT_EXT_Dummy + 605UL)
+#define MDTA_VideoCodec     (DT_EXT_Dummy + 606UL)
+#define MDTA_AudioCodec     (DT_EXT_Dummy + 607UL)
+#endif
+
 /* Extended MIDI DataType attributes queried via GetDTAttrsA() (relative to DTA_Dummy 0x80001000) */
 #ifndef MDTA_MidiFormat
 #define MDTA_MidiFormat   (0x80001000UL + 901UL)

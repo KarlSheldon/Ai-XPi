@@ -1,4 +1,4 @@
-/* Clean-room AiXGitHub 1.0 Workbench GUI for MC68060
+/* Clean-room AmI x64 GitHub 1.0 Workbench GUI for MC68060
  * Uses toolbar.library v47.1 window-attached pull-down menus & docked GlowIcon toolbar.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -159,7 +159,7 @@ static void setup_chrome(int win) {
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Git CLI Version");
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "API Rate Limit");
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Keyboard Shortcuts (F1)");
-    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "About AiXGitHub");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "About AmI x64 GitHub");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
@@ -240,7 +240,7 @@ static void submit_prompt(gh_app_t *app) {
             gh_token_save(app, val);
             break;
         case GH_PROMPT_NEW_ISSUE:
-            gh_api_create_issue(app, app->gh_owner_repo, val, "Created from AiXGitHub on AmigaOS 68k.");
+            gh_api_create_issue(app, app->gh_owner_repo, val, "Created from AmI x64 GitHub on AmigaOS 68k.");
             break;
         case GH_PROMPT_GH_REPO:
             snprintf(app->gh_owner_repo, sizeof(app->gh_owner_repo), "%s", val);
@@ -665,7 +665,7 @@ static void render_gui(int win, gh_app_t *app) {
         rfill(ox, oy, ow, oh, t->panel_bg);
         rbox(ox, oy, ow, oh, t->accent);
         rfill(ox, oy, ow, 26, t->accent);
-        draw_str(ox + 12, oy + 5, app->overlay == 1 ? "Keyboard Shortcuts" : "About AiXGitHub", t->accent_fg, 40);
+        draw_str(ox + 12, oy + 5, app->overlay == 1 ? "Keyboard Shortcuts" : "About AmI x64 GitHub", t->accent_fg, 40);
         if (app->overlay == 1) {
             draw_str(ox + 16, oy + 42, "F1        - Keyboard shortcuts", t->fg, 54);
             draw_str(ox + 16, oy + 64, "F5        - Refresh local git repository", t->fg, 54);
@@ -793,7 +793,7 @@ int main(int argc, char **argv) {
     }
 
     if (ensure_fb(GH_INIT_W, GH_INIT_H - GH_CHROME_H) != 0) { free(app); return 1; }
-    int win = amiga_wb_win_open("AiXGitHub 1.0", GH_INIT_W, GH_INIT_H, AMIGA_WB_WIN_MENU);
+    int win = amiga_wb_win_open("AmI x64 GitHub 1.0", GH_INIT_W, GH_INIT_H, AMIGA_WB_WIN_MENU);
     if (win < 0) {
         fprintf(stderr, "[AMIGITHUB] failed to open Workbench window\n");
         free(g_fb); free(app);

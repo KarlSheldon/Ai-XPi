@@ -171,6 +171,8 @@ extern void lvo2_cgx_scale(void), lvo2_cgx_mapattr(void), lvo2_cgx_idattr(void),
 extern void lvo2_cgx_readpa(void), lvo2_cgx_writepa(void), lvo2_cgx_movepa(void), lvo2_cgx_invertpa(void), lvo2_cgx_fillpa(void);
 extern void lvo2_cgx_cdraw(void), lvo2_cgx_vidctrl(void), lvo2_cgx_lockbm(void), lvo2_cgx_unlockbm(void), lvo2_cgx_unlockbmt(void);
 extern void lvo2_cgx_extract(void), lvo2_cgx_writelut(void);
+extern void lvo2_cgx_writepaa(void), lvo2_cgx_blttmpla(void), lvo2_cgx_procpa(void), lvo2_cgx_bltbma(void);
+extern void lvo2_cgx_bltbmrpa(void), lvo2_cgx_scalepaa(void), lvo2_cgx_scalemrpa(void);
 extern void lvo2_p96_allocbm(void), lvo2_p96_freebm(void), lvo2_p96_getbmattr(void), lvo2_p96_lockbm(void), lvo2_p96_unlockbm(void);
 extern void lvo2_p96_bestid(void), lvo2_p96_reqid(void), lvo2_p96_alloclist(void), lvo2_p96_freelist(void), lvo2_p96_idattr(void);
 extern void lvo2_p96_openscr(void), lvo2_p96_closescr(void), lvo2_p96_writepa(void), lvo2_p96_readpa(void), lvo2_p96_writepx(void);
@@ -261,6 +263,30 @@ extern void lvo2_cia_add(void), lvo2_cia_rem(void), lvo2_cia_able(void), lvo2_ci
 extern void lvo2_dsk_alloc(void), lvo2_dsk_free(void), lvo2_dsk_get(void), lvo2_dsk_give(void), lvo2_dsk_getid(void), lvo2_dsk_readid(void);
 extern void lvo2_crd_own(void), lvo2_crd_rel(void), lvo2_crd_map(void), lvo2_crd_xip(void);
 extern void lvo2_bsd_waitsel(void), lvo2_bsd_setsigs(void), lvo2_bsd_dtablesz(void), lvo2_bsd_seterrp(void), lvo2_bsd_sbtags(void);
+extern void lvo3_bsd_obtain(void), lvo3_bsd_release(void), lvo3_bsd_relcopy(void);
+extern void lvo3_bsd_lnaof(void), lvo3_bsd_netof(void), lvo3_bsd_makeaddr(void), lvo3_bsd_inetnet(void);
+extern void lvo3_bsd_ghba(void), lvo3_bsd_gnbyname(void), lvo3_bsd_gnbyaddr(void);
+extern void lvo3_bsd_gsbyname(void), lvo3_bsd_gsbyport(void), lvo3_bsd_gpbyname(void), lvo3_bsd_gpbynum(void);
+extern void lvo3_bsd_vsyslog(void), lvo3_bsd_dup2(void), lvo3_bsd_sendmsg(void), lvo3_bsd_recvmsg(void), lvo3_bsd_getevents(void);
+extern void lvo3_bsd_bpf_open(void), lvo3_bsd_bpf_close(void), lvo3_bsd_bpf_read(void), lvo3_bsd_bpf_write(void);
+extern void lvo3_bsd_bpf_nmask(void), lvo3_bsd_bpf_imask(void), lvo3_bsd_bpf_ioctl(void), lvo3_bsd_bpf_wait(void);
+extern void lvo3_bsd_addroute(void), lvo3_bsd_delroute(void), lvo3_bsd_chgroute(void), lvo3_bsd_freeroute(void), lvo3_bsd_getroute(void);
+extern void lvo3_bsd_addif(void), lvo3_bsd_cfgif(void), lvo3_bsd_reliflist(void), lvo3_bsd_obtiflist(void), lvo3_bsd_qryif(void);
+extern void lvo3_bsd_craam(void), lvo3_bsd_delaam(void), lvo3_bsd_begincfg(void), lvo3_bsd_abortcfg(void);
+extern void lvo3_bsd_addmon(void), lvo3_bsd_remmon(void), lvo3_bsd_getstats(void);
+extern void lvo3_bsd_adddns(void), lvo3_bsd_remdns(void), lvo3_bsd_reldnslist(void), lvo3_bsd_obtdnslist(void);
+extern void lvo3_bsd_setnetent(void), lvo3_bsd_endnetent(void), lvo3_bsd_getnetent(void);
+extern void lvo3_bsd_setprotoent(void), lvo3_bsd_endprotoent(void), lvo3_bsd_getprotoent(void);
+extern void lvo3_bsd_setservent(void), lvo3_bsd_endservent(void), lvo3_bsd_getservent(void);
+extern void lvo3_bsd_inet_aton(void), lvo3_bsd_inet_ntop(void), lvo3_bsd_inet_pton(void), lvo3_bsd_inlocal(void), lvo3_bsd_incanfwd(void);
+extern void lvo3_bsd_m_copym(void), lvo3_bsd_m_copyback(void), lvo3_bsd_m_copydata(void), lvo3_bsd_m_free(void), lvo3_bsd_m_freem(void);
+extern void lvo3_bsd_m_get(void), lvo3_bsd_m_gethdr(void), lvo3_bsd_m_prepend(void), lvo3_bsd_m_cat(void), lvo3_bsd_m_adj(void), lvo3_bsd_m_pullup(void);
+extern void lvo3_bsd_procissrv(void), lvo3_bsd_obtsrvsock(void), lvo3_bsd_getdefdom(void), lvo3_bsd_setdefdom(void);
+extern void lvo3_bsd_obtrsdata(void), lvo3_bsd_relrsdata(void), lvo3_bsd_chgrsdata(void), lvo3_bsd_remif(void);
+extern void lvo3_bsd_ghbn_r(void), lvo3_bsd_ghba_r(void);
+extern void lvo3_bsd_ipf_open(void), lvo3_bsd_ipf_close(void), lvo3_bsd_ipf_ioctl(void), lvo3_bsd_ipf_lread(void);
+extern void lvo3_bsd_ipf_lwait(void), lvo3_bsd_ipf_nmask(void), lvo3_bsd_ipf_imask(void);
+extern void lvo3_bsd_freeai(void), lvo3_bsd_getai(void), lvo3_bsd_gaistr(void), lvo3_bsd_getni(void);
 extern void lvo2_rxs_createarg(void), lvo2_rxs_deletearg(void), lvo2_rxs_lenarg(void);
 extern void lvo2_rxs_createmsg(void), lvo2_rxs_deletemsg(void), lvo2_rxs_clearmsg(void), lvo2_rxs_fillmsg(void), lvo2_rxs_ismsg(void);
 extern void lvo2_rxs_lockbase(void), lvo2_rxs_unlockbase(void);
@@ -1552,13 +1578,21 @@ LONG exec_open_device(const char *devName, ULONG unitNum, struct IORequest *ior,
     if (!devName || !ior) return IOERR_OPENFAIL;
     const char *lookup = devName;
     if (k68_strnicmp(lookup, "DEVS:", 5) == 0) lookup += 5;
+    else if (k68_strnicmp(lookup, "SYS:Devs/", 9) == 0) lookup += 9;
+    const char *base = lookup;
+    for (const char *q = lookup; *q; q++) if (*q == '/' || *q == ':') base = q + 1;
     struct Node *n = exec_find_name(&g_sysbase->DeviceList, lookup);
+    if (!n && base != lookup) n = exec_find_name(&g_sysbase->DeviceList, base);
     if (!n) {
-        char probes[3][128];
-        k68_snprintf(probes[0], sizeof(probes[0]), "DEVS:%s", lookup);
-        k68_snprintf(probes[1], sizeof(probes[1]), "SYS:Devs/%s", lookup);
-        k68_snprintf(probes[2], sizeof(probes[2]), "PROGDIR:Devs/%s", lookup);
-        for (int pi = 0; pi < 3; pi++) {
+        char probes[6][128];
+        int pcnt = 0;
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "DEVS:%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Devs/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "DEVS:Networks/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Devs/Networks/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Devs/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Devs/Networks/%s", base);
+        for (int pi = 0; pi < pcnt; pi++) {
             fs_stat_t st;
             if (vfs_stat(probes[pi], &st) != 0 || (st.mode & FS_MODE_IFDIR)) continue;
             uint8_t magic[4]; uint32_t mn = 0;
@@ -2638,7 +2672,11 @@ static const lvo_ent_t g_cgx_lvos[] = {
     { 150, (APTR)lvo2_cgx_fillpa },    { 156, (APTR)lvo2_cgx_cdraw },
     { 162, (APTR)lvo2_cgx_vidctrl },   { 168, (APTR)lvo2_cgx_lockbm },
     { 174, (APTR)lvo2_cgx_unlockbm },  { 180, (APTR)lvo2_cgx_unlockbmt },
-    { 186, (APTR)lvo2_cgx_extract },   { 192, (APTR)lvo2_cgx_writelut },
+    { 186, (APTR)lvo2_cgx_extract },   { 198, (APTR)lvo2_cgx_writelut },
+    { 216, (APTR)lvo2_cgx_writepaa },  { 222, (APTR)lvo2_cgx_blttmpla },
+    { 228, (APTR)lvo2_cgx_procpa },    { 234, (APTR)lvo2_cgx_bltbma },
+    { 240, (APTR)lvo2_cgx_bltbmrpa },  { 252, (APTR)lvo2_cgx_scalepaa },
+    { 258, (APTR)lvo2_cgx_scalemrpa },
 };
 
 static const lvo_ent_t g_p96_lvos[] = {
@@ -2931,20 +2969,69 @@ static const lvo_ent_t g_loc_lvos[] = {
 };
 
 static const lvo_ent_t g_bsd_lvos[] = {
-    { 30, (APTR)lvo_bsd_socket },      { 36, (APTR)lvo_bsd_bind },
-    { 42, (APTR)lvo_bsd_listen },      { 48, (APTR)lvo_bsd_accept },
-    { 54, (APTR)lvo_bsd_connect },     { 60, (APTR)lvo_bsd_sendto },
-    { 66, (APTR)lvo_bsd_send },        { 72, (APTR)lvo_bsd_recvfrom },
-    { 78, (APTR)lvo_bsd_recv },        { 84, (APTR)lvo_bsd_shutdown },
-    { 90, (APTR)lvo_bsd_setsockopt },  { 96, (APTR)lvo_bsd_getsockopt },
-    { 102, (APTR)lvo_bsd_getsockname },{ 108, (APTR)lvo_bsd_getpeername },
-    { 114, (APTR)lvo_bsd_ioctlsocket },{ 120, (APTR)lvo_bsd_closesocket },
-    { 126, (APTR)lvo2_bsd_waitsel },   { 132, (APTR)lvo2_bsd_setsigs },
-    { 138, (APTR)lvo2_bsd_dtablesz },  { 162, (APTR)lvo_bsd_errno },
-    { 168, (APTR)lvo2_bsd_seterrp },   { 192, (APTR)lvo_bsd_inet_ntoa },
-    { 198, (APTR)lvo_bsd_inet_addr },  { 210, (APTR)lvo_bsd_gethostbyname },
-    { 282, (APTR)lvo_bsd_gethostname },{ 288, (APTR)lvo_bsd_gethostid },
-    { 294, (APTR)lvo2_bsd_sbtags },
+    { 30,  (APTR)lvo_bsd_socket },      { 36,  (APTR)lvo_bsd_bind },
+    { 42,  (APTR)lvo_bsd_listen },      { 48,  (APTR)lvo_bsd_accept },
+    { 54,  (APTR)lvo_bsd_connect },     { 60,  (APTR)lvo_bsd_sendto },
+    { 66,  (APTR)lvo_bsd_send },        { 72,  (APTR)lvo_bsd_recvfrom },
+    { 78,  (APTR)lvo_bsd_recv },        { 84,  (APTR)lvo_bsd_shutdown },
+    { 90,  (APTR)lvo_bsd_setsockopt },  { 96,  (APTR)lvo_bsd_getsockopt },
+    { 102, (APTR)lvo_bsd_getsockname }, { 108, (APTR)lvo_bsd_getpeername },
+    { 114, (APTR)lvo_bsd_ioctlsocket }, { 120, (APTR)lvo_bsd_closesocket },
+    { 126, (APTR)lvo2_bsd_waitsel },    { 132, (APTR)lvo2_bsd_setsigs },
+    { 138, (APTR)lvo2_bsd_dtablesz },   { 144, (APTR)lvo3_bsd_obtain },
+    { 150, (APTR)lvo3_bsd_release },    { 156, (APTR)lvo3_bsd_relcopy },
+    { 162, (APTR)lvo_bsd_errno },       { 168, (APTR)lvo2_bsd_seterrp },
+    { 174, (APTR)lvo_bsd_inet_ntoa },   { 180, (APTR)lvo_bsd_inet_addr },
+    { 186, (APTR)lvo3_bsd_lnaof },      { 192, (APTR)lvo3_bsd_netof },
+    { 198, (APTR)lvo3_bsd_makeaddr },   { 204, (APTR)lvo3_bsd_inetnet },
+    { 210, (APTR)lvo_bsd_gethostbyname },{ 216, (APTR)lvo3_bsd_ghba },
+    { 222, (APTR)lvo3_bsd_gnbyname },   { 228, (APTR)lvo3_bsd_gnbyaddr },
+    { 234, (APTR)lvo3_bsd_gsbyname },   { 240, (APTR)lvo3_bsd_gsbyport },
+    { 246, (APTR)lvo3_bsd_gpbyname },   { 252, (APTR)lvo3_bsd_gpbynum },
+    { 258, (APTR)lvo3_bsd_vsyslog },    { 264, (APTR)lvo3_bsd_dup2 },
+    { 270, (APTR)lvo3_bsd_sendmsg },    { 276, (APTR)lvo3_bsd_recvmsg },
+    { 282, (APTR)lvo_bsd_gethostname }, { 288, (APTR)lvo_bsd_gethostid },
+    { 294, (APTR)lvo2_bsd_sbtags },     { 300, (APTR)lvo3_bsd_getevents },
+    /* -306..-360: 10 reserved slots */
+    { 366, (APTR)lvo3_bsd_bpf_open },   { 372, (APTR)lvo3_bsd_bpf_close },
+    { 378, (APTR)lvo3_bsd_bpf_read },   { 384, (APTR)lvo3_bsd_bpf_write },
+    { 390, (APTR)lvo3_bsd_bpf_nmask },  { 396, (APTR)lvo3_bsd_bpf_imask },
+    { 402, (APTR)lvo3_bsd_bpf_ioctl },  { 408, (APTR)lvo3_bsd_bpf_wait },
+    { 414, (APTR)lvo3_bsd_addroute },   { 420, (APTR)lvo3_bsd_delroute },
+    { 426, (APTR)lvo3_bsd_chgroute },   { 432, (APTR)lvo3_bsd_freeroute },
+    { 438, (APTR)lvo3_bsd_getroute },   { 444, (APTR)lvo3_bsd_addif },
+    { 450, (APTR)lvo3_bsd_cfgif },      { 456, (APTR)lvo3_bsd_reliflist },
+    { 462, (APTR)lvo3_bsd_obtiflist },  { 468, (APTR)lvo3_bsd_qryif },
+    { 474, (APTR)lvo3_bsd_craam },      { 480, (APTR)lvo3_bsd_delaam },
+    { 486, (APTR)lvo3_bsd_begincfg },   { 492, (APTR)lvo3_bsd_abortcfg },
+    { 498, (APTR)lvo3_bsd_addmon },     { 504, (APTR)lvo3_bsd_remmon },
+    { 510, (APTR)lvo3_bsd_getstats },   { 516, (APTR)lvo3_bsd_adddns },
+    { 522, (APTR)lvo3_bsd_remdns },     { 528, (APTR)lvo3_bsd_reldnslist },
+    { 534, (APTR)lvo3_bsd_obtdnslist }, { 540, (APTR)lvo3_bsd_setnetent },
+    { 546, (APTR)lvo3_bsd_endnetent },  { 552, (APTR)lvo3_bsd_getnetent },
+    { 558, (APTR)lvo3_bsd_setprotoent },{ 564, (APTR)lvo3_bsd_endprotoent },
+    { 570, (APTR)lvo3_bsd_getprotoent },{ 576, (APTR)lvo3_bsd_setservent },
+    { 582, (APTR)lvo3_bsd_endservent }, { 588, (APTR)lvo3_bsd_getservent },
+    { 594, (APTR)lvo3_bsd_inet_aton },  { 600, (APTR)lvo3_bsd_inet_ntop },
+    { 606, (APTR)lvo3_bsd_inet_pton },  { 612, (APTR)lvo3_bsd_inlocal },
+    { 618, (APTR)lvo3_bsd_incanfwd },   { 624, (APTR)lvo3_bsd_m_copym },
+    { 630, (APTR)lvo3_bsd_m_copyback }, { 636, (APTR)lvo3_bsd_m_copydata },
+    { 642, (APTR)lvo3_bsd_m_free },     { 648, (APTR)lvo3_bsd_m_freem },
+    { 654, (APTR)lvo3_bsd_m_get },      { 660, (APTR)lvo3_bsd_m_gethdr },
+    { 666, (APTR)lvo3_bsd_m_prepend },  { 672, (APTR)lvo3_bsd_m_cat },
+    { 678, (APTR)lvo3_bsd_m_adj },      { 684, (APTR)lvo3_bsd_m_pullup },
+    { 690, (APTR)lvo3_bsd_procissrv },  { 696, (APTR)lvo3_bsd_obtsrvsock },
+    { 702, (APTR)lvo3_bsd_getdefdom },  { 708, (APTR)lvo3_bsd_setdefdom },
+    { 714, (APTR)lvo3_bsd_obtrsdata },  { 720, (APTR)lvo3_bsd_relrsdata },
+    { 726, (APTR)lvo3_bsd_chgrsdata },  { 732, (APTR)lvo3_bsd_remif },
+    { 738, (APTR)lvo3_bsd_ghbn_r },     { 744, (APTR)lvo3_bsd_ghba_r },
+    /* -750, -756: 2 reserved slots */
+    { 762, (APTR)lvo3_bsd_ipf_open },   { 768, (APTR)lvo3_bsd_ipf_close },
+    { 774, (APTR)lvo3_bsd_ipf_ioctl },  { 780, (APTR)lvo3_bsd_ipf_lread },
+    { 786, (APTR)lvo3_bsd_ipf_lwait },  { 792, (APTR)lvo3_bsd_ipf_nmask },
+    { 798, (APTR)lvo3_bsd_ipf_imask },  { 804, (APTR)lvo3_bsd_freeai },
+    { 810, (APTR)lvo3_bsd_getai },      { 816, (APTR)lvo3_bsd_gaistr },
+    { 822, (APTR)lvo3_bsd_getni },
 };
 
 static const lvo_ent_t g_exp_lvos[] = {
@@ -3333,13 +3420,15 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
     }
     if (!n) {
         /* ramlib-style on-demand loader for genuine Hunk .library / .mcc / .class files */
-        char probes[15][128];
+        char probes[17][128];
         int pcnt = 0;
         for (const char *q = name; *q; q++) {
             if (*q == ':') { k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s", name); break; }
         }
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:%s", lookup);
         if (base != lookup) k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:AmiSSL/%s", base);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "AmiSSL:Libs/%s", base);
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:Compressors/%s", base);
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "MUI:Libs/%s", lookup);
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "MUI:Libs/mui/%s", base);
@@ -3463,12 +3552,12 @@ void kickstart_register_all_modules(void) {
     exec_register_library("gadtools.library",          47, 2,  "gadtools 47.2 (OS3.2)",  NULL, 240);
     exec_register_library("asl.library",               47, 2,  "asl 47.2 (OS3.2)",       NULL, 120);
     exec_register_library("commodities.library",       47, 2,  "commodities 47.2 (OS3.2)",NULL, 240);
-    exec_register_library("datatypes.library",         47, 3,  "datatypes 47.3 (58 types: Web/Office/SQLite/Media/Archive/PDF)", NULL, 300);
+    exec_register_library("datatypes.library",         47, 5,  "datatypes 47.5 (171 types: Core/Web/Retro/IFF85/Aminet)", NULL, 300);
     exec_register_library("amigaguide.library",        47, 1,  "amigaguide 47.1 (OS3.2)",NULL, 240);
     exec_register_library("bullet.library",            47, 1,  "bullet 47.1 (OS3.2 Intellifont)", NULL, 120);
     exec_register_library("colorwheel.library",        47, 1,  "colorwheel 47.1 (OS3.2)",NULL, 60);
-    exec_register_library("bsdsocket.library",         4,  307,"bsdsocket 4.307 (TCP/IP)",NULL, 420);
-    exec_register_library("cybergraphics.library",     41, 20, "cybergraphics 41.20 (RTG)", NULL, 210);
+    exec_register_library("bsdsocket.library",         4,  307,"bsdsocket 4.307 (Roadshow/AmiTCP/Miami)",NULL, 864);
+    exec_register_library("cybergraphics.library",     52, 0,  "cybergraphics 52.0 (RTG)", NULL, 264);
     exec_register_library("Picasso96API.library",      2,  40, "Picasso96API 2.40 (RTG)",   NULL, 210);
     exec_register_library("rtg.library",               40, 3994,"rtg 40.3994 (Picasso96)",  NULL, 210);
     exec_register_library("Picasso96/rtg.library",     40, 3994,"rtg 40.3994 (Picasso96)",  NULL, 210);

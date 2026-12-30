@@ -1,5 +1,5 @@
 program PascalSpriteDemo;
-{ Genuine Borland/Free Pascal Sprite & Blitter Demo for Ai XBench 64 v0.7.
+{ Genuine Borland/Free Pascal Sprite & Blitter Demo for AmI x64 v0.7.
   Demonstrates 4 classic 2-bitplane Amiga sprites (RtgSprDecodeClassic),
   4 RTG multi-color saucer/orb sprites (Gfx2D DrawCircle), live Z-sorted
   compositing, hardware/RTG collision detection, and Blitter minterm/alpha/scale.

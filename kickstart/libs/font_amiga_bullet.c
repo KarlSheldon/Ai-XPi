@@ -2144,7 +2144,8 @@ static const char *path_base(const char *p) {
     return base;
 }
 
-#define AF_MAX_ENTRIES 256
+#define AF_MAX_ENTRIES 512
+#define AF_MAX_COVERED 256
 
 typedef struct af_tmp {
     char  name[64];
@@ -2182,9 +2183,9 @@ static void af_add(af_accum_t *ac, const char *name, UWORD sz, UWORD type, UBYTE
 static void af_scan_outline_dir(af_accum_t *ac, const char *fonts_dir, const char *sub,
                                 const char *e1, const char *e2, const char *e3) {
     char dirp[256]; join_path(dirp, sizeof(dirp), fonts_dir, sub);
-    wb_dirent_t *ents = (wb_dirent_t *)wb_malloc(64 * sizeof(wb_dirent_t));
+    wb_dirent_t *ents = (wb_dirent_t *)wb_malloc(256 * sizeof(wb_dirent_t));
     if (!ents) return;
-    int cnt = wb_dir_list(dirp, ents, 64);
+    int cnt = wb_dir_list(dirp, ents, 256);
     for (int i = 0; i < cnt; i++) {
         if (ents[i].is_dir) continue;
         const char *nm = ents[i].name;
@@ -2211,7 +2212,7 @@ LONG AvailFonts(APTR buffer, LONG bufBytes, ULONG flags) {
     BOOL emit_type = (flags & AFF_TYPE) != 0;
 
     af_tmp_t *items = (af_tmp_t *)wb_zalloc(AF_MAX_ENTRIES * sizeof(af_tmp_t));
-    char (*covered)[64] = (char (*)[64])wb_zalloc(64U * 64U);
+    char (*covered)[64] = (char (*)[64])wb_zalloc((size_t)AF_MAX_COVERED * 64U);
     if (!items) {
         if (covered) wb_free(covered);
         if (buffer && bufBytes >= 2) *(UWORD *)buffer = 0;
@@ -2243,11 +2244,11 @@ LONG AvailFonts(APTR buffer, LONG bufBytes, ULONG flags) {
     if (want_disk) {
         char dirs[4][192];
         int ndirs = diskfont_get_search_dirs(dirs);
-        wb_dirent_t *ents = (wb_dirent_t *)wb_malloc(128 * sizeof(wb_dirent_t));
+        wb_dirent_t *ents = (wb_dirent_t *)wb_malloc(512 * sizeof(wb_dirent_t));
         for (int d = 0; d < ndirs; d++) {
             const char *fdir = dirs[d];
             if (ents) {
-                int cnt = wb_dir_list(fdir, ents, 128);
+                int cnt = wb_dir_list(fdir, ents, 512);
                 for (int i = 0; i < cnt; i++) {
                     const char *nm = ents[i].name;
                     if (ents[i].is_dir) continue;
@@ -2275,7 +2276,7 @@ LONG AvailFonts(APTR buffer, LONG bufBytes, ULONG flags) {
                             otag_parse(ob, ol, eng, sizeof(eng), fam, sizeof(fam), ref, sizeof(ref));
                             wb_free(ob);
                         }
-                        if (ac.covered && ref[0] && ac.n_covered < 64) {
+                        if (ac.covered && ref[0] && ac.n_covered < AF_MAX_COVERED) {
                             wb_strncpy(ac.covered[ac.n_covered], path_base(ref), 63);
                             ac.covered[ac.n_covered][63] = 0;
                             ac.n_covered++;

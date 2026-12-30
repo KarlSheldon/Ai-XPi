@@ -3,7 +3,7 @@
   1. Full GNU ncurses 6.5 (panel/menu/form/widec/terminfo/progs/pkg-config/gcc)
   2. Full upstream git 2.47.1 (init/config/add/commit/branch/merge/tag/stash/
      diff/log/archive/fsck/file:// clone/push/pull + curl/HTTPS helper check)
-  3. Native MC68060 AiXGitHub 1.0 GUI (toolbar + window pull-down menus,
+  3. Native MC68060 AmI x64 GitHub 1.0 GUI (toolbar + window pull-down menus,
      --self-test, ARexx AMIGITHUB.1, Workbench async launcher, screenshots)
 """
 import os
@@ -118,18 +118,18 @@ def main():
             check("ls -l /usr/libexec/git-core/git-remote-https", expects=("git-remote-http",), timeout_s=30, label="git-remote-https")
             check("git --no-pager config --system --list", expects=("defaultbranch=main",), timeout_s=60, label="system gitconfig")
 
-            # Create bare remote + demo repo for both CLI tests and AiXGitHub GUI screenshots
+            # Create bare remote + demo repo for both CLI tests and AmI x64 GitHub GUI screenshots
             check("rm -rf /tmp/gh_remote.git /tmp/gh_demo /tmp/gh_clone /tmp/gh_arch.tar", expects=(), timeout_s=30)
             check("git init --bare -b main /tmp/gh_remote.git", expects=("Initialized empty Git repository",), timeout_s=120)
             check("mkdir -p /tmp/gh_demo", expects=(), timeout_s=30)
             check("git -C /tmp/gh_demo init -b main", expects=("Initialized empty Git repository",), timeout_s=120)
-            check('git -C /tmp/gh_demo config user.name "Ai-X Developer"', expects=(), timeout_s=60)
+            check('git -C /tmp/gh_demo config user.name "AmI x64 Developer"', expects=(), timeout_s=60)
             check('git -C /tmp/gh_demo config user.email "dev@aix.local"', expects=(), timeout_s=60)
             check("git -C /tmp/gh_demo remote add origin file:///tmp/gh_remote.git", expects=(), timeout_s=60)
 
             write_lines("/tmp/gh_demo/README.md", [
-                "# Ai-X 68060 Demo",
-                "Native MC68060 Git 2.47.1 + ncurses 6.5 + AiXGitHub 1.0.",
+                "# AmI x64 68060 Demo",
+                "Native MC68060 Git 2.47.1 + ncurses 6.5 + AmI x64 GitHub 1.0.",
                 "Built with toolbar.library and window pull-down menus.",
             ])
             write_lines("/tmp/gh_demo/hello.c", [
@@ -140,7 +140,7 @@ def main():
                 "}",
             ])
             check("git -C /tmp/gh_demo add README.md hello.c", expects=(), timeout_s=120)
-            check('git -C /tmp/gh_demo commit -m "Initial commit: Ai-X demo project"', expects=("Initial commit",), timeout_s=120)
+            check('git -C /tmp/gh_demo commit -m "Initial commit: AmI x64 demo project"', expects=("Initial commit",), timeout_s=120)
 
             # Branch + commit + merge + tag for graph history visualization
             check("git -C /tmp/gh_demo checkout -b feature/toolbar", expects=("Switched to a new branch",), timeout_s=120)
@@ -176,12 +176,12 @@ def main():
             check("git -C /tmp/gh_demo archive --format=tar -o /tmp/gh_arch.tar HEAD", expects=(), timeout_s=90)
             check("git -C /tmp/gh_demo fsck --full", expects=(), timeout_s=120)
 
-            # Stash roundtrip + leave unstaged diff for AiXGitHub Changes view
+            # Stash roundtrip + leave unstaged diff for AmI x64 GitHub Changes view
             write_lines("/tmp/gh_demo/hello.c", [
                 "#include <stdio.h>",
                 "int main(void) {",
                 '    puts("Hello from Amiga 68060 + Git 2.47.1!");',
-                '    puts("Unstaged diff visible in AiXGitHub Changes view.");',
+                '    puts("Unstaged diff visible in AmI x64 GitHub Changes view.");',
                 "    return 0;",
                 "}",
             ])
@@ -192,19 +192,19 @@ def main():
                   expects=("+    puts(\"Hello from Amiga 68060 + Git 2.47.1!\");",), timeout_s=90)
 
         # ------------------------------------------------------------------
-        # 3. AiXGitHub 1.0 GUI verification + screenshots
+        # 3. AmI x64 GitHub 1.0 GUI verification + screenshots
         # ------------------------------------------------------------------
         if mode in ("all", "gui", "git_gui"):
-            print("\n=== [3/3] AiXGitHub 1.0 GUI ===")
+            print("\n=== [3/3] AmI x64 GitHub 1.0 GUI ===")
             check("/usr/bin/amigithub --self-test", expects=("[AMIGITHUB-SELFTEST] PASS",), timeout_s=60)
-            check("/usr/bin/GitHub --version", expects=("AiXGitHub 1.0",), timeout_s=30)
-            check("/usr/bin/AiXGitHub --version", expects=("AiXGitHub 1.0",), timeout_s=30)
-            check("/usr/bin/ghgui --version", expects=("AiXGitHub 1.0",), timeout_s=30)
+            check("/usr/bin/GitHub --version", expects=("AmI x64 GitHub 1.0",), timeout_s=30)
+            check("/usr/bin/AiXGitHub --version", expects=("AmI x64 GitHub 1.0",), timeout_s=30)
+            check("/usr/bin/ghgui --version", expects=("AmI x64 GitHub 1.0",), timeout_s=30)
 
             if mode == "gui":
                 check("mkdir -p /tmp/gh_demo", expects=(), timeout_s=20)
                 check("git -C /tmp/gh_demo init -b main", expects=("Initialized empty Git repository",), timeout_s=90)
-                check('git -C /tmp/gh_demo config user.name "Ai-X Developer"', expects=(), timeout_s=60)
+                check('git -C /tmp/gh_demo config user.name "AmI x64 Developer"', expects=(), timeout_s=60)
                 check('git -C /tmp/gh_demo config user.email "dev@aix.local"', expects=(), timeout_s=60)
                 write_lines("/tmp/gh_demo/hello.c", [
                     "#include <stdio.h>",
@@ -214,12 +214,12 @@ def main():
                     "}",
                 ])
                 check("git -C /tmp/gh_demo add hello.c", expects=(), timeout_s=90)
-                check('git -C /tmp/gh_demo commit -m "Initial commit: Ai-X demo"', expects=("Initial commit",), timeout_s=90)
+                check('git -C /tmp/gh_demo commit -m "Initial commit: AmI x64 demo"', expects=("Initial commit",), timeout_s=90)
                 write_lines("/tmp/gh_demo/hello.c", [
                     "#include <stdio.h>",
                     "int main(void) {",
                     '    puts("Hello from Amiga 68060 + Git 2.47.1!");',
-                    '    puts("Unstaged diff in AiXGitHub Changes view.");',
+                    '    puts("Unstaged diff in AmI x64 GitHub Changes view.");',
                     "    return 0;",
                     "}",
                 ])

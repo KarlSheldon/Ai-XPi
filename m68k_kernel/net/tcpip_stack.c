@@ -277,6 +277,7 @@ static int net_hw_send(const uint8_t *frame, uint32_t len) {
     if (len == 0 || len > 1518U) return -1;
     g_net.tx_pkts++;
     g_net.tx_bytes += len;
+    bsd_ext_bpf_tap(frame, len, true);
 #ifndef K68_NET_NO_TEST_HOOKS
     if (g_test_be && g_test_be->send_frame) return g_test_be->send_frame(frame, len);
 #endif
@@ -308,6 +309,7 @@ static int net_hw_recv(uint8_t *buf, uint32_t max_len) {
         k68_memcpy(buf, g_rx_frame, got);
         g_net.rx_pkts++;
         g_net.rx_bytes += got;
+        bsd_ext_bpf_tap(buf, got, false);
         return (int)got;
     }
     return 0;
@@ -1227,6 +1229,7 @@ void net_init(void) {
     k68_memset(g_arp, 0, sizeof(g_arp));
     k68_memset(g_socks, 0, sizeof(g_socks));
     k68_memset(g_dns_cache, 0, sizeof(g_dns_cache));
+    bsd_ext_init();
 #ifndef K68_NET_HOST_TEST
     uint32_t st = pv_r32(KPV_NET_BASE + 0x00);
     if (!(st & 1U)) return;
@@ -1893,14 +1896,21 @@ int bsd_ioctl_socket(int sid, uint32_t req, void *argp) {
     if (!s) { bsd_mirror_errno(9); return -1; }
     if (req == 0x5421U || req == 0x8004667EU) { /* FIONBIO */
         s->nonblock = argp ? (*(const uint32_t *)argp != 0) : false;
+        bsd_mirror_errno(0);
         return 0;
     }
     if (req == 0x541BU || req == 0x4004667FU) { /* FIONREAD */
         net_poll();
         if (argp) *(uint32_t *)argp = (s->type == K68_SOCK_DGRAM) ? sock_udp_peek_len(s) : s->rx_cnt;
+        bsd_mirror_errno(0);
         return 0;
     }
-    return 0;
+    if (req == 0x40047307U) { /* SIOCATMARK */
+        if (argp) *(uint32_t *)argp = 0;
+        bsd_mirror_errno(0);
+        return 0;
+    }
+    return bsd_ext_ioctl_if(sid, req, argp);
 }
 int bsd_errno(void) { return g_bsd_errno; }
 int bsd_poll_events(int sid) {
@@ -2501,53 +2511,111 @@ void bsd_set_errno_ptr(int *errno_p, int size) {
 }
 
 int bsd_socket_base_tag_list(void *tags) {
-    const uint32_t *t = (const uint32_t *)tags;
-    int hops = 0;
-    while (t && hops++ < 256) {
-        uint32_t tag = t[0];
-        uint32_t data = t[1];
-        if (tag == 0U) break;         /* TAG_DONE */
-        if (tag == 1U) { t += 2; continue; } /* TAG_IGNORE */
-        if (tag == 2U) { t = (const uint32_t *)(uintptr_t)data; continue; } /* TAG_MORE */
-        if (tag == 3U) { t += 2U * (1U + data); continue; } /* TAG_SKIP */
+    return bsd_ext_socket_base_tag_list(tags);
+}
 
-        uint32_t is_set = (tag & 1U);
-        uint32_t code = (tag >> 1) & 0x7FFFU;
-        uint32_t *outp = (!is_set && data) ? (uint32_t *)(uintptr_t)data : NULL;
-        switch (code) {
-            case 1U: /* SBTC_BREAKMASK */
-                if (is_set) g_bsd_sig_int = data;
-                else if (outp) *outp = g_bsd_sig_int;
-                break;
-            case 2U: /* SBTC_SIGIOMASK */
-                if (is_set) g_bsd_sig_io = data;
-                else if (outp) *outp = g_bsd_sig_io;
-                break;
-            case 3U: /* SBTC_SIGURGMASK */
-                if (is_set) g_bsd_sig_urg = data;
-                else if (outp) *outp = g_bsd_sig_urg;
-                break;
-            case 6U: /* SBTC_ERRNO */
-                if (is_set) bsd_mirror_errno((int)data);
-                else if (outp) *outp = (uint32_t)g_bsd_errno;
-                break;
-            case 15U: /* SBTC_DTABLESIZE */
-                if (!is_set && outp) *outp = (uint32_t)MAX_SOCKS;
-                break;
-            case 24U: /* SBTC_ERRNOLONGPTR / SBTC_ERRNOPTR(size) */
-                if (is_set) {
-                    uint32_t sz = (tag >> 16) & 0x7FFFU;
-                    if (sz != 1U && sz != 2U && sz != 4U) sz = 4U;
-                    bsd_set_errno_ptr((int *)(uintptr_t)data, (int)sz);
-                } else if (outp) {
-                    *outp = (uint32_t)(uintptr_t)g_bsd_errno_ptr;
-                }
-                break;
-            default:
-                break;
-        }
-        t += 2;
-    }
+/* ==================== Internal Hooks for bsd_roadshow_ext.c ==================== */
+void bsd_int_set_errno(int e) {
+    bsd_mirror_errno(e);
+}
+
+void *bsd_int_get_errno_ptr(void) {
+    return g_bsd_errno_ptr;
+}
+
+void bsd_int_get_sig_masks(uint32_t *intm, uint32_t *iom, uint32_t *urgm) {
+    if (intm) *intm = g_bsd_sig_int;
+    if (iom)  *iom  = g_bsd_sig_io;
+    if (urgm) *urgm = g_bsd_sig_urg;
+}
+
+void bsd_int_set_sig_masks(uint32_t intm, uint32_t iom, uint32_t urgm) {
+    g_bsd_sig_int = intm;
+    g_bsd_sig_io  = iom;
+    g_bsd_sig_urg = urgm;
+}
+
+const char *bsd_int_get_hostname(void) {
+    return g_hostname;
+}
+
+int bsd_int_sock_is_used(int s) {
+    return (s >= 0 && s < MAX_SOCKS && g_socks[s].used) ? 1 : 0;
+}
+
+int bsd_int_sock_get_meta(int sid, int *type, int *proto, int *state,
+                          uint32_t *local_ip, uint16_t *local_port,
+                          uint32_t *remote_ip, uint16_t *remote_port,
+                          uint32_t *rx_cnt, bool *peer_fin, bool *peer_rst) {
+    k68_sock_t *s = sock_get(sid);
+    if (!s) return -1;
+    if (type) *type = s->type;
+    if (proto) *proto = s->proto;
+    if (state) *state = s->state;
+    if (local_ip) *local_ip = s->local_ip;
+    if (local_port) *local_port = s->local_port;
+    if (remote_ip) *remote_ip = s->remote_ip;
+    if (remote_port) *remote_port = s->remote_port;
+    if (rx_cnt) *rx_cnt = s->rx_cnt;
+    if (peer_fin) *peer_fin = s->peer_fin;
+    if (peer_rst) *peer_rst = s->peer_rst;
     return 0;
 }
+
+int bsd_int_sock_dup(int old_sid, int new_sid) {
+    k68_sock_t *src = sock_get(old_sid);
+    if (!src) { bsd_mirror_errno(9); return -1; }
+    int dst_id = new_sid;
+    if (dst_id < 0) {
+        for (int i = 0; i < MAX_SOCKS; i++) {
+            if (!g_socks[i].used) { dst_id = i; break; }
+        }
+        if (dst_id < 0) { bsd_mirror_errno(24); return -1; }
+    } else if (dst_id >= MAX_SOCKS) {
+        bsd_mirror_errno(9);
+        return -1;
+    } else if (dst_id == old_sid) {
+        bsd_mirror_errno(0);
+        return dst_id;
+    } else if (g_socks[dst_id].used) {
+        bsd_close_socket(dst_id);
+    }
+    k68_sock_t *dst = &g_socks[dst_id];
+    k68_memcpy(dst, src, sizeof(*dst));
+    /* Allocate independent buffers so closing one fd does not double-free the other */
+    dst->rx_buf = NULL; dst->ooo = NULL; dst->tx_buf = NULL;
+    if (src->rx_buf) {
+        dst->rx_buf = (uint8_t *)k68_malloc(SOCK_RX_CAP);
+        if (dst->rx_buf) k68_memcpy(dst->rx_buf, src->rx_buf, SOCK_RX_CAP);
+    }
+    if (src->ooo) {
+        dst->ooo = (tcp_ooo_t *)k68_malloc(sizeof(tcp_ooo_t) * TCP_OOO_SLOTS);
+        if (dst->ooo) k68_memcpy(dst->ooo, src->ooo, sizeof(tcp_ooo_t) * TCP_OOO_SLOTS);
+    }
+    if (src->tx_buf) {
+        dst->tx_buf = (uint8_t *)k68_malloc(TCP_TX_CAP);
+        if (dst->tx_buf) k68_memcpy(dst->tx_buf, src->tx_buf, TCP_TX_CAP);
+    }
+    bsd_mirror_errno(0);
+    return dst_id;
+}
+
+void bsd_int_sock_reset_slot(int sid) {
+    if (sid < 0 || sid >= MAX_SOCKS) return;
+    k68_sock_t *s = &g_socks[sid];
+    if (s->rx_buf) { k68_free(s->rx_buf); s->rx_buf = NULL; }
+    if (s->ooo)    { k68_free(s->ooo);    s->ooo = NULL; }
+    if (s->tx_buf) { k68_free(s->tx_buf); s->tx_buf = NULL; }
+    k68_memset(s, 0, sizeof(*s));
+    s->loop_peer = -1;
+}
+
+void bsd_int_get_counts(uint32_t *rx_bytes, uint32_t *tx_bytes,
+                        uint32_t *rx_pkts, uint32_t *tx_pkts) {
+    if (rx_bytes) *rx_bytes = g_net.rx_bytes;
+    if (tx_bytes) *tx_bytes = g_net.tx_bytes;
+    if (rx_pkts)  *rx_pkts  = g_net.rx_pkts;
+    if (tx_pkts)  *tx_pkts  = g_net.tx_pkts;
+}
+
 

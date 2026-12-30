@@ -1,6 +1,6 @@
 # Drivers, Plugins, Monitors & Filesystems
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 ## Host x86_64 Microkernel Modules (`.kmod`)
 
@@ -62,7 +62,7 @@ Native partition/filesystem drivers:
 - **Optical:** `ISO 9660` with `Joliet` (UCS-2BE long filenames) and `Rock Ridge` (`NM`/`PX`).
 - **Archives:** Virtual `ArchiveFS` (`FS_TYPE_ARCHIVE = 16`).
 
-Mount or inspect any supported disk image or archive from Ai X Shell:
+Mount or inspect any supported disk image or archive from AmI x64 Shell:
 ```sh
 Mount SYS:Samples/floppy_demo.adf
 Mount SYS:Samples/cdrom_demo.iso

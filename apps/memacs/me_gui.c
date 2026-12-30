@@ -367,7 +367,7 @@ static void render_overlay(me_ed_t *ed, const me_theme_t *th) {
     draw_str(ox + 10, oy + 4, title, 0xFFFFFFFFU, (ow - 20) / ME_CHAR_W);
     static const char *const about_lines[] = {
         "MEmacs 4.0 - Clean-room MicroEMACS 3.10 port for MC68060",
-        "Ai XBench 64 v0.7  |  ARexx Port: MEMACS",
+        "AmI x64 v0.7  |  ARexx Port: MEMACS",
         "",
         "Features:",
         " * Full doubly-linked multi-buffer editing + undo/redo",
@@ -759,7 +759,7 @@ int main(int argc, char **argv) {
         }
     } else {
         const char *welcome =
-            "/* Welcome to MicroEMACS 4.0 (MEmacs) for Ai XBench 64 v0.7 */\n"
+            "/* Welcome to MicroEMACS 4.0 (MEmacs) for AmI x64 v0.7 */\n"
             "/* Use the top pull-down menus, GlowIcon toolbar, or classic keybindings! */\n"
             "\n"
             "#include <stdio.h>\n"

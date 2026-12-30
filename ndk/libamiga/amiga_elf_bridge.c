@@ -85,6 +85,10 @@ int amiga_wb_win_set_title(int handle, const char *title) {
     return (int)amiga_sys5(10, (long)handle, (long)(uintptr_t)title, 0, 0);
 }
 
+int amiga_wb_win_set_size(int handle, unsigned long w, unsigned long h) {
+    return (int)amiga_sys5(AMIGA_LVO_WB_WIN_RESIZE, (long)handle, (long)w, (long)h, 0);
+}
+
 int amiga_wb_win_close(int handle) {
     return (int)amiga_sys5(11, (long)handle, 0, 0, 0);
 }
@@ -255,6 +259,14 @@ int amiga_gfx_scr_query_stack(amiga_gfx_scr_info_t *out, unsigned long max_scree
     return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_QUERY_STACK, (unsigned long)(uintptr_t)out, max_screens, 0);
 }
 
+int amiga_gfx_scr_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_POLL_EVENT, (unsigned long)(uintptr_t)out_ev, (unsigned long)handle, wait_ms);
+}
+
+int amiga_gfx_scr_is_front(int handle) {
+    return amiga_gfx_scene_ctl(AMIGA_GFX_SCR_IS_FRONT, (unsigned long)handle, 0, 0);
+}
+
 int amiga_gfx_spr_alloc(const amiga_gfx_spr_alloc_t *req) {
     return amiga_gfx_scene_ctl(AMIGA_GFX_SPR_ALLOC, (unsigned long)(uintptr_t)req, 0, 0);
 }
@@ -313,3 +325,86 @@ int amiga_wb_menu_ctl(int subop, int a, int b, int c) {
     return (int)amiga_sys5(AMIGA_LVO_WB_MENU_CTL, (long)subop, (long)a, (long)b, (long)c);
 }
 
+int amiga_clip_write_ex(int unit, const void *data, unsigned long len, unsigned long flags, const char *source_app) {
+    amiga_clip_rw_t rw;
+    rw.unit = unit;
+    rw.offset = 0;
+    rw.len = (uint32_t)len;
+    rw.flags = (uint32_t)flags;
+    rw.buf_va = (uint32_t)(uintptr_t)data;
+    rw.info_va = 0;
+    int i = 0;
+    if (source_app) {
+        while (i < 31 && source_app[i]) { rw.source_app[i] = source_app[i]; i++; }
+    }
+    rw.source_app[i] = '\0';
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_WRITE, (long)(uintptr_t)&rw, 0, 0);
+}
+
+int amiga_clip_write(int unit, const void *data, unsigned long len) {
+    return amiga_clip_write_ex(unit, data, len, 0UL, "ELF App");
+}
+
+int amiga_clip_read_ex(int unit, unsigned long offset, void *data, unsigned long len, unsigned long flags, amiga_clip_info_t *out_info) {
+    amiga_clip_rw_t rw;
+    rw.unit = unit;
+    rw.offset = (uint32_t)offset;
+    rw.len = (uint32_t)len;
+    rw.flags = (uint32_t)flags;
+    rw.buf_va = (uint32_t)(uintptr_t)data;
+    rw.info_va = (uint32_t)(uintptr_t)out_info;
+    rw.source_app[0] = '\0';
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_READ, (long)(uintptr_t)&rw, 0, 0);
+}
+
+int amiga_clip_read(int unit, void *data, unsigned long len) {
+    return amiga_clip_read_ex(unit, 0UL, data, len, 0UL, 0);
+}
+
+int amiga_clip_clear(int unit) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_CLEAR, (long)unit, 0, 0);
+}
+
+int amiga_clip_get_info(int unit, amiga_clip_info_t *out) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_GET_INFO, (long)unit, (long)(uintptr_t)out, 0);
+}
+
+int amiga_clip_hist_count(void) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_HIST_COUNT, 0, 0, 0);
+}
+
+int amiga_clip_hist_get_meta(int idx, amiga_clip_hist_entry_t *out) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_HIST_META, (long)idx, (long)(uintptr_t)out, 0);
+}
+
+int amiga_clip_hist_read_data(uint32_t entry_id, void *dst, unsigned long cap) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_HIST_READ, (long)entry_id, (long)(uintptr_t)dst, (long)cap);
+}
+
+int amiga_clip_hist_activate(uint32_t entry_id, int target_unit) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_HIST_ACTIVATE, (long)entry_id, (long)target_unit, 0);
+}
+
+int amiga_clip_hist_set_pin(uint32_t entry_id, int pinned) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_HIST_PIN, (long)entry_id, (long)(pinned ? 1 : 0), 0);
+}
+
+int amiga_clip_hist_delete(int32_t entry_id) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_HIST_DELETE, (long)entry_id, 0, 0);
+}
+
+int amiga_clip_get_prefs(amiga_clip_prefs_t *out) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_GET_PREFS, (long)(uintptr_t)out, 0, 0);
+}
+
+int amiga_clip_set_prefs(const amiga_clip_prefs_t *in, int save_envarc) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_SET_PREFS, (long)(uintptr_t)in, (long)(save_envarc ? 1 : 0), 0);
+}
+
+int amiga_clip_inject_text(const char *txt, unsigned long len) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_INJECT_TEXT, (long)(uintptr_t)txt, (long)len, 0);
+}
+
+int amiga_clip_sync_disk(int save) {
+    return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_SYNC_DISK, (long)(save ? 1 : 0), 0, 0);
+}

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "aw_common.h"
+#include "aw_media.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -145,6 +146,7 @@ void aw_tab_clear_doc(aw_tab_t *tab) {
     free(tab->forms);
     tab->forms = NULL;
     tab->form_count = 0;
+    aw_tab_clear_media(tab);
     tab->focused_field = -1;
     aw_arena_free(&tab->doc_arena);
     tab->content_h = 0;
@@ -464,8 +466,8 @@ static uint32_t aw_parse_color(const char *s, bool *ok) {
     return 0U;
 }
 
-static bool aw_parse_length(const char *s, int cur_px, int vw, int vh,
-                            int16_t *out_px, uint8_t *out_pct, bool *out_auto) {
+static bool aw_parse_single_len(const char *s, int cur_px, int vw, int vh,
+                                int16_t *out_px, uint8_t *out_pct, bool *out_auto) {
     if (out_auto) *out_auto = false;
     if (out_pct) *out_pct = 0;
     if (out_px) *out_px = 0;
@@ -504,7 +506,10 @@ static bool aw_parse_length(const char *s, int cur_px, int vw, int vh,
     else if (strncasecmp(ep, "pt", 2) == 0) px = v * 1.3333;
     else if (strncasecmp(ep, "vw", 2) == 0) px = v * (double)vw / 100.0;
     else if (strncasecmp(ep, "vh", 2) == 0) px = v * (double)vh / 100.0;
+    else if (strncasecmp(ep, "vmin", 4) == 0) px = v * (double)(vw < vh ? vw : vh) / 100.0;
+    else if (strncasecmp(ep, "vmax", 4) == 0) px = v * (double)(vw > vh ? vw : vh) / 100.0;
     else if (strncasecmp(ep, "ch", 2) == 0) px = v * (double)cur_px * 0.55;
+    else if (strncasecmp(ep, "ex", 2) == 0) px = v * (double)cur_px * 0.5;
     else if (strncasecmp(ep, "cm", 2) == 0) px = v * 37.8;
     else if (strncasecmp(ep, "mm", 2) == 0) px = v * 3.78;
     else if (strncasecmp(ep, "in", 2) == 0) px = v * 96.0;
@@ -512,6 +517,119 @@ static bool aw_parse_length(const char *s, int cur_px, int vw, int vh,
     if (px < -4096.0) px = -4096.0;
     if (out_px) *out_px = (int16_t)(px >= 0 ? px + 0.5 : px - 0.5);
     return true;
+}
+
+static bool aw_eval_math_term(const char **pp, int cur_px, int vw, int vh, double *out);
+
+static bool aw_eval_math_expr(const char **pp, int cur_px, int vw, int vh, double *out) {
+    double acc = 0.0;
+    if (!aw_eval_math_term(pp, cur_px, vw, vh, &acc)) return false;
+    while (**pp) {
+        while (isspace((unsigned char)**pp)) (*pp)++;
+        char op = **pp;
+        if (op != '+' && op != '-') break;
+        (*pp)++;
+        double rhs = 0.0;
+        if (!aw_eval_math_term(pp, cur_px, vw, vh, &rhs)) break;
+        acc = (op == '+') ? (acc + rhs) : (acc - rhs);
+    }
+    *out = acc;
+    return true;
+}
+
+static bool aw_eval_math_term(const char **pp, int cur_px, int vw, int vh, double *out) {
+    const char *p = *pp;
+    while (isspace((unsigned char)*p)) p++;
+    double lhs = 0.0;
+    if (*p == '(') {
+        p++;
+        if (!aw_eval_math_expr(&p, cur_px, vw, vh, &lhs)) return false;
+        while (isspace((unsigned char)*p)) p++;
+        if (*p == ')') p++;
+    } else {
+        char *ep = NULL;
+        double v = strtod(p, &ep);
+        if (ep == p) return false;
+        p = ep;
+        if (*p == '%') { lhs = v * (double)vw / 100.0; p++; }
+        else if (strncasecmp(p, "rem", 3) == 0) { lhs = v * 15.0; p += 3; }
+        else if (strncasecmp(p, "em", 2) == 0)  { lhs = v * (double)cur_px; p += 2; }
+        else if (strncasecmp(p, "px", 2) == 0)  { lhs = v; p += 2; }
+        else if (strncasecmp(p, "pt", 2) == 0)  { lhs = v * 1.3333; p += 2; }
+        else if (strncasecmp(p, "vw", 2) == 0)  { lhs = v * (double)vw / 100.0; p += 2; }
+        else if (strncasecmp(p, "vh", 2) == 0)  { lhs = v * (double)vh / 100.0; p += 2; }
+        else if (strncasecmp(p, "ch", 2) == 0)  { lhs = v * (double)cur_px * 0.55; p += 2; }
+        else lhs = v;
+    }
+    while (*p) {
+        const char *q = p;
+        while (isspace((unsigned char)*q)) q++;
+        char op = *q;
+        if (op != '*' && op != '/') break;
+        q++;
+        double rhs = 0.0;
+        if (!aw_eval_math_term(&q, cur_px, vw, vh, &rhs)) break;
+        if (op == '*') lhs *= rhs;
+        else if (fabs(rhs) > 1e-6) lhs /= rhs;
+        p = q;
+    }
+    *pp = p;
+    *out = lhs;
+    return true;
+}
+
+static bool aw_parse_length(const char *s, int cur_px, int vw, int vh,
+                            int16_t *out_px, uint8_t *out_pct, bool *out_auto) {
+    if (out_auto) *out_auto = false;
+    if (out_pct) *out_pct = 0;
+    if (out_px) *out_px = 0;
+    if (!s) return false;
+    while (isspace((unsigned char)*s)) s++;
+    if (!*s) return false;
+    if (cur_px <= 0) cur_px = 14;
+    if (vw <= 0) vw = AW_DEFAULT_W;
+    if (vh <= 0) vh = 500;
+    if (strncasecmp(s, "calc(", 5) == 0) {
+        const char *p = s + 5;
+        double v = 0.0;
+        if (!aw_eval_math_expr(&p, cur_px, vw, vh, &v)) return false;
+        if (v > 4096.0) v = 4096.0;
+        if (v < -4096.0) v = -4096.0;
+        if (out_px) *out_px = (int16_t)(v >= 0 ? v + 0.5 : v - 0.5);
+        return true;
+    }
+    if (strncasecmp(s, "min(", 4) == 0 || strncasecmp(s, "max(", 4) == 0 || strncasecmp(s, "clamp(", 6) == 0) {
+        bool is_min = (s[1] == 'i' || s[1] == 'I');
+        bool is_clamp = (s[0] == 'c' || s[0] == 'C');
+        const char *p = strchr(s, '(');
+        if (!p) return false;
+        p++;
+        double vals[3] = { 0, 0, 0 };
+        int vc = 0;
+        while (*p && *p != ')' && vc < 3) {
+            if (!aw_eval_math_expr(&p, cur_px, vw, vh, &vals[vc])) break;
+            vc++;
+            while (isspace((unsigned char)*p)) p++;
+            if (*p == ',') p++;
+            else break;
+        }
+        if (vc == 0) return false;
+        double v = vals[0];
+        if (is_clamp && vc == 3) {
+            v = vals[1];
+            if (v < vals[0]) v = vals[0];
+            if (v > vals[2]) v = vals[2];
+        } else {
+            for (int i = 1; i < vc; i++) {
+                if (is_min ? (vals[i] < v) : (vals[i] > v)) v = vals[i];
+            }
+        }
+        if (v > 4096.0) v = 4096.0;
+        if (v < -4096.0) v = -4096.0;
+        if (out_px) *out_px = (int16_t)(v >= 0 ? v + 0.5 : v - 0.5);
+        return true;
+    }
+    return aw_parse_single_len(s, cur_px, vw, vh, out_px, out_pct, out_auto);
 }
 
 static int aw_split_ws_tokens(const char *s, char tok[][64], int max_tok) {
@@ -565,7 +683,7 @@ static void aw_css_expand_vars(const aw_tab_t *tab, const char *in, char *out, s
     size_t o = 0;
     const char *p = in;
     while (*p && o + 1 < cap) {
-        if (depth < 4 && strncasecmp(p, "var(", 4) == 0) {
+        if (depth < 6 && strncasecmp(p, "var(", 4) == 0) {
             const char *q = p + 4;
             while (isspace((unsigned char)*q)) q++;
             const char *ns = q;
@@ -618,13 +736,17 @@ static void aw_css_expand_vars(const aw_tab_t *tab, const char *in, char *out, s
 }
 
 /* ==================== CSS Declaration Parser ==================== */
-static void aw_parse_border_shorthand(const char *val, aw_css_style_t *st, int side_mask, int vw, int vh) {
+static void aw_parse_border_shorthand(const char *val, aw_css_style_t *st, int side_mask,
+                                      uint64_t *set_bits, int vw, int vh) {
     /* side_mask: bit0=T, bit1=R, bit2=B, bit3=L */
-    if (strcasecmp(val, "none") == 0 || strcmp(val, "0") == 0) {
-        if (side_mask & 1) { st->border_top = 0; st->set_mask |= AW_CSS_SET_BORDER_T; }
-        if (side_mask & 2) { st->border_right = 0; st->set_mask |= AW_CSS_SET_BORDER_R; }
-        if (side_mask & 4) { st->border_bottom = 0; st->set_mask |= AW_CSS_SET_BORDER_B; }
-        if (side_mask & 8) { st->border_left = 0; st->set_mask |= AW_CSS_SET_BORDER_L; }
+    if (strcasecmp(val, "none") == 0 || strcasecmp(val, "hidden") == 0 ||
+        strcmp(val, "0") == 0 || strcasecmp(val, "0px") == 0 ||
+        strcasecmp(val, "0pt") == 0 || strcasecmp(val, "0em") == 0 ||
+        strcasecmp(val, "0rem") == 0) {
+        if (side_mask & 1) { st->border_top = 0; *set_bits |= AW_CSS_SET_BORDER_T; }
+        if (side_mask & 2) { st->border_right = 0; *set_bits |= AW_CSS_SET_BORDER_R; }
+        if (side_mask & 4) { st->border_bottom = 0; *set_bits |= AW_CSS_SET_BORDER_B; }
+        if (side_mask & 8) { st->border_left = 0; *set_bits |= AW_CSS_SET_BORDER_L; }
         return;
     }
     char toks[6][64];
@@ -632,19 +754,20 @@ static void aw_parse_border_shorthand(const char *val, aw_css_style_t *st, int s
     int bw = 1;
     bool have_w = false;
     for (int i = 0; i < n; i++) {
-        if (strcasecmp(toks[i], "solid") == 0 || strcasecmp(toks[i], "dashed") == 0 ||
-            strcasecmp(toks[i], "dotted") == 0 || strcasecmp(toks[i], "double") == 0) {
-            continue;
-        }
-        if (strcasecmp(toks[i], "none") == 0) { bw = 0; have_w = true; continue; }
-        if (strcasecmp(toks[i], "thin") == 0) { bw = 1; have_w = true; continue; }
+        if (strcasecmp(toks[i], "solid") == 0)  { st->border_style = AW_BSTYLE_SOLID;  *set_bits |= AW_CSS_SET_BORDER_STYLE; continue; }
+        if (strcasecmp(toks[i], "dashed") == 0) { st->border_style = AW_BSTYLE_DASHED; *set_bits |= AW_CSS_SET_BORDER_STYLE; continue; }
+        if (strcasecmp(toks[i], "dotted") == 0) { st->border_style = AW_BSTYLE_DOTTED; *set_bits |= AW_CSS_SET_BORDER_STYLE; continue; }
+        if (strcasecmp(toks[i], "double") == 0) { st->border_style = AW_BSTYLE_DOUBLE; *set_bits |= AW_CSS_SET_BORDER_STYLE; continue; }
+        if (strcasecmp(toks[i], "none") == 0 || strcasecmp(toks[i], "hidden") == 0) { bw = 0; have_w = true; continue; }
+        if (strcasecmp(toks[i], "thin") == 0)   { bw = 1; have_w = true; continue; }
         if (strcasecmp(toks[i], "medium") == 0) { bw = 2; have_w = true; continue; }
-        if (strcasecmp(toks[i], "thick") == 0) { bw = 3; have_w = true; continue; }
+        if (strcasecmp(toks[i], "thick") == 0)  { bw = 3; have_w = true; continue; }
+        if (strcasecmp(toks[i], "currentColor") == 0) { *set_bits |= AW_CSS_SET_BDR_CURRENT; continue; }
         bool ok = false;
         uint32_t c = aw_parse_color(toks[i], &ok);
         if (ok) {
             st->border_color = c;
-            st->set_mask |= AW_CSS_SET_BORDER_COLOR;
+            *set_bits |= AW_CSS_SET_BORDER_COLOR;
             continue;
         }
         int16_t px = 0;
@@ -653,40 +776,91 @@ static void aw_parse_border_shorthand(const char *val, aw_css_style_t *st, int s
             have_w = true;
         }
     }
-    if (side_mask & 1) { st->border_top = (uint8_t)bw; st->set_mask |= AW_CSS_SET_BORDER_T; }
-    if (side_mask & 2) { st->border_right = (uint8_t)bw; st->set_mask |= AW_CSS_SET_BORDER_R; }
-    if (side_mask & 4) { st->border_bottom = (uint8_t)bw; st->set_mask |= AW_CSS_SET_BORDER_B; }
-    if (side_mask & 8) { st->border_left = (uint8_t)bw; st->set_mask |= AW_CSS_SET_BORDER_L; }
+    if (side_mask & 1) { st->border_top = (uint8_t)bw; *set_bits |= AW_CSS_SET_BORDER_T; }
+    if (side_mask & 2) { st->border_right = (uint8_t)bw; *set_bits |= AW_CSS_SET_BORDER_R; }
+    if (side_mask & 4) { st->border_bottom = (uint8_t)bw; *set_bits |= AW_CSS_SET_BORDER_B; }
+    if (side_mask & 8) { st->border_left = (uint8_t)bw; *set_bits |= AW_CSS_SET_BORDER_L; }
+}
+
+static bool aw_extract_gradient(const char *val, uint32_t *c1, uint32_t *c2, uint8_t *dir) {
+    const char *lg = strcasestr(val, "linear-gradient(");
+    if (!lg) lg = strcasestr(val, "repeating-linear-gradient(");
+    if (!lg) return false;
+    const char *p = strchr(lg, '(');
+    if (!p) return false;
+    p++;
+    uint8_t gdir = AW_GRAD_TO_BOTTOM;
+    uint32_t stops[2] = { 0, 0 };
+    int sc = 0;
+    int depth = 1;
+    const char *end = p;
+    while (*end && depth > 0) {
+        if (*end == '(') depth++;
+        else if (*end == ')') { depth--; if (depth == 0) break; }
+        end++;
+    }
+    const char *q = p;
+    while (q < end && sc < 2) {
+        const char *comma = q;
+        int par = 0;
+        while (comma < end) {
+            if (*comma == '(') par++;
+            else if (*comma == ')' && par > 0) par--;
+            else if (*comma == ',' && par == 0) break;
+            comma++;
+        }
+        char seg[128];
+        size_t sl = (size_t)(comma - q);
+        if (sl >= sizeof(seg)) sl = sizeof(seg) - 1;
+        memcpy(seg, q, sl); seg[sl] = 0;
+        aw_trim_inplace(seg);
+        if (sc == 0 && strncasecmp(seg, "to ", 3) == 0) {
+            if (strcasestr(seg, "right") && strcasestr(seg, "bottom")) gdir = AW_GRAD_TO_BR;
+            else if (strcasestr(seg, "right")) gdir = AW_GRAD_TO_RIGHT;
+            else if (strcasestr(seg, "left"))  gdir = AW_GRAD_TO_LEFT;
+            else if (strcasestr(seg, "top"))   gdir = AW_GRAD_TO_TOP;
+            else gdir = AW_GRAD_TO_BOTTOM;
+        } else if (sc == 0 && strcasestr(seg, "deg")) {
+            double ang = strtod(seg, NULL);
+            while (ang < 0) ang += 360.0;
+            ang = fmod(ang, 360.0);
+            if (ang >= 45.0 && ang < 135.0) gdir = AW_GRAD_TO_RIGHT;
+            else if (ang >= 135.0 && ang < 225.0) gdir = AW_GRAD_TO_BOTTOM;
+            else if (ang >= 225.0 && ang < 315.0) gdir = AW_GRAD_TO_LEFT;
+            else gdir = AW_GRAD_TO_TOP;
+        } else {
+            /* Parse first color token (ignoring trailing percentage stop like "50%") */
+            char ctok[64];
+            size_t k = 0;
+            int par2 = 0;
+            const char *t = seg;
+            while (*t && k + 1 < sizeof(ctok) && (par2 > 0 || !isspace((unsigned char)*t))) {
+                if (*t == '(') par2++;
+                else if (*t == ')' && par2 > 0) par2--;
+                ctok[k++] = *t++;
+            }
+            ctok[k] = 0;
+            bool ok = false;
+            uint32_t col = aw_parse_color(ctok, &ok);
+            if (ok) stops[sc++] = col;
+        }
+        q = (comma < end) ? comma + 1 : end;
+    }
+    if (sc >= 1) {
+        *c1 = stops[0];
+        *c2 = (sc >= 2) ? stops[1] : stops[0];
+        *dir = gdir;
+        return true;
+    }
+    return false;
 }
 
 static bool aw_extract_bg_color(const char *val, uint32_t *out) {
-    /* First try whole value (handles rgb(r, g, b), #hex, named) */
     bool ok = false;
     uint32_t c = aw_parse_color(val, &ok);
     if (ok) { *out = c; return true; }
-    /* Check linear-gradient(..., #color ...) first stop */
-    const char *lg = strcasestr(val, "gradient(");
-    if (lg) {
-        const char *p = lg + 9;
-        while (*p && *p != ')') {
-            while (*p && (*p == ' ' || *p == ',' || *p == '\t')) p++;
-            if (*p == '#' || strncasecmp(p, "rgb", 3) == 0 || strncasecmp(p, "hsl", 3) == 0) {
-                char stop[64];
-                size_t k = 0;
-                int par = 0;
-                while (*p && k + 1 < sizeof(stop) && (par > 0 || (*p != ',' && *p != ')' && !isspace((unsigned char)*p)))) {
-                    if (*p == '(') par++;
-                    else if (*p == ')' && par > 0) par--;
-                    stop[k++] = *p++;
-                }
-                stop[k] = 0;
-                c = aw_parse_color(stop, &ok);
-                if (ok) { *out = c; return true; }
-            }
-            while (*p && *p != ',' && *p != ')') p++;
-        }
-    }
-    /* Scan whitespace-separated tokens ignoring url(...) and repeat/position keywords */
+    uint32_t c1 = 0, c2 = 0; uint8_t gd = 0;
+    if (aw_extract_gradient(val, &c1, &c2, &gd)) { *out = c1; return true; }
     char toks[8][64];
     int n = aw_split_ws_tokens(val, toks, 8);
     for (int i = 0; i < n; i++) {
@@ -695,6 +869,55 @@ static bool aw_extract_bg_color(const char *val, uint32_t *out) {
         if (ok) { *out = c; return true; }
     }
     return false;
+}
+
+static bool aw_parse_shadow(const char *val, int cur_px, int vw, int vh,
+                            int8_t *ox, int8_t *oy, uint8_t *oblur, uint32_t *ocol) {
+    if (!val || !*val || strcasecmp(val, "none") == 0) {
+        if (ox) *ox = 0;
+        if (oy) *oy = 0;
+        if (oblur) *oblur = 0;
+        if (ocol) *ocol = 0;
+        return true;
+    }
+    /* First shadow layer before any top-level comma */
+    char seg[128];
+    size_t sl = 0;
+    int par = 0;
+    for (const char *p = val; *p && sl + 1 < sizeof(seg); p++) {
+        if (*p == '(') par++;
+        else if (*p == ')' && par > 0) par--;
+        else if (*p == ',' && par == 0) break;
+        seg[sl++] = *p;
+    }
+    seg[sl] = 0;
+    char toks[8][64];
+    int n = aw_split_ws_tokens(seg, toks, 8);
+    int nums[4] = { 0, 0, 0, 0 }, nc = 0;
+    uint32_t col = 0x33000000U;
+    for (int i = 0; i < n; i++) {
+        if (strcasecmp(toks[i], "inset") == 0) continue;
+        bool ok = false;
+        uint32_t c = aw_parse_color(toks[i], &ok);
+        if (ok) { col = c; continue; }
+        int16_t px = 0;
+        if (nc < 4 && aw_parse_length(toks[i], cur_px, vw, vh, &px, NULL, NULL)) {
+            nums[nc++] = px;
+        }
+    }
+    if (nc < 2) return false;
+    int sx = nums[0], sy = nums[1], sb = (nc >= 3) ? nums[2] : 0;
+    if (sx < -24) sx = -24;
+    if (sx > 24) sx = 24;
+    if (sy < -24) sy = -24;
+    if (sy > 24) sy = 24;
+    if (sb < 0) sb = 0;
+    if (sb > 24) sb = 24;
+    if (ox) *ox = (int8_t)sx;
+    if (oy) *oy = (int8_t)sy;
+    if (oblur) *oblur = (uint8_t)sb;
+    if (ocol) *ocol = col;
+    return true;
 }
 
 static void aw_parse_box_quad(const char *val, int cur_px, int vw, int vh,
@@ -724,6 +947,60 @@ static void aw_parse_box_quad(const char *val, int cur_px, int vw, int vh,
         if (is_margin && auto_mask) {
             *auto_mask = (uint8_t)((autos[3] ? AW_MAR_AUTO_LEFT : 0) | (autos[1] ? AW_MAR_AUTO_RIGHT : 0));
         }
+    }
+}
+
+static void aw_parse_grid_cols(const char *val, aw_css_style_t *st, int cur_px, int vw, int vh) {
+    memset(st->grid_fr, 0, sizeof(st->grid_fr));
+    st->grid_auto_fit = 0;
+    st->grid_min_px = 0;
+    const char *rep = strcasestr(val, "repeat(");
+    if (rep) {
+        const char *arg = rep + 7;
+        while (isspace((unsigned char)*arg)) arg++;
+        int cols = 0;
+        if (strncasecmp(arg, "auto-fit", 8) == 0 || strncasecmp(arg, "auto-fill", 9) == 0) {
+            st->grid_auto_fit = 1;
+            const char *mm = strcasestr(arg, "minmax(");
+            if (mm) {
+                int16_t mn = 0;
+                if (aw_parse_length(mm + 7, cur_px, vw, vh, &mn, NULL, NULL) && mn >= 40) {
+                    st->grid_min_px = (uint16_t)mn;
+                }
+            }
+            st->grid_cols = 1;
+            st->grid_fr[0] = 1;
+            st->set_mask |= AW_CSS_SET_GRID_COLS;
+            return;
+        }
+        cols = atoi(arg);
+        if (cols >= 1 && cols <= 12) {
+            st->grid_cols = (uint8_t)cols;
+            for (int i = 0; i < cols && i < 8; i++) st->grid_fr[i] = 1;
+            st->set_mask |= AW_CSS_SET_GRID_COLS;
+        }
+        return;
+    }
+    char toks[12][64];
+    int cols = aw_split_ws_tokens(val, toks, 12);
+    if (cols >= 1 && cols <= 12) {
+        st->grid_cols = (uint8_t)cols;
+        for (int i = 0; i < cols && i < 8; i++) {
+            const char *fr = strcasestr(toks[i], "fr");
+            if (fr && fr > toks[i]) {
+                int w = atoi(toks[i]);
+                st->grid_fr[i] = (uint8_t)(w >= 1 && w <= 12 ? w : 1);
+            } else if (strncasecmp(toks[i], "minmax(", 7) == 0) {
+                int16_t mn = 0;
+                if (aw_parse_length(toks[i] + 7, cur_px, vw, vh, &mn, NULL, NULL) && mn >= 40 && st->grid_min_px == 0) {
+                    st->grid_min_px = (uint16_t)mn;
+                }
+                st->grid_fr[i] = 1;
+            } else {
+                st->grid_fr[i] = 1;
+            }
+        }
+        st->set_mask |= AW_CSS_SET_GRID_COLS;
     }
 }
 
@@ -774,64 +1051,150 @@ static void aw_parse_decls(aw_tab_t *tab, const char *decls, size_t len,
         memcpy(prop, name_p, pk); prop[pk] = 0;
         size_t vk = vl < sizeof(raw_val) - 1 ? vl : sizeof(raw_val) - 1;
         memcpy(raw_val, vp, vk); raw_val[vk] = 0;
+        bool is_imp = false;
         char *imp = strcasestr(raw_val, "!important");
-        if (imp) *imp = 0;
+        if (imp) { *imp = 0; is_imp = true; }
         aw_trim_inplace(raw_val);
         aw_css_expand_vars(tab, raw_val, val, sizeof(val), 0);
         aw_trim_inplace(val);
         if (!val[0]) continue;
 
+        uint64_t new_bits = 0;
+        uint64_t prev_mask = st->set_mask;
         int cur_px = st->font_px ? (int)st->font_px : 14;
+
         if (strcasecmp(prop, "background-color") == 0 || strcasecmp(prop, "background") == 0) {
-            uint32_t c = 0;
-            if (aw_extract_bg_color(val, &c)) { st->bg = c; st->set_mask |= AW_CSS_SET_BG; }
+            uint32_t g1 = 0, g2 = 0; uint8_t gd = 0;
+            if (aw_extract_gradient(val, &g1, &g2, &gd)) {
+                st->bg = g1; st->bg2 = g2; st->grad_dir = gd;
+                new_bits |= AW_CSS_SET_BG | AW_CSS_SET_GRADIENT;
+            } else {
+                uint32_t c = 0;
+                if (aw_extract_bg_color(val, &c)) {
+                    st->bg = c;
+                    new_bits |= AW_CSS_SET_BG;
+                    if (strcasecmp(prop, "background") == 0) { st->bg2 = c; }
+                }
+            }
+        } else if (strcasecmp(prop, "background-image") == 0) {
+            uint32_t g1 = 0, g2 = 0; uint8_t gd = 0;
+            if (aw_extract_gradient(val, &g1, &g2, &gd)) {
+                st->bg = g1; st->bg2 = g2; st->grad_dir = gd;
+                new_bits |= AW_CSS_SET_BG | AW_CSS_SET_GRADIENT;
+            }
         } else if (strcasecmp(prop, "color") == 0) {
             bool ok = false;
             uint32_t c = aw_parse_color(val, &ok);
-            if (ok && (c >> 24) != 0) { st->fg = c; st->set_mask |= AW_CSS_SET_FG; }
-        } else if (strcasecmp(prop, "border-color") == 0) {
-            bool ok = false;
-            uint32_t c = aw_parse_color(val, &ok);
-            if (ok) { st->border_color = c; st->set_mask |= AW_CSS_SET_BORDER_COLOR; }
-        } else if (strcasecmp(prop, "border") == 0) {
-            aw_parse_border_shorthand(val, st, 0x0F, vw, vh);
+            if (ok && (c >> 24) != 0) { st->fg = c; new_bits |= AW_CSS_SET_FG; }
+        } else if (strcasecmp(prop, "border-color") == 0 || strcasecmp(prop, "outline-color") == 0) {
+            if (strcasecmp(val, "currentColor") == 0) {
+                new_bits |= AW_CSS_SET_BDR_CURRENT;
+            } else {
+                bool ok = false;
+                uint32_t c = aw_parse_color(val, &ok);
+                if (ok) { st->border_color = c; new_bits |= AW_CSS_SET_BORDER_COLOR; }
+            }
+        } else if (strcasecmp(prop, "border-style") == 0) {
+            new_bits |= AW_CSS_SET_BORDER_STYLE;
+            if (strcasestr(val, "dashed")) st->border_style = AW_BSTYLE_DASHED;
+            else if (strcasestr(val, "dotted")) st->border_style = AW_BSTYLE_DOTTED;
+            else if (strcasestr(val, "double")) st->border_style = AW_BSTYLE_DOUBLE;
+            else if (strcasestr(val, "none") || strcasestr(val, "hidden")) {
+                st->border_style = AW_BSTYLE_NONE;
+                st->border_top = st->border_right = st->border_bottom = st->border_left = 0;
+                new_bits |= AW_CSS_SET_BORDER_T | AW_CSS_SET_BORDER_R | AW_CSS_SET_BORDER_B | AW_CSS_SET_BORDER_L;
+            } else st->border_style = AW_BSTYLE_SOLID;
+        } else if (strcasecmp(prop, "border") == 0 || strcasecmp(prop, "outline") == 0) {
+            aw_parse_border_shorthand(val, st, 0x0F, &new_bits, vw, vh);
         } else if (strcasecmp(prop, "border-top") == 0) {
-            aw_parse_border_shorthand(val, st, 0x01, vw, vh);
+            aw_parse_border_shorthand(val, st, 0x01, &new_bits, vw, vh);
         } else if (strcasecmp(prop, "border-right") == 0) {
-            aw_parse_border_shorthand(val, st, 0x02, vw, vh);
+            aw_parse_border_shorthand(val, st, 0x02, &new_bits, vw, vh);
         } else if (strcasecmp(prop, "border-bottom") == 0) {
-            aw_parse_border_shorthand(val, st, 0x04, vw, vh);
+            aw_parse_border_shorthand(val, st, 0x04, &new_bits, vw, vh);
         } else if (strcasecmp(prop, "border-left") == 0) {
-            aw_parse_border_shorthand(val, st, 0x08, vw, vh);
+            aw_parse_border_shorthand(val, st, 0x08, &new_bits, vw, vh);
         } else if (strcasecmp(prop, "border-width") == 0) {
             int16_t px = 0;
             if (aw_parse_length(val, cur_px, vw, vh, &px, NULL, NULL)) {
                 uint8_t bw = (uint8_t)(px < 0 ? 0 : (px > 12 ? 12 : px));
                 st->border_top = st->border_right = st->border_bottom = st->border_left = bw;
-                st->set_mask |= AW_CSS_SET_BORDER_T | AW_CSS_SET_BORDER_R | AW_CSS_SET_BORDER_B | AW_CSS_SET_BORDER_L;
+                new_bits |= AW_CSS_SET_BORDER_T | AW_CSS_SET_BORDER_R | AW_CSS_SET_BORDER_B | AW_CSS_SET_BORDER_L;
             }
         } else if (strcasecmp(prop, "border-radius") == 0) {
-            int16_t px = 0;
-            if (aw_parse_length(val, cur_px, vw, vh, &px, NULL, NULL)) {
-                if (px < 0) px = 0;
-                if (px > 24) px = 24;
-                st->border_radius = (uint8_t)px;
-                st->set_mask |= AW_CSS_SET_BORDER_RAD;
+            int16_t px = 0; uint8_t pct = 0;
+            if (aw_parse_length(val, cur_px, vw, vh, &px, &pct, NULL)) {
+                if (pct >= 50) {
+                    st->border_radius = 24;
+                    st->rad_pct = 1;
+                } else {
+                    if (px < 0) px = 0;
+                    if (px > 32) px = 32;
+                    st->border_radius = (uint8_t)px;
+                    st->rad_pct = 0;
+                }
+                new_bits |= AW_CSS_SET_BORDER_RAD;
+            }
+        } else if (strcasecmp(prop, "box-shadow") == 0) {
+            if (aw_parse_shadow(val, cur_px, vw, vh, &st->shadow_x, &st->shadow_y,
+                                &st->shadow_blur, &st->shadow_color)) {
+                new_bits |= AW_CSS_SET_BOX_SHADOW;
+            }
+        } else if (strcasecmp(prop, "text-shadow") == 0) {
+            uint8_t dummy = 0;
+            if (aw_parse_shadow(val, cur_px, vw, vh, &st->text_shadow_x, &st->text_shadow_y,
+                                &dummy, &st->text_shadow_color)) {
+                new_bits |= AW_CSS_SET_TEXT_SHADOW;
+            }
+        } else if (strcasecmp(prop, "box-sizing") == 0) {
+            st->box_sizing = strcasestr(val, "border-box") ? 1U : 0U;
+            new_bits |= AW_CSS_SET_BOX_SIZING;
+        } else if (strcasecmp(prop, "overflow") == 0 || strcasecmp(prop, "overflow-x") == 0 || strcasecmp(prop, "overflow-y") == 0) {
+            st->overflow_hidden = (strcasestr(val, "hidden") || strcasestr(val, "clip")) ? 1U : 0U;
+            new_bits |= AW_CSS_SET_OVERFLOW;
+        } else if (strcasecmp(prop, "position") == 0) {
+            new_bits |= AW_CSS_SET_POSITION;
+            if (strcasecmp(val, "relative") == 0) st->position = AW_POS_RELATIVE;
+            else if (strcasecmp(val, "absolute") == 0) st->position = AW_POS_ABSOLUTE;
+            else if (strcasecmp(val, "fixed") == 0 || strcasecmp(val, "sticky") == 0) st->position = AW_POS_FIXED;
+            else st->position = AW_POS_STATIC;
+        } else if (strcasecmp(prop, "top") == 0) {
+            if (aw_parse_length(val, cur_px, vw, vh, &st->pos_top, NULL, NULL)) new_bits |= AW_CSS_SET_POS_TOP;
+        } else if (strcasecmp(prop, "right") == 0) {
+            if (aw_parse_length(val, cur_px, vw, vh, &st->pos_right, NULL, NULL)) new_bits |= AW_CSS_SET_POS_RIGHT;
+        } else if (strcasecmp(prop, "bottom") == 0) {
+            if (aw_parse_length(val, cur_px, vw, vh, &st->pos_bottom, NULL, NULL)) new_bits |= AW_CSS_SET_POS_BOTTOM;
+        } else if (strcasecmp(prop, "left") == 0) {
+            if (aw_parse_length(val, cur_px, vw, vh, &st->pos_left, NULL, NULL)) new_bits |= AW_CSS_SET_POS_LEFT;
+        } else if (strcasecmp(prop, "inset") == 0) {
+            int16_t t = 0, r = 0, b = 0, l = 0;
+            aw_parse_box_quad(val, cur_px, vw, vh, &t, &r, &b, &l, NULL, false);
+            st->pos_top = t; st->pos_right = r; st->pos_bottom = b; st->pos_left = l;
+            new_bits |= AW_CSS_SET_POS_TOP | AW_CSS_SET_POS_RIGHT | AW_CSS_SET_POS_BOTTOM | AW_CSS_SET_POS_LEFT;
+        } else if (strcasecmp(prop, "z-index") == 0) {
+            if (strcasecmp(val, "auto") != 0) {
+                int z = atoi(val);
+                if (z < -100) z = -100;
+                if (z > 1000) z = 1000;
+                st->z_index = (int16_t)z;
+                new_bits |= AW_CSS_SET_ZINDEX;
             }
         } else if (strcasecmp(prop, "font-size") == 0) {
-            if (strcasecmp(val, "small") == 0) { st->font_px = 12; st->set_mask |= AW_CSS_SET_FONT_PX; }
-            else if (strcasecmp(val, "x-small") == 0) { st->font_px = 11; st->set_mask |= AW_CSS_SET_FONT_PX; }
-            else if (strcasecmp(val, "medium") == 0) { st->font_px = 14; st->set_mask |= AW_CSS_SET_FONT_PX; }
-            else if (strcasecmp(val, "large") == 0) { st->font_px = 18; st->set_mask |= AW_CSS_SET_FONT_PX; }
-            else if (strcasecmp(val, "x-large") == 0) { st->font_px = 22; st->set_mask |= AW_CSS_SET_FONT_PX; }
+            if (strcasecmp(val, "xx-small") == 0)     { st->font_px = 10; new_bits |= AW_CSS_SET_FONT_PX; }
+            else if (strcasecmp(val, "x-small") == 0) { st->font_px = 11; new_bits |= AW_CSS_SET_FONT_PX; }
+            else if (strcasecmp(val, "small") == 0)   { st->font_px = 12; new_bits |= AW_CSS_SET_FONT_PX; }
+            else if (strcasecmp(val, "medium") == 0)  { st->font_px = 14; new_bits |= AW_CSS_SET_FONT_PX; }
+            else if (strcasecmp(val, "large") == 0)   { st->font_px = 18; new_bits |= AW_CSS_SET_FONT_PX; }
+            else if (strcasecmp(val, "x-large") == 0) { st->font_px = 22; new_bits |= AW_CSS_SET_FONT_PX; }
+            else if (strcasecmp(val, "xx-large") == 0){ st->font_px = 28; new_bits |= AW_CSS_SET_FONT_PX; }
             else {
                 int16_t px = 0; uint8_t pct = 0;
                 if (aw_parse_length(val, cur_px, vw, vh, &px, &pct, NULL)) {
                     int fpx = pct ? (cur_px * pct / 100) : px;
                     if (fpx < 10) fpx = 10;
-                    if (fpx > 36) fpx = 36;
+                    if (fpx > 40) fpx = 40;
                     st->font_px = (uint16_t)fpx;
-                    st->set_mask |= AW_CSS_SET_FONT_PX;
+                    new_bits |= AW_CSS_SET_FONT_PX;
                 }
             }
         } else if (strcasecmp(prop, "line-height") == 0) {
@@ -842,70 +1205,90 @@ static void aw_parse_decls(aw_tab_t *tab, const char *decls, size_t len,
                 if (*ep == 0) lh = (int)(v * cur_px + 0.5);
                 else if (*ep == '%') lh = (int)(v * cur_px / 100.0 + 0.5);
                 else { int16_t px = 0; aw_parse_length(val, cur_px, vw, vh, &px, NULL, NULL); lh = px; }
-                if (lh >= 10 && lh <= 72) { st->line_height_px = (uint16_t)lh; st->set_mask |= AW_CSS_SET_LINE_H; }
+                if (lh >= 10 && lh <= 72) { st->line_height_px = (uint16_t)lh; new_bits |= AW_CSS_SET_LINE_H; }
+            }
+        } else if (strcasecmp(prop, "letter-spacing") == 0) {
+            int16_t px = 0;
+            if (aw_parse_length(val, cur_px, vw, vh, &px, NULL, NULL)) {
+                if (px < -4) px = -4;
+                if (px > 12) px = 12;
+                st->letter_spacing = (int8_t)px;
+                new_bits |= AW_CSS_SET_LETTER_SP;
+            }
+        } else if (strcasecmp(prop, "text-indent") == 0) {
+            int16_t px = 0;
+            if (aw_parse_length(val, cur_px, vw, vh, &px, NULL, NULL)) {
+                if (px < -100) px = -100;
+                if (px > 200) px = 200;
+                st->text_indent = px;
+                new_bits |= AW_CSS_SET_TEXT_INDENT;
             }
         } else if (strcasecmp(prop, "font-weight") == 0) {
-            st->set_mask |= AW_CSS_SET_FONT_BOLD;
+            new_bits |= AW_CSS_SET_FONT_BOLD;
             if (strcasestr(val, "bold") || atoi(val) >= 600) st->font_flags |= AW_FONT_BOLD;
             else st->font_flags &= (uint16_t)~AW_FONT_BOLD;
         } else if (strcasecmp(prop, "font-style") == 0) {
-            st->set_mask |= AW_CSS_SET_FONT_ITALIC;
+            new_bits |= AW_CSS_SET_FONT_ITALIC;
             if (strcasestr(val, "italic") || strcasestr(val, "oblique")) st->font_flags |= AW_FONT_ITALIC;
             else st->font_flags &= (uint16_t)~AW_FONT_ITALIC;
         } else if (strcasecmp(prop, "font-family") == 0) {
-            if (strcasestr(val, "mono") || strcasestr(val, "courier") || strcasestr(val, "consolas")) {
-                st->font_flags |= AW_FONT_MONO; st->set_mask |= AW_CSS_SET_FONT_MONO;
+            if (strcasestr(val, "mono") || strcasestr(val, "courier") || strcasestr(val, "consolas") || strcasestr(val, "fira code")) {
+                st->font_flags |= AW_FONT_MONO; st->font_flags &= (uint16_t)~AW_FONT_SERIF;
+                new_bits |= AW_CSS_SET_FONT_MONO | AW_CSS_SET_FONT_SERIF;
             } else if (strcasestr(val, "serif") && !strcasestr(val, "sans-serif")) {
-                st->font_flags |= AW_FONT_SERIF; st->set_mask |= AW_CSS_SET_FONT_SERIF;
+                st->font_flags |= AW_FONT_SERIF; st->font_flags &= (uint16_t)~AW_FONT_MONO;
+                new_bits |= AW_CSS_SET_FONT_MONO | AW_CSS_SET_FONT_SERIF;
             } else {
                 st->font_flags &= (uint16_t)~(AW_FONT_MONO | AW_FONT_SERIF);
-                st->set_mask |= AW_CSS_SET_FONT_MONO | AW_CSS_SET_FONT_SERIF;
+                new_bits |= AW_CSS_SET_FONT_MONO | AW_CSS_SET_FONT_SERIF;
             }
         } else if (strcasecmp(prop, "font") == 0) {
-            if (strcasestr(val, "bold")) { st->font_flags |= AW_FONT_BOLD; st->set_mask |= AW_CSS_SET_FONT_BOLD; }
-            if (strcasestr(val, "italic")) { st->font_flags |= AW_FONT_ITALIC; st->set_mask |= AW_CSS_SET_FONT_ITALIC; }
+            if (strcasestr(val, "bold")) { st->font_flags |= AW_FONT_BOLD; new_bits |= AW_CSS_SET_FONT_BOLD; }
+            if (strcasestr(val, "italic")) { st->font_flags |= AW_FONT_ITALIC; new_bits |= AW_CSS_SET_FONT_ITALIC; }
             if (strcasestr(val, "mono") || strcasestr(val, "courier")) {
-                st->font_flags |= AW_FONT_MONO; st->set_mask |= AW_CSS_SET_FONT_MONO;
+                st->font_flags |= AW_FONT_MONO; new_bits |= AW_CSS_SET_FONT_MONO;
             }
             const char *q = val;
             while (*q) {
                 if (isdigit((unsigned char)*q)) {
                     char *ep = NULL;
-                    double f = strtod(q, &ep);
+                    (void)strtod(q, &ep);
                     if (strncasecmp(ep, "px", 2) == 0 || strncasecmp(ep, "pt", 2) == 0 ||
                         strncasecmp(ep, "em", 2) == 0 || strncasecmp(ep, "rem", 3) == 0) {
                         int16_t px = 0;
-                        if (aw_parse_length(q, cur_px, vw, vh, &px, NULL, NULL) && px >= 10 && px <= 36) {
-                            st->font_px = (uint16_t)px; st->set_mask |= AW_CSS_SET_FONT_PX;
+                        if (aw_parse_length(q, cur_px, vw, vh, &px, NULL, NULL) && px >= 10 && px <= 40) {
+                            st->font_px = (uint16_t)px; new_bits |= AW_CSS_SET_FONT_PX;
                         }
-                        (void)f;
                         break;
                     }
                     q = ep;
                 } else q++;
             }
         } else if (strcasecmp(prop, "text-decoration") == 0 || strcasecmp(prop, "text-decoration-line") == 0) {
-            st->set_mask |= AW_CSS_SET_TEXT_DEC;
-            st->font_flags &= (uint16_t)~(AW_FONT_UNDERLINE | AW_FONT_STRIKE | AW_FONT_NO_UNDERLINE);
+            new_bits |= AW_CSS_SET_TEXT_DEC;
+            st->font_flags &= (uint16_t)~(AW_FONT_UNDERLINE | AW_FONT_STRIKE | AW_FONT_NO_UNDERLINE | AW_FONT_OVERLINE);
             if (strcasestr(val, "none")) st->font_flags |= AW_FONT_NO_UNDERLINE;
             if (strcasestr(val, "underline")) st->font_flags |= AW_FONT_UNDERLINE;
             if (strcasestr(val, "line-through")) st->font_flags |= AW_FONT_STRIKE;
+            if (strcasestr(val, "overline")) st->font_flags |= AW_FONT_OVERLINE;
         } else if (strcasecmp(prop, "text-transform") == 0) {
-            st->set_mask |= AW_CSS_SET_TEXT_XFORM;
+            new_bits |= AW_CSS_SET_TEXT_XFORM;
+            st->font_flags &= (uint16_t)~(AW_FONT_UPPERCASE | AW_FONT_LOWERCASE | AW_FONT_CAPITALIZE);
             if (strcasestr(val, "uppercase")) st->font_flags |= AW_FONT_UPPERCASE;
-            else st->font_flags &= (uint16_t)~AW_FONT_UPPERCASE;
+            else if (strcasestr(val, "lowercase")) st->font_flags |= AW_FONT_LOWERCASE;
+            else if (strcasestr(val, "capitalize")) st->font_flags |= AW_FONT_CAPITALIZE;
         } else if (strcasecmp(prop, "white-space") == 0) {
-            st->set_mask |= AW_CSS_SET_WHITE_SPACE;
+            new_bits |= AW_CSS_SET_WHITE_SPACE;
             st->font_flags &= (uint16_t)~(AW_FONT_NOWRAP | AW_FONT_PRE);
             if (strcasestr(val, "nowrap")) st->font_flags |= AW_FONT_NOWRAP;
             else if (strcasestr(val, "pre")) st->font_flags |= AW_FONT_PRE;
         } else if (strcasecmp(prop, "text-align") == 0) {
-            st->set_mask |= AW_CSS_SET_ALIGN;
+            new_bits |= AW_CSS_SET_ALIGN;
             if (strcasecmp(val, "center") == 0) st->align = 1;
             else if (strcasecmp(val, "right") == 0 || strcasecmp(val, "end") == 0) st->align = 2;
             else st->align = 0;
         } else if (strcasecmp(prop, "display") == 0) {
-            st->set_mask |= AW_CSS_SET_DISPLAY;
+            new_bits |= AW_CSS_SET_DISPLAY;
             if (strcasecmp(val, "none") == 0) st->display = AW_DISP_NONE;
             else if (strcasecmp(val, "inline-flex") == 0) st->display = AW_DISP_INLINE_FLEX;
             else if (strcasecmp(val, "flex") == 0) st->display = AW_DISP_FLEX;
@@ -918,133 +1301,235 @@ static void aw_parse_decls(aw_tab_t *tab, const char *decls, size_t len,
             else if (strcasecmp(val, "list-item") == 0) st->display = AW_DISP_LIST_ITEM;
             else st->display = AW_DISP_BLOCK;
         } else if (strcasecmp(prop, "visibility") == 0) {
-            st->set_mask |= AW_CSS_SET_VISIBILITY;
+            new_bits |= AW_CSS_SET_VISIBILITY;
             st->visibility_hidden = (strcasecmp(val, "hidden") == 0 || strcasecmp(val, "collapse") == 0) ? 1U : 0U;
         } else if (strcasecmp(prop, "opacity") == 0) {
             double op = strtod(val, NULL);
             if (op < 0.0) op = 0.0;
             if (op > 1.0) op = 1.0;
             st->opacity = (uint8_t)(op * 255.0 + 0.5);
-            st->set_mask |= AW_CSS_SET_OPACITY;
+            new_bits |= AW_CSS_SET_OPACITY;
         } else if (strcasecmp(prop, "float") == 0) {
-            st->set_mask |= AW_CSS_SET_FLOAT;
+            new_bits |= AW_CSS_SET_FLOAT;
             if (strcasecmp(val, "left") == 0) st->float_mode = AW_FLOAT_LEFT;
             else if (strcasecmp(val, "right") == 0) st->float_mode = AW_FLOAT_RIGHT;
             else st->float_mode = AW_FLOAT_NONE;
         } else if (strcasecmp(prop, "clear") == 0) {
-            st->set_mask |= AW_CSS_SET_CLEAR;
+            new_bits |= AW_CSS_SET_CLEAR;
             if (strcasecmp(val, "both") == 0) st->clear_mode = AW_CLEAR_BOTH;
             else if (strcasecmp(val, "left") == 0) st->clear_mode = AW_CLEAR_LEFT;
             else if (strcasecmp(val, "right") == 0) st->clear_mode = AW_CLEAR_RIGHT;
             else st->clear_mode = AW_CLEAR_NONE;
         } else if (strcasecmp(prop, "list-style") == 0 || strcasecmp(prop, "list-style-type") == 0) {
-            st->set_mask |= AW_CSS_SET_LIST_STYLE;
-            st->list_style_none = strcasestr(val, "none") ? 1U : 0U;
+            new_bits |= AW_CSS_SET_LIST_STYLE;
+            if (strcasestr(val, "none")) { st->list_style_none = 1; st->list_style_type = AW_LIST_NONE; }
+            else if (strcasestr(val, "decimal")) { st->list_style_none = 0; st->list_style_type = AW_LIST_DECIMAL; }
+            else if (strcasestr(val, "lower-alpha") || strcasestr(val, "lower-latin")) { st->list_style_none = 0; st->list_style_type = AW_LIST_LOWER_ALPHA; }
+            else if (strcasestr(val, "upper-alpha") || strcasestr(val, "upper-latin")) { st->list_style_none = 0; st->list_style_type = AW_LIST_UPPER_ALPHA; }
+            else if (strcasestr(val, "square")) { st->list_style_none = 0; st->list_style_type = AW_LIST_SQUARE; }
+            else if (strcasestr(val, "circle")) { st->list_style_none = 0; st->list_style_type = AW_LIST_CIRCLE; }
+            else { st->list_style_none = 0; st->list_style_type = AW_LIST_DISC; }
         } else if (strcasecmp(prop, "margin") == 0) {
             aw_parse_box_quad(val, cur_px, vw, vh, &st->mar_top, &st->mar_right,
                               &st->mar_bottom, &st->mar_left, &st->mar_auto_mask, true);
-            st->set_mask |= AW_CSS_SET_MAR_T | AW_CSS_SET_MAR_R | AW_CSS_SET_MAR_B | AW_CSS_SET_MAR_L | AW_CSS_SET_MAR_AUTO;
+            new_bits |= AW_CSS_SET_MAR_T | AW_CSS_SET_MAR_R | AW_CSS_SET_MAR_B | AW_CSS_SET_MAR_L | AW_CSS_SET_MAR_AUTO;
+        } else if (strcasecmp(prop, "margin-inline") == 0) {
+            char toks[2][64]; int n = aw_split_ws_tokens(val, toks, 2);
+            if (n >= 1) {
+                bool al = false, ar = false;
+                aw_parse_length(toks[0], cur_px, vw, vh, &st->mar_left, NULL, &al);
+                aw_parse_length(n >= 2 ? toks[1] : toks[0], cur_px, vw, vh, &st->mar_right, NULL, &ar);
+                st->mar_auto_mask = (uint8_t)((al ? AW_MAR_AUTO_LEFT : 0) | (ar ? AW_MAR_AUTO_RIGHT : 0));
+                new_bits |= AW_CSS_SET_MAR_L | AW_CSS_SET_MAR_R | AW_CSS_SET_MAR_AUTO;
+            }
+        } else if (strcasecmp(prop, "margin-block") == 0) {
+            char toks[2][64]; int n = aw_split_ws_tokens(val, toks, 2);
+            if (n >= 1) {
+                aw_parse_length(toks[0], cur_px, vw, vh, &st->mar_top, NULL, NULL);
+                aw_parse_length(n >= 2 ? toks[1] : toks[0], cur_px, vw, vh, &st->mar_bottom, NULL, NULL);
+                new_bits |= AW_CSS_SET_MAR_T | AW_CSS_SET_MAR_B;
+            }
         } else if (strcasecmp(prop, "margin-top") == 0) {
             aw_parse_length(val, cur_px, vw, vh, &st->mar_top, NULL, NULL);
-            st->set_mask |= AW_CSS_SET_MAR_T;
+            new_bits |= AW_CSS_SET_MAR_T;
         } else if (strcasecmp(prop, "margin-bottom") == 0) {
             aw_parse_length(val, cur_px, vw, vh, &st->mar_bottom, NULL, NULL);
-            st->set_mask |= AW_CSS_SET_MAR_B;
+            new_bits |= AW_CSS_SET_MAR_B;
         } else if (strcasecmp(prop, "margin-left") == 0) {
             bool is_auto = false;
             aw_parse_length(val, cur_px, vw, vh, &st->mar_left, NULL, &is_auto);
             if (is_auto) st->mar_auto_mask |= AW_MAR_AUTO_LEFT;
             else st->mar_auto_mask &= (uint8_t)~AW_MAR_AUTO_LEFT;
-            st->set_mask |= AW_CSS_SET_MAR_L | AW_CSS_SET_MAR_AUTO;
+            new_bits |= AW_CSS_SET_MAR_L | AW_CSS_SET_MAR_AUTO;
         } else if (strcasecmp(prop, "margin-right") == 0) {
             bool is_auto = false;
             aw_parse_length(val, cur_px, vw, vh, &st->mar_right, NULL, &is_auto);
             if (is_auto) st->mar_auto_mask |= AW_MAR_AUTO_RIGHT;
             else st->mar_auto_mask &= (uint8_t)~AW_MAR_AUTO_RIGHT;
-            st->set_mask |= AW_CSS_SET_MAR_R | AW_CSS_SET_MAR_AUTO;
+            new_bits |= AW_CSS_SET_MAR_R | AW_CSS_SET_MAR_AUTO;
         } else if (strcasecmp(prop, "padding") == 0) {
             aw_parse_box_quad(val, cur_px, vw, vh, &st->pad_top, &st->pad_right,
                               &st->pad_bottom, &st->pad_left, NULL, false);
-            st->set_mask |= AW_CSS_SET_PAD_T | AW_CSS_SET_PAD_R | AW_CSS_SET_PAD_B | AW_CSS_SET_PAD_L;
+            new_bits |= AW_CSS_SET_PAD_T | AW_CSS_SET_PAD_R | AW_CSS_SET_PAD_B | AW_CSS_SET_PAD_L;
+        } else if (strcasecmp(prop, "padding-inline") == 0) {
+            char toks[2][64]; int n = aw_split_ws_tokens(val, toks, 2);
+            if (n >= 1) {
+                aw_parse_length(toks[0], cur_px, vw, vh, &st->pad_left, NULL, NULL);
+                aw_parse_length(n >= 2 ? toks[1] : toks[0], cur_px, vw, vh, &st->pad_right, NULL, NULL);
+                new_bits |= AW_CSS_SET_PAD_L | AW_CSS_SET_PAD_R;
+            }
+        } else if (strcasecmp(prop, "padding-block") == 0) {
+            char toks[2][64]; int n = aw_split_ws_tokens(val, toks, 2);
+            if (n >= 1) {
+                aw_parse_length(toks[0], cur_px, vw, vh, &st->pad_top, NULL, NULL);
+                aw_parse_length(n >= 2 ? toks[1] : toks[0], cur_px, vw, vh, &st->pad_bottom, NULL, NULL);
+                new_bits |= AW_CSS_SET_PAD_T | AW_CSS_SET_PAD_B;
+            }
         } else if (strcasecmp(prop, "padding-top") == 0) {
             aw_parse_length(val, cur_px, vw, vh, &st->pad_top, NULL, NULL);
-            st->set_mask |= AW_CSS_SET_PAD_T;
+            new_bits |= AW_CSS_SET_PAD_T;
         } else if (strcasecmp(prop, "padding-bottom") == 0) {
             aw_parse_length(val, cur_px, vw, vh, &st->pad_bottom, NULL, NULL);
-            st->set_mask |= AW_CSS_SET_PAD_B;
+            new_bits |= AW_CSS_SET_PAD_B;
         } else if (strcasecmp(prop, "padding-left") == 0) {
             aw_parse_length(val, cur_px, vw, vh, &st->pad_left, NULL, NULL);
-            st->set_mask |= AW_CSS_SET_PAD_L;
+            new_bits |= AW_CSS_SET_PAD_L;
         } else if (strcasecmp(prop, "padding-right") == 0) {
             aw_parse_length(val, cur_px, vw, vh, &st->pad_right, NULL, NULL);
-            st->set_mask |= AW_CSS_SET_PAD_R;
+            new_bits |= AW_CSS_SET_PAD_R;
         } else if (strcasecmp(prop, "width") == 0) {
             bool is_auto = false; int16_t px = 0; uint8_t pct = 0;
             if (aw_parse_length(val, cur_px, vw, vh, &px, &pct, &is_auto) && !is_auto) {
                 st->width_px = pct ? 0 : px;
                 st->width_pct = pct;
-                st->set_mask |= AW_CSS_SET_WIDTH;
+                new_bits |= AW_CSS_SET_WIDTH;
             }
         } else if (strcasecmp(prop, "max-width") == 0) {
             bool is_auto = false; int16_t px = 0; uint8_t pct = 0;
             if (aw_parse_length(val, cur_px, vw, vh, &px, &pct, &is_auto) && !is_auto) {
                 st->max_width_px = pct ? 0 : px;
                 st->max_width_pct = pct;
-                st->set_mask |= AW_CSS_SET_MAX_WIDTH;
+                new_bits |= AW_CSS_SET_MAX_WIDTH;
             }
         } else if (strcasecmp(prop, "min-width") == 0) {
             int16_t px = 0;
             if (aw_parse_length(val, cur_px, vw, vh, &px, NULL, NULL)) {
-                st->min_width_px = px; st->set_mask |= AW_CSS_SET_MIN_WIDTH;
+                st->min_width_px = px; new_bits |= AW_CSS_SET_MIN_WIDTH;
             }
         } else if (strcasecmp(prop, "height") == 0) {
             bool is_auto = false; int16_t px = 0; uint8_t pct = 0;
             if (aw_parse_length(val, cur_px, vw, vh, &px, &pct, &is_auto) && !is_auto && !pct && px > 0) {
-                st->height_px = px; st->set_mask |= AW_CSS_SET_HEIGHT;
+                st->height_px = px; new_bits |= AW_CSS_SET_HEIGHT;
+            }
+        } else if (strcasecmp(prop, "min-height") == 0) {
+            int16_t px = 0; uint8_t pct = 0;
+            if (aw_parse_length(val, cur_px, vw, vh, &px, &pct, NULL) && !pct && px > 0) {
+                st->min_height_px = px; new_bits |= AW_CSS_SET_MIN_HEIGHT;
             }
         } else if (strcasecmp(prop, "flex-direction") == 0) {
-            st->set_mask |= AW_CSS_SET_FLEX_DIR;
+            new_bits |= AW_CSS_SET_FLEX_DIR;
             st->flex_dir = strcasestr(val, "column") ? 1U : 0U;
         } else if (strcasecmp(prop, "flex-wrap") == 0) {
-            st->set_mask |= AW_CSS_SET_FLEX_WRAP;
+            new_bits |= AW_CSS_SET_FLEX_WRAP;
             st->flex_wrap = (strcasestr(val, "wrap") && !strcasestr(val, "nowrap")) ? 1U : 0U;
-        } else if (strcasecmp(prop, "justify-content") == 0) {
-            st->set_mask |= AW_CSS_SET_JUSTIFY;
+        } else if (strcasecmp(prop, "flex-flow") == 0) {
+            new_bits |= AW_CSS_SET_FLEX_DIR | AW_CSS_SET_FLEX_WRAP;
+            st->flex_dir = strcasestr(val, "column") ? 1U : 0U;
+            st->flex_wrap = (strcasestr(val, "wrap") && !strcasestr(val, "nowrap")) ? 1U : 0U;
+        } else if (strcasecmp(prop, "justify-content") == 0 || strcasecmp(prop, "place-content") == 0) {
+            new_bits |= AW_CSS_SET_JUSTIFY;
             if (strcasestr(val, "space-between")) st->justify = AW_JUSTIFY_BETWEEN;
-            else if (strcasestr(val, "space-around") || strcasestr(val, "space-evenly")) st->justify = AW_JUSTIFY_AROUND;
+            else if (strcasestr(val, "space-evenly")) st->justify = AW_JUSTIFY_EVENLY;
+            else if (strcasestr(val, "space-around")) st->justify = AW_JUSTIFY_AROUND;
             else if (strcasestr(val, "center")) st->justify = AW_JUSTIFY_CENTER;
             else if (strcasestr(val, "end") || strcasestr(val, "right")) st->justify = AW_JUSTIFY_END;
             else st->justify = AW_JUSTIFY_START;
-        } else if (strcasecmp(prop, "align-items") == 0) {
-            st->set_mask |= AW_CSS_SET_ALIGN_ITEMS;
+        } else if (strcasecmp(prop, "align-items") == 0 || strcasecmp(prop, "place-items") == 0) {
+            new_bits |= AW_CSS_SET_ALIGN_ITEMS;
             if (strcasestr(val, "center")) st->align_items = AW_ALIGN_CENTER;
             else if (strcasestr(val, "end")) st->align_items = AW_ALIGN_END;
             else if (strcasestr(val, "start") || strcasestr(val, "baseline")) st->align_items = AW_ALIGN_START;
             else st->align_items = AW_ALIGN_STRETCH;
+        } else if (strcasecmp(prop, "align-self") == 0) {
+            new_bits |= AW_CSS_SET_ALIGN_SELF;
+            if (strcasestr(val, "center")) st->align_self = 2;
+            else if (strcasestr(val, "end")) st->align_self = 3;
+            else if (strcasestr(val, "start")) st->align_self = 1;
+            else if (strcasestr(val, "stretch")) st->align_self = 4;
+            else st->align_self = 0;
         } else if (strcasecmp(prop, "flex-grow") == 0) {
             int g = atoi(val);
             st->flex_grow = (uint8_t)(g < 0 ? 0 : (g > 16 ? 16 : g));
-            st->set_mask |= AW_CSS_SET_FLEX_GROW;
+            new_bits |= AW_CSS_SET_FLEX_GROW;
+        } else if (strcasecmp(prop, "flex-basis") == 0) {
+            bool is_auto = false; int16_t px = 0; uint8_t pct = 0;
+            if (aw_parse_length(val, cur_px, vw, vh, &px, &pct, &is_auto) && !is_auto) {
+                st->flex_basis_px = pct ? 0 : px;
+                st->flex_basis_pct = pct;
+                new_bits |= AW_CSS_SET_FLEX_BASIS;
+            }
         } else if (strcasecmp(prop, "flex") == 0) {
-            int g = atoi(val);
-            if (g >= 0 && g <= 16) { st->flex_grow = (uint8_t)g; st->set_mask |= AW_CSS_SET_FLEX_GROW; }
-        } else if (strcasecmp(prop, "gap") == 0 || strcasecmp(prop, "column-gap") == 0 || strcasecmp(prop, "grid-gap") == 0) {
+            char toks[3][64]; int n = aw_split_ws_tokens(val, toks, 3);
+            if (n >= 1 && strcasecmp(toks[0], "none") == 0) {
+                st->flex_grow = 0; new_bits |= AW_CSS_SET_FLEX_GROW;
+            } else if (n >= 1 && strcasecmp(toks[0], "auto") == 0) {
+                st->flex_grow = 1; new_bits |= AW_CSS_SET_FLEX_GROW;
+            } else if (n >= 1) {
+                int g = atoi(toks[0]);
+                if (g >= 0 && g <= 16) { st->flex_grow = (uint8_t)g; new_bits |= AW_CSS_SET_FLEX_GROW; }
+                if (n >= 3) {
+                    bool is_auto = false; int16_t px = 0; uint8_t pct = 0;
+                    if (aw_parse_length(toks[2], cur_px, vw, vh, &px, &pct, &is_auto) && !is_auto) {
+                        st->flex_basis_px = pct ? 0 : px;
+                        st->flex_basis_pct = pct;
+                        new_bits |= AW_CSS_SET_FLEX_BASIS;
+                    }
+                }
+            }
+        } else if (strcasecmp(prop, "gap") == 0 || strcasecmp(prop, "grid-gap") == 0) {
+            char toks[2][64]; int n = aw_split_ws_tokens(val, toks, 2);
+            int16_t g1 = 0, g2 = 0;
+            if (n >= 1 && aw_parse_length(toks[0], cur_px, vw, vh, &g1, NULL, NULL)) {
+                if (g1 < 0) g1 = 0;
+                if (g1 > 64) g1 = 64;
+                st->row_gap_px = g1;
+                if (n >= 2 && aw_parse_length(toks[1], cur_px, vw, vh, &g2, NULL, NULL)) {
+                    if (g2 < 0) g2 = 0;
+                    if (g2 > 64) g2 = 64;
+                    st->gap_px = g2;
+                } else {
+                    st->gap_px = g1;
+                }
+                new_bits |= AW_CSS_SET_GAP | AW_CSS_SET_ROW_GAP;
+            }
+        } else if (strcasecmp(prop, "column-gap") == 0 || strcasecmp(prop, "grid-column-gap") == 0) {
             int16_t px = 0;
             if (aw_parse_length(val, cur_px, vw, vh, &px, NULL, NULL)) {
                 if (px < 0) px = 0;
                 if (px > 64) px = 64;
-                st->gap_px = px; st->set_mask |= AW_CSS_SET_GAP;
+                st->gap_px = px; new_bits |= AW_CSS_SET_GAP;
+            }
+        } else if (strcasecmp(prop, "row-gap") == 0 || strcasecmp(prop, "grid-row-gap") == 0) {
+            int16_t px = 0;
+            if (aw_parse_length(val, cur_px, vw, vh, &px, NULL, NULL)) {
+                if (px < 0) px = 0;
+                if (px > 64) px = 64;
+                st->row_gap_px = px; new_bits |= AW_CSS_SET_ROW_GAP;
             }
         } else if (strcasecmp(prop, "grid-template-columns") == 0) {
-            const char *rep = strcasestr(val, "repeat(");
-            int cols = 0;
-            if (rep) {
-                cols = atoi(rep + 7);
-            } else {
-                char toks[12][64];
-                cols = aw_split_ws_tokens(val, toks, 12);
+            aw_parse_grid_cols(val, st, cur_px, vw, vh);
+            if (st->set_mask & AW_CSS_SET_GRID_COLS) new_bits |= AW_CSS_SET_GRID_COLS;
+        } else if (strcasecmp(prop, "grid-column") == 0) {
+            const char *sp = strcasestr(val, "span");
+            if (sp) {
+                int s = atoi(sp + 4);
+                if (s >= 1 && s <= 12) { st->grid_col_span = (uint8_t)s; new_bits |= AW_CSS_SET_GRID_SPAN; }
             }
-            if (cols >= 1 && cols <= 12) { st->grid_cols = (uint8_t)cols; st->set_mask |= AW_CSS_SET_GRID_COLS; }
+        }
+
+        if (new_bits) {
+            st->set_mask = prev_mask | new_bits;
+            if (is_imp) st->important_mask |= new_bits;
         }
     }
 }
@@ -1052,6 +1537,30 @@ static void aw_parse_decls(aw_tab_t *tab, const char *decls, size_t len,
 /* ==================== Selector Parser & Hash Index ==================== */
 static bool aw_is_ident_ch(unsigned char c) {
     return isalnum(c) || c == '-' || c == '_';
+}
+
+static bool aw_parse_nth(const char *s, size_t len, int8_t *out_a, int8_t *out_b) {
+    char buf[32];
+    size_t k = 0;
+    for (size_t i = 0; i < len && k + 1 < sizeof(buf); i++) {
+        if (!isspace((unsigned char)s[i])) buf[k++] = (char)tolower((unsigned char)s[i]);
+    }
+    buf[k] = 0;
+    if (!buf[0]) return false;
+    if (strcmp(buf, "odd") == 0)  { *out_a = 2; *out_b = 1; return true; }
+    if (strcmp(buf, "even") == 0) { *out_a = 2; *out_b = 0; return true; }
+    const char *np = strchr(buf, 'n');
+    if (!np) {
+        *out_a = 0;
+        *out_b = (int8_t)atoi(buf);
+        return true;
+    }
+    if (np == buf) *out_a = 1;
+    else if (np == buf + 1 && buf[0] == '+') *out_a = 1;
+    else if (np == buf + 1 && buf[0] == '-') *out_a = -1;
+    else *out_a = (int8_t)atoi(buf);
+    *out_b = np[1] ? (int8_t)atoi(np + 1) : 0;
+    return true;
 }
 
 static bool aw_parse_simple_selector(aw_tab_t *tab, const char *s, size_t len,
@@ -1098,12 +1607,28 @@ static bool aw_parse_simple_selector(aw_tab_t *tab, const char *s, size_t len,
             const char *an = p;
             size_t al = eq ? (size_t)(eq - p) : (size_t)(rb - p);
             aw_trim_slice(&an, &al);
-            if (al > 0 && (an[al - 1] == '^' || an[al - 1] == '$' || an[al - 1] == '*' || an[al - 1] == '~')) al--;
+            uint8_t op = eq ? AW_ATTROP_EQ : AW_ATTROP_EXISTS;
+            if (eq && al > 0) {
+                char oc = an[al - 1];
+                if (oc == '~') { op = AW_ATTROP_WORD; al--; }
+                else if (oc == '^') { op = AW_ATTROP_PREFIX; al--; }
+                else if (oc == '$') { op = AW_ATTROP_SUFFIX; al--; }
+                else if (oc == '*') { op = AW_ATTROP_SUBSTR; al--; }
+                else if (oc == '|') { op = AW_ATTROP_DASH; al--; }
+            }
+            aw_trim_slice(&an, &al);
+            part->attr_op = op;
             if (al > 0) part->attr_name = arena_alloc ? aw_arena_strdup_n(&tab->doc_arena, an, al) : strndup(an, al);
             if (eq) {
                 const char *av = eq + 1;
                 size_t avl = (size_t)(rb - av);
                 aw_trim_slice(&av, &avl);
+                if (avl >= 2 && (av[avl - 1] == 'i' || av[avl - 1] == 'I') &&
+                    (isspace((unsigned char)av[avl - 2]) || av[avl - 2] == '"' || av[avl - 2] == '\'')) {
+                    part->attr_ci = 1;
+                    avl--;
+                    aw_trim_slice(&av, &avl);
+                }
                 if (avl >= 2 && (av[0] == '"' || av[0] == '\'') && av[avl - 1] == av[0]) { av++; avl -= 2; }
                 if (avl > 0) part->attr_val = arena_alloc ? aw_arena_strdup_n(&tab->doc_arena, av, avl) : strndup(av, avl);
             }
@@ -1115,9 +1640,16 @@ static bool aw_parse_simple_selector(aw_tab_t *tab, const char *s, size_t len,
             const char *ps = p;
             while (p < end && aw_is_ident_ch((unsigned char)*p)) p++;
             size_t pl = (size_t)(p - ps);
+            const char *arg_s = NULL;
+            size_t arg_l = 0;
             if (p < end && *p == '(') {
-                int par = 1; p++;
-                while (p < end && par > 0) { if (*p == '(') par++; else if (*p == ')') par--; p++; }
+                int par = 1;
+                p++;
+                arg_s = p;
+                while (p < end && par > 0) { if (*p == '(') par++; else if (*p == ')') { par--; if (par == 0) break; } p++; }
+                arg_l = (size_t)(p - arg_s);
+                if (p < end && *p == ')') p++;
+                aw_trim_slice(&arg_s, &arg_l);
             }
             if (pl == 4 && strncasecmp(ps, "root", 4) == 0) {
                 part->pseudo = AW_PSEUDO_ROOT; clss++;
@@ -1125,10 +1657,54 @@ static bool aw_parse_simple_selector(aw_tab_t *tab, const char *s, size_t len,
                 part->pseudo = AW_PSEUDO_FIRST_CHILD; clss++;
             } else if (pl == 10 && strncasecmp(ps, "last-child", 10) == 0) {
                 part->pseudo = AW_PSEUDO_LAST_CHILD; clss++;
+            } else if (pl == 10 && strncasecmp(ps, "only-child", 10) == 0) {
+                part->pseudo = AW_PSEUDO_ONLY_CHILD; clss++;
+            } else if (pl == 5 && strncasecmp(ps, "empty", 5) == 0) {
+                part->pseudo = AW_PSEUDO_EMPTY; clss++;
+            } else if (pl == 9 && strncasecmp(ps, "nth-child", 9) == 0 && arg_s && arg_l > 0) {
+                if (aw_parse_nth(arg_s, arg_l, &part->nth_a, &part->nth_b)) {
+                    part->pseudo = AW_PSEUDO_NTH_CHILD; clss++;
+                } else return false;
+            } else if (pl == 14 && strncasecmp(ps, "nth-last-child", 14) == 0 && arg_s && arg_l > 0) {
+                if (aw_parse_nth(arg_s, arg_l, &part->nth_a, &part->nth_b)) {
+                    part->pseudo = AW_PSEUDO_NTH_LAST; clss++;
+                } else return false;
+            } else if (pl == 3 && strncasecmp(ps, "not", 3) == 0 && arg_s && arg_l > 0) {
+                if (arg_s[0] == '.' && arg_l > 1) {
+                    part->pseudo = AW_PSEUDO_NOT_CLS;
+                    part->not_val = arena_alloc ? aw_arena_strdup_n(&tab->doc_arena, arg_s + 1, arg_l - 1) : strndup(arg_s + 1, arg_l - 1);
+                    clss++;
+                } else if (arg_s[0] == '#' && arg_l > 1) {
+                    part->pseudo = AW_PSEUDO_NOT_ID;
+                    part->not_val = arena_alloc ? aw_arena_strdup_n(&tab->doc_arena, arg_s + 1, arg_l - 1) : strndup(arg_s + 1, arg_l - 1);
+                    ids++;
+                } else if (aw_is_ident_ch((unsigned char)arg_s[0])) {
+                    part->pseudo = AW_PSEUDO_NOT_TAG;
+                    part->not_val = arena_alloc ? aw_arena_strdup_n(&tab->doc_arena, arg_s, arg_l) : strndup(arg_s, arg_l);
+                    tags++;
+                } else {
+                    return false;
+                }
             } else if (pl == 4 && strncasecmp(ps, "link", 4) == 0) {
                 clss++;
+            } else if (pl == 2 && strncasecmp(ps, "is", 2) == 0 && arg_s && arg_l > 0) {
+                /* Simple :is(tag|.cls) fallback on first branch */
+                const char *cm = (const char *)memchr(arg_s, ',', arg_l);
+                size_t fl = cm ? (size_t)(cm - arg_s) : arg_l;
+                aw_trim_slice(&arg_s, &fl);
+                if (arg_s[0] == '.' && fl > 1 && !part->cls1) {
+                    part->cls1 = arena_alloc ? aw_arena_strdup_n(&tab->doc_arena, arg_s + 1, fl - 1) : strndup(arg_s + 1, fl - 1);
+                    part->cls1_hash = aw_hash_cs_n(arg_s + 1, fl - 1);
+                    clss++;
+                } else if (aw_is_ident_ch((unsigned char)arg_s[0]) && !part->tag) {
+                    part->tag = arena_alloc ? aw_arena_strdup_n(&tab->doc_arena, arg_s, fl) : strndup(arg_s, fl);
+                    part->tag_hash = aw_hash_ci_n(arg_s, fl);
+                    tags++;
+                } else return false;
+            } else if (pl == 5 && strncasecmp(ps, "where", 5) == 0) {
+                part->universal = 1; /* zero specificity */
             } else {
-                /* Reject :hover, :active, :focus, :visited, :checked, etc. */
+                /* Reject dynamic pseudo-classes (:hover, :active, :focus, :visited, :checked) */
                 return false;
             }
         } else if (aw_is_ident_ch((unsigned char)*p)) {
@@ -1174,8 +1750,6 @@ static bool aw_parse_selector_chain(aw_tab_t *tab, const char *sel, size_t len,
             p++;
         }
         if (p == st) {
-            /* Combinator with no preceding part (skip unsupported +/~) */
-            if (*p == '+' || *p == '~') return false;
             p++;
             continue;
         }
@@ -1185,12 +1759,12 @@ static bool aw_parse_selector_chain(aw_tab_t *tab, const char *sel, size_t len,
         while (p < end && isspace((unsigned char)*p)) p++;
         uint8_t comb = AW_COMB_DESCENDANT;
         if (p < end && *p == '>') { comb = AW_COMB_CHILD; p++; }
-        else if (p < end && (*p == '+' || *p == '~')) return false;
+        else if (p < end && *p == '+') { comb = AW_COMB_ADJ_SIBLING; p++; }
+        else if (p < end && *p == '~') { comb = AW_COMB_GEN_SIBLING; p++; }
         out->parts[count].combinator = comb;
         count++;
     }
     if (count == 0) return false;
-    /* If there were trailing selector parts beyond AW_SEL_MAX_PARTS, keep rightmost tail */
     if (p < end) return false;
     out->part_count = (uint8_t)count;
     out->specificity = spec;
@@ -1205,6 +1779,7 @@ static void aw_free_temp_rule(aw_css_rule_t *r) {
         free((void *)r->parts[i].cls2);
         free((void *)r->parts[i].attr_name);
         free((void *)r->parts[i].attr_val);
+        free((void *)r->parts[i].not_val);
     }
 }
 
@@ -1231,6 +1806,7 @@ static void aw_index_rule(aw_tab_t *tab, int rule_idx) {
 
 /* ==================== @media Evaluator & Stylesheet Parser ==================== */
 static bool aw_eval_single_media_query(const char *q, size_t len, int viewport_w) {
+    int viewport_h = 500;
     char buf[256];
     size_t k = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
     memcpy(buf, q, k); buf[k] = 0;
@@ -1252,13 +1828,18 @@ static bool aw_eval_single_media_query(const char *q, size_t len, int viewport_w
         else if (strcasestr(p, "light")) res = true;
     }
     if (res && strcasestr(p, "prefers-contrast") && strcasestr(p, "more")) res = false;
+    if (res && strcasestr(p, "prefers-reduced-motion") && strcasestr(p, "reduce")) res = false;
+    if (res && strcasestr(p, "orientation")) {
+        if (strcasestr(p, "portrait") && viewport_w >= viewport_h) res = false;
+        if (strcasestr(p, "landscape") && viewport_w < viewport_h) res = false;
+    }
 
     const char *mw = strcasestr(p, "max-width");
     if (res && mw) {
         const char *col = strchr(mw, ':');
         if (col) {
             int16_t px = 0;
-            if (aw_parse_length(col + 1, 14, viewport_w, 500, &px, NULL, NULL) && px > 0) {
+            if (aw_parse_length(col + 1, 14, viewport_w, viewport_h, &px, NULL, NULL) && px > 0) {
                 if (viewport_w > px) res = false;
             }
         }
@@ -1268,8 +1849,28 @@ static bool aw_eval_single_media_query(const char *q, size_t len, int viewport_w
         const char *col = strchr(mnw, ':');
         if (col) {
             int16_t px = 0;
-            if (aw_parse_length(col + 1, 14, viewport_w, 500, &px, NULL, NULL) && px > 0) {
+            if (aw_parse_length(col + 1, 14, viewport_w, viewport_h, &px, NULL, NULL) && px > 0) {
                 if (viewport_w < px) res = false;
+            }
+        }
+    }
+    const char *mh = strcasestr(p, "max-height");
+    if (res && mh) {
+        const char *col = strchr(mh, ':');
+        if (col) {
+            int16_t px = 0;
+            if (aw_parse_length(col + 1, 14, viewport_w, viewport_h, &px, NULL, NULL) && px > 0) {
+                if (viewport_h > px) res = false;
+            }
+        }
+    }
+    const char *mnh = strcasestr(p, "min-height");
+    if (res && mnh) {
+        const char *col = strchr(mnh, ':');
+        if (col) {
+            int16_t px = 0;
+            if (aw_parse_length(col + 1, 14, viewport_w, viewport_h, &px, NULL, NULL) && px > 0) {
+                if (viewport_h < px) res = false;
             }
         }
     }
@@ -1465,11 +2066,65 @@ static void aw_css_parse_clean(aw_app_t *app, aw_tab_t *tab, const char *p, cons
     }
 }
 
+static void aw_css_prescan_vars(aw_tab_t *tab, const char *p, const char *end) {
+    if (!tab || !p) return;
+    while (p < end) {
+        while (p < end && isspace((unsigned char)*p)) p++;
+        if (p >= end) break;
+        if (*p == '@') {
+            while (p < end && *p != '{' && *p != ';') p++;
+            if (p >= end) break;
+            if (*p == ';') { p++; continue; }
+            p = aw_skip_css_block(p, end);
+            continue;
+        }
+        const char *sel = p;
+        while (p < end && *p != '{' && *p != '}') p++;
+        if (p >= end) break;
+        if (*p == '}') { p++; continue; }
+        const char *ob = p;
+        const char *cb = aw_skip_css_block(ob, end);
+        const char *de = (cb > ob + 1 && cb[-1] == '}') ? cb - 1 : cb;
+        size_t sl = (size_t)(ob - sel);
+        char sbuf[96];
+        size_t cp = sl < sizeof(sbuf) - 1 ? sl : sizeof(sbuf) - 1;
+        memcpy(sbuf, sel, cp); sbuf[cp] = 0;
+        if (strcasestr(sbuf, ":root") || strcasestr(sbuf, "html") || strcasestr(sbuf, "body")) {
+            const char *dp = ob + 1;
+            while (dp < de) {
+                while (dp < de && (isspace((unsigned char)*dp) || *dp == ';')) dp++;
+                const char *col = dp;
+                while (col < de && *col != ':' && *col != ';') col++;
+                if (col >= de || *col != ':') { dp = (col < de) ? col + 1 : de; continue; }
+                const char *np = dp; size_t nl = (size_t)(col - dp);
+                aw_trim_slice(&np, &nl);
+                const char *vp = col + 1;
+                const char *semi = vp;
+                int par = 0;
+                while (semi < de) {
+                    if (*semi == '(') par++;
+                    else if (*semi == ')' && par > 0) par--;
+                    else if (*semi == ';' && par == 0) break;
+                    semi++;
+                }
+                size_t vl = (size_t)(semi - vp);
+                aw_trim_slice(&vp, &vl);
+                if (nl >= 3 && np[0] == '-' && np[1] == '-' && vl > 0) {
+                    aw_css_set_var(tab, np, nl, vp, vl);
+                }
+                dp = (semi < de) ? semi + 1 : de;
+            }
+        }
+        p = cb;
+    }
+}
+
 void aw_css_parse_sheet_with_vw(aw_tab_t *tab, const char *css, size_t len, int viewport_w) {
     if (!tab || !css || len == 0) return;
     size_t clen = 0;
     char *clean = aw_strip_css_comments(css, len, &clen);
     if (!clean) return;
+    aw_css_prescan_vars(tab, clean, clean + clen);
     aw_css_parse_clean(NULL, tab, clean, clean + clen, viewport_w, 0);
     free(clean);
 }
@@ -1480,6 +2135,7 @@ void aw_css_parse_sheet(aw_app_t *app, aw_tab_t *tab, const char *css, size_t le
     size_t clen = 0;
     char *clean = aw_strip_css_comments(css, len, &clen);
     if (!clean) return;
+    aw_css_prescan_vars(tab, clean, clean + clen);
     aw_css_parse_clean(app, tab, clean, clean + clen, vw, 0);
     free(clean);
 }
@@ -1703,9 +2359,15 @@ static void aw_walk_lexbor(aw_parse_ctx_t *pc, lxb_dom_node_t *ln, int parent) {
                 size_t al = 0, vl = 0;
                 const lxb_char_t *an = lxb_dom_attr_local_name(a, &al);
                 const lxb_char_t *av = lxb_dom_attr_value(a, &vl);
-                if (!an || al == 0 || !av || vl == 0) continue;
-                if (vl > 4096U) vl = 4096U;
+                if (!an || al == 0) continue;
                 const char *ns = (const char *)an;
+                if (al == 8 && strncasecmp(ns, "disabled", 8) == 0) { dn->bool_attrs |= AW_ATTR_DISABLED; continue; }
+                if (al == 7 && strncasecmp(ns, "checked", 7) == 0)  { dn->bool_attrs |= AW_ATTR_CHECKED; continue; }
+                if (al == 8 && strncasecmp(ns, "selected", 8) == 0) { dn->bool_attrs |= AW_ATTR_SELECTED; continue; }
+                if (al == 8 && strncasecmp(ns, "readonly", 8) == 0) { dn->bool_attrs |= AW_ATTR_READONLY; continue; }
+                if (al == 8 && strncasecmp(ns, "required", 8) == 0) { dn->bool_attrs |= AW_ATTR_REQUIRED; continue; }
+                if (!av || vl == 0) continue;
+                if (vl > 4096U) vl = 4096U;
                 const char *vs = (const char *)av;
                 switch (al) {
                     case 2:
@@ -1717,6 +2379,7 @@ static void aw_walk_lexbor(aw_parse_ctx_t *pc, lxb_dom_node_t *ln, int parent) {
                     case 3:
                         if (strncasecmp(ns, "src", 3) == 0) dn->src = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (strncasecmp(ns, "alt", 3) == 0) dn->alt = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
+                        else if (strncasecmp(ns, "dir", 3) == 0) dn->dir_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (is_link && strncasecmp(ns, "rel", 3) == 0) { rel_ptr = vs; rel_len = vl; }
                         break;
                     case 4:
@@ -1724,6 +2387,8 @@ static void aw_walk_lexbor(aw_parse_ctx_t *pc, lxb_dom_node_t *ln, int parent) {
                         else if (strncasecmp(ns, "type", 4) == 0) dn->script_type = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (strncasecmp(ns, "name", 4) == 0) dn->name_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (strncasecmp(ns, "size", 4) == 0) dn->size_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
+                        else if (strncasecmp(ns, "role", 4) == 0) dn->role_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
+                        else if (strncasecmp(ns, "lang", 4) == 0) dn->lang_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (is_body && strncasecmp(ns, "text", 4) == 0) { btext_ptr = vs; btext_len = vl; }
                         else if (is_body && strncasecmp(ns, "link", 4) == 0) { blink_ptr = vs; blink_len = vl; }
                         break;
@@ -1734,10 +2399,17 @@ static void aw_walk_lexbor(aw_parse_ctx_t *pc, lxb_dom_node_t *ln, int parent) {
                         else if (strncasecmp(ns, "align", 5) == 0) dn->align_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (strncasecmp(ns, "width", 5) == 0) dn->width_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (strncasecmp(ns, "value", 5) == 0) dn->value_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
+                        else if (strncasecmp(ns, "title", 5) == 0) dn->title_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         break;
                     case 6:
                         if (strncasecmp(ns, "height", 6) == 0) dn->height_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
                         else if (strncasecmp(ns, "action", 6) == 0) dn->action_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
+                        else if (strncasecmp(ns, "poster", 6) == 0) dn->value_attr = aw_arena_strdup_n(&tab->doc_arena, vs, vl);
+                        else if (strncasecmp(ns, "srcset", 6) == 0 && !dn->src) {
+                            size_t ul = 0;
+                            while (ul < vl && vs[ul] != ' ' && vs[ul] != ',') ul++;
+                            if (ul > 0) dn->src = aw_arena_strdup_n(&tab->doc_arena, vs, ul);
+                        }
                         else if (is_form && strncasecmp(ns, "method", 6) == 0) { meth_ptr = vs; meth_len = vl; }
                         break;
                     case 7:
@@ -1999,13 +2671,67 @@ static const char *aw_node_attr_by_name(const aw_dom_node_t *n, const char *name
     if (strcasecmp(name, "class") == 0) return n->class_attr;
     if (strcasecmp(name, "href") == 0) return n->href;
     if (strcasecmp(name, "src") == 0) return n->src;
+    if (strcasecmp(name, "alt") == 0) return n->alt;
     if (strcasecmp(name, "type") == 0) return n->script_type;
     if (strcasecmp(name, "name") == 0) return n->name_attr;
     if (strcasecmp(name, "value") == 0) return n->value_attr;
     if (strcasecmp(name, "align") == 0) return n->align_attr;
     if (strcasecmp(name, "style") == 0) return n->style_attr;
     if (strcasecmp(name, "placeholder") == 0) return n->placeholder;
+    if (strcasecmp(name, "role") == 0) return n->role_attr;
+    if (strcasecmp(name, "title") == 0) return n->title_attr;
+    if (strcasecmp(name, "dir") == 0) return n->dir_attr;
+    if (strcasecmp(name, "lang") == 0) return n->lang_attr;
+    if (strcasecmp(name, "disabled") == 0) return (n->bool_attrs & AW_ATTR_DISABLED) ? "" : NULL;
+    if (strcasecmp(name, "checked") == 0)  return (n->bool_attrs & AW_ATTR_CHECKED) ? "" : NULL;
+    if (strcasecmp(name, "selected") == 0) return (n->bool_attrs & AW_ATTR_SELECTED) ? "" : NULL;
+    if (strcasecmp(name, "readonly") == 0) return (n->bool_attrs & AW_ATTR_READONLY) ? "" : NULL;
+    if (strcasecmp(name, "required") == 0) return (n->bool_attrs & AW_ATTR_REQUIRED) ? "" : NULL;
     return NULL;
+}
+
+static bool aw_match_attr_op(const char *av, const char *want, uint8_t op, bool ci) {
+    if (!av) return false;
+    if (op == AW_ATTROP_EXISTS || !want) return true;
+    size_t al = strlen(av), wl = strlen(want);
+    if (op == AW_ATTROP_EQ) {
+        return ci ? (strcasecmp(av, want) == 0) : (strcmp(av, want) == 0);
+    }
+    if (op == AW_ATTROP_PREFIX) {
+        if (al < wl) return false;
+        return ci ? (strncasecmp(av, want, wl) == 0) : (strncmp(av, want, wl) == 0);
+    }
+    if (op == AW_ATTROP_SUFFIX) {
+        if (al < wl) return false;
+        return ci ? (strcasecmp(av + al - wl, want) == 0) : (strcmp(av + al - wl, want) == 0);
+    }
+    if (op == AW_ATTROP_SUBSTR) {
+        return ci ? (strcasestr(av, want) != NULL) : (strstr(av, want) != NULL);
+    }
+    if (op == AW_ATTROP_WORD) {
+        const char *p = av;
+        while (*p) {
+            while (isspace((unsigned char)*p)) p++;
+            const char *st = p;
+            while (*p && !isspace((unsigned char)*p)) p++;
+            size_t tl = (size_t)(p - st);
+            if (tl == wl && (ci ? (strncasecmp(st, want, wl) == 0) : (strncmp(st, want, wl) == 0))) return true;
+        }
+        return false;
+    }
+    if (op == AW_ATTROP_DASH) {
+        if (al == wl) return ci ? (strcasecmp(av, want) == 0) : (strcmp(av, want) == 0);
+        if (al > wl && av[wl] == '-') return ci ? (strncasecmp(av, want, wl) == 0) : (strncmp(av, want, wl) == 0);
+        return false;
+    }
+    return false;
+}
+
+static bool aw_match_nth(int pos1, int8_t a, int8_t b) {
+    if (a == 0) return pos1 == b;
+    int diff = pos1 - b;
+    if (a > 0) return diff >= 0 && (diff % a) == 0;
+    return diff <= 0 && (diff % (-a)) == 0;
 }
 
 static bool aw_part_matches_node(const aw_tab_t *tab, int node_idx, const aw_sel_part_t *part) {
@@ -2021,8 +2747,7 @@ static bool aw_part_matches_node(const aw_tab_t *tab, int node_idx, const aw_sel
     if (part->cls2 && !aw_class_contains(n->class_attr, part->cls2)) return false;
     if (part->attr_name) {
         const char *av = aw_node_attr_by_name(n, part->attr_name);
-        if (!av) return false;
-        if (part->attr_val && strcasecmp(av, part->attr_val) != 0) return false;
+        if (!aw_match_attr_op(av, part->attr_val, part->attr_op, part->attr_ci != 0)) return false;
     }
     if (part->pseudo == AW_PSEUDO_ROOT) {
         if (!n->tag || strcasecmp(n->tag, "html") != 0) return false;
@@ -2036,26 +2761,82 @@ static bool aw_part_matches_node(const aw_tab_t *tab, int node_idx, const aw_sel
         int c = n->next_sibling;
         while (c >= 0 && tab->nodes[c].is_text) c = tab->nodes[c].next_sibling;
         if (c >= 0) return false;
+    } else if (part->pseudo == AW_PSEUDO_ONLY_CHILD) {
+        int p = n->parent;
+        if (p < 0) return false;
+        int cnt = 0;
+        for (int c = tab->nodes[p].first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+            if (!tab->nodes[c].is_text && ++cnt > 1) return false;
+        }
+        if (cnt != 1) return false;
+    } else if (part->pseudo == AW_PSEUDO_EMPTY) {
+        for (int c = n->first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+            if (!tab->nodes[c].is_text) return false;
+            if (tab->nodes[c].text_len > 0) return false;
+        }
+    } else if (part->pseudo == AW_PSEUDO_NTH_CHILD || part->pseudo == AW_PSEUDO_NTH_LAST) {
+        int p = n->parent;
+        if (p < 0) return false;
+        int idx1 = 0, total = 0;
+        for (int c = tab->nodes[p].first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+            if (tab->nodes[c].is_text) continue;
+            total++;
+            if (c == node_idx) idx1 = total;
+        }
+        int pos = (part->pseudo == AW_PSEUDO_NTH_CHILD) ? idx1 : (total - idx1 + 1);
+        if (!aw_match_nth(pos, part->nth_a, part->nth_b)) return false;
+    } else if (part->pseudo == AW_PSEUDO_NOT_TAG && part->not_val) {
+        if (n->tag && strcasecmp(n->tag, part->not_val) == 0) return false;
+    } else if (part->pseudo == AW_PSEUDO_NOT_CLS && part->not_val) {
+        if (aw_class_contains(n->class_attr, part->not_val)) return false;
+    } else if (part->pseudo == AW_PSEUDO_NOT_ID && part->not_val) {
+        if (n->id_attr && strcmp(n->id_attr, part->not_val) == 0) return false;
     }
     return true;
+}
+
+static int aw_prev_elem_sibling(const aw_tab_t *tab, int node_idx) {
+    int p = tab->nodes[node_idx].parent;
+    if (p < 0) return -1;
+    int prev = -1;
+    for (int c = tab->nodes[p].first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+        if (c == node_idx) return prev;
+        if (!tab->nodes[c].is_text) prev = c;
+    }
+    return -1;
 }
 
 static bool aw_rule_matches_node(const aw_tab_t *tab, int node_idx, const aw_css_rule_t *r) {
     if (!tab || !r || r->part_count == 0 || node_idx < 0 || node_idx >= tab->node_count) return false;
     int pi = r->part_count - 1;
     if (!aw_part_matches_node(tab, node_idx, &r->parts[pi])) return false;
-    int cur = tab->nodes[node_idx].parent;
+    int cur = node_idx;
     while (pi > 0) {
         pi--;
         uint8_t comb = r->parts[pi].combinator;
         if (comb == AW_COMB_CHILD) {
-            if (cur < 0 || !aw_part_matches_node(tab, cur, &r->parts[pi])) return false;
             cur = tab->nodes[cur].parent;
+            if (cur < 0 || !aw_part_matches_node(tab, cur, &r->parts[pi])) return false;
+        } else if (comb == AW_COMB_ADJ_SIBLING) {
+            cur = aw_prev_elem_sibling(tab, cur);
+            if (cur < 0 || !aw_part_matches_node(tab, cur, &r->parts[pi])) return false;
+        } else if (comb == AW_COMB_GEN_SIBLING) {
+            bool found = false;
+            int prev = aw_prev_elem_sibling(tab, cur);
+            while (prev >= 0) {
+                if (aw_part_matches_node(tab, prev, &r->parts[pi])) {
+                    cur = prev;
+                    found = true;
+                    break;
+                }
+                prev = aw_prev_elem_sibling(tab, prev);
+            }
+            if (!found) return false;
         } else {
+            cur = tab->nodes[cur].parent;
             bool found = false;
             while (cur >= 0) {
                 if (aw_part_matches_node(tab, cur, &r->parts[pi])) {
-                    cur = tab->nodes[cur].parent;
                     found = true;
                     break;
                 }
@@ -2161,18 +2942,34 @@ void aw_dom_get_text(aw_tab_t *tab, int node_idx, char *out, size_t cap) {
 }
 
 /* ==================== Style Cascade (Hash-Bucketed + Specificity) ==================== */
-static void aw_merge_style(aw_css_style_t *dst, const aw_css_style_t *src) {
-    uint64_t m = src->set_mask;
-    if (m & AW_CSS_SET_BG)            { dst->bg = src->bg; dst->set_mask |= AW_CSS_SET_BG; }
+static void aw_merge_style(aw_css_style_t *dst, const aw_css_style_t *src, bool only_imp) {
+    uint64_t m = only_imp ? (src->set_mask & src->important_mask)
+                          : (src->set_mask & ~dst->important_mask);
+    if (!m) return;
+    if (m & AW_CSS_SET_BG) {
+        dst->bg = src->bg;
+        dst->set_mask |= AW_CSS_SET_BG;
+        if (!(src->set_mask & AW_CSS_SET_GRADIENT)) {
+            dst->set_mask &= ~AW_CSS_SET_GRADIENT;
+            dst->bg2 = src->bg;
+        }
+    }
+    if (m & AW_CSS_SET_GRADIENT)      { dst->bg2 = src->bg2; dst->grad_dir = src->grad_dir; dst->set_mask |= AW_CSS_SET_GRADIENT; }
     if (m & AW_CSS_SET_FG)            { dst->fg = src->fg; dst->set_mask |= AW_CSS_SET_FG; }
-    if (m & AW_CSS_SET_BORDER_COLOR)  { dst->border_color = src->border_color; dst->set_mask |= AW_CSS_SET_BORDER_COLOR; }
+    if (m & AW_CSS_SET_BORDER_COLOR)  { dst->border_color = src->border_color; dst->set_mask |= AW_CSS_SET_BORDER_COLOR; dst->set_mask &= ~AW_CSS_SET_BDR_CURRENT; }
+    if (m & AW_CSS_SET_BDR_CURRENT)   { dst->set_mask |= AW_CSS_SET_BDR_CURRENT; dst->set_mask &= ~AW_CSS_SET_BORDER_COLOR; }
     if (m & AW_CSS_SET_BORDER_T)      { dst->border_top = src->border_top; dst->set_mask |= AW_CSS_SET_BORDER_T; }
     if (m & AW_CSS_SET_BORDER_R)      { dst->border_right = src->border_right; dst->set_mask |= AW_CSS_SET_BORDER_R; }
     if (m & AW_CSS_SET_BORDER_B)      { dst->border_bottom = src->border_bottom; dst->set_mask |= AW_CSS_SET_BORDER_B; }
     if (m & AW_CSS_SET_BORDER_L)      { dst->border_left = src->border_left; dst->set_mask |= AW_CSS_SET_BORDER_L; }
-    if (m & AW_CSS_SET_BORDER_RAD)    { dst->border_radius = src->border_radius; dst->set_mask |= AW_CSS_SET_BORDER_RAD; }
+    if (m & AW_CSS_SET_BORDER_RAD)    { dst->border_radius = src->border_radius; dst->rad_pct = src->rad_pct; dst->set_mask |= AW_CSS_SET_BORDER_RAD; }
+    if (m & AW_CSS_SET_BORDER_STYLE)  { dst->border_style = src->border_style; dst->set_mask |= AW_CSS_SET_BORDER_STYLE; }
+    if (m & AW_CSS_SET_BOX_SHADOW)    { dst->shadow_x = src->shadow_x; dst->shadow_y = src->shadow_y; dst->shadow_blur = src->shadow_blur; dst->shadow_color = src->shadow_color; dst->set_mask |= AW_CSS_SET_BOX_SHADOW; }
+    if (m & AW_CSS_SET_TEXT_SHADOW)   { dst->text_shadow_x = src->text_shadow_x; dst->text_shadow_y = src->text_shadow_y; dst->text_shadow_color = src->text_shadow_color; dst->set_mask |= AW_CSS_SET_TEXT_SHADOW; }
     if (m & AW_CSS_SET_FONT_PX)       { dst->font_px = src->font_px; dst->set_mask |= AW_CSS_SET_FONT_PX; }
     if (m & AW_CSS_SET_LINE_H)        { dst->line_height_px = src->line_height_px; dst->set_mask |= AW_CSS_SET_LINE_H; }
+    if (m & AW_CSS_SET_LETTER_SP)     { dst->letter_spacing = src->letter_spacing; dst->set_mask |= AW_CSS_SET_LETTER_SP; }
+    if (m & AW_CSS_SET_TEXT_INDENT)   { dst->text_indent = src->text_indent; dst->set_mask |= AW_CSS_SET_TEXT_INDENT; }
     if (m & AW_CSS_SET_FONT_BOLD) {
         dst->font_flags = (uint16_t)((dst->font_flags & ~AW_FONT_BOLD) | (src->font_flags & AW_FONT_BOLD));
         dst->set_mask |= AW_CSS_SET_FONT_BOLD;
@@ -2190,12 +2987,13 @@ static void aw_merge_style(aw_css_style_t *dst, const aw_css_style_t *src) {
         dst->set_mask |= AW_CSS_SET_FONT_SERIF;
     }
     if (m & AW_CSS_SET_TEXT_DEC) {
-        dst->font_flags = (uint16_t)((dst->font_flags & ~(AW_FONT_UNDERLINE | AW_FONT_STRIKE | AW_FONT_NO_UNDERLINE)) |
-                                     (src->font_flags & (AW_FONT_UNDERLINE | AW_FONT_STRIKE | AW_FONT_NO_UNDERLINE)));
+        dst->font_flags = (uint16_t)((dst->font_flags & ~(AW_FONT_UNDERLINE | AW_FONT_STRIKE | AW_FONT_NO_UNDERLINE | AW_FONT_OVERLINE)) |
+                                     (src->font_flags & (AW_FONT_UNDERLINE | AW_FONT_STRIKE | AW_FONT_NO_UNDERLINE | AW_FONT_OVERLINE)));
         dst->set_mask |= AW_CSS_SET_TEXT_DEC;
     }
     if (m & AW_CSS_SET_TEXT_XFORM) {
-        dst->font_flags = (uint16_t)((dst->font_flags & ~AW_FONT_UPPERCASE) | (src->font_flags & AW_FONT_UPPERCASE));
+        dst->font_flags = (uint16_t)((dst->font_flags & ~(AW_FONT_UPPERCASE | AW_FONT_LOWERCASE | AW_FONT_CAPITALIZE)) |
+                                     (src->font_flags & (AW_FONT_UPPERCASE | AW_FONT_LOWERCASE | AW_FONT_CAPITALIZE)));
         dst->set_mask |= AW_CSS_SET_TEXT_XFORM;
     }
     if (m & AW_CSS_SET_WHITE_SPACE) {
@@ -2217,19 +3015,39 @@ static void aw_merge_style(aw_css_style_t *dst, const aw_css_style_t *src) {
     if (m & AW_CSS_SET_MAX_WIDTH)     { dst->max_width_px = src->max_width_px; dst->max_width_pct = src->max_width_pct; dst->set_mask |= AW_CSS_SET_MAX_WIDTH; }
     if (m & AW_CSS_SET_MIN_WIDTH)     { dst->min_width_px = src->min_width_px; dst->set_mask |= AW_CSS_SET_MIN_WIDTH; }
     if (m & AW_CSS_SET_HEIGHT)        { dst->height_px = src->height_px; dst->set_mask |= AW_CSS_SET_HEIGHT; }
+    if (m & AW_CSS_SET_MIN_HEIGHT)    { dst->min_height_px = src->min_height_px; dst->set_mask |= AW_CSS_SET_MIN_HEIGHT; }
     if (m & AW_CSS_SET_DISPLAY)       { dst->display = src->display; dst->set_mask |= AW_CSS_SET_DISPLAY; }
     if (m & AW_CSS_SET_VISIBILITY)    { dst->visibility_hidden = src->visibility_hidden; dst->set_mask |= AW_CSS_SET_VISIBILITY; }
     if (m & AW_CSS_SET_FLOAT)         { dst->float_mode = src->float_mode; dst->set_mask |= AW_CSS_SET_FLOAT; }
     if (m & AW_CSS_SET_CLEAR)         { dst->clear_mode = src->clear_mode; dst->set_mask |= AW_CSS_SET_CLEAR; }
-    if (m & AW_CSS_SET_LIST_STYLE)    { dst->list_style_none = src->list_style_none; dst->set_mask |= AW_CSS_SET_LIST_STYLE; }
+    if (m & AW_CSS_SET_LIST_STYLE)    { dst->list_style_none = src->list_style_none; dst->list_style_type = src->list_style_type; dst->set_mask |= AW_CSS_SET_LIST_STYLE; }
     if (m & AW_CSS_SET_OPACITY)       { dst->opacity = src->opacity; dst->set_mask |= AW_CSS_SET_OPACITY; }
+    if (m & AW_CSS_SET_POSITION)      { dst->position = src->position; dst->set_mask |= AW_CSS_SET_POSITION; }
+    if (m & AW_CSS_SET_POS_TOP)       { dst->pos_top = src->pos_top; dst->set_mask |= AW_CSS_SET_POS_TOP; }
+    if (m & AW_CSS_SET_POS_RIGHT)     { dst->pos_right = src->pos_right; dst->set_mask |= AW_CSS_SET_POS_RIGHT; }
+    if (m & AW_CSS_SET_POS_BOTTOM)    { dst->pos_bottom = src->pos_bottom; dst->set_mask |= AW_CSS_SET_POS_BOTTOM; }
+    if (m & AW_CSS_SET_POS_LEFT)      { dst->pos_left = src->pos_left; dst->set_mask |= AW_CSS_SET_POS_LEFT; }
+    if (m & AW_CSS_SET_ZINDEX)        { dst->z_index = src->z_index; dst->set_mask |= AW_CSS_SET_ZINDEX; }
+    if (m & AW_CSS_SET_OVERFLOW)      { dst->overflow_hidden = src->overflow_hidden; dst->set_mask |= AW_CSS_SET_OVERFLOW; }
+    if (m & AW_CSS_SET_BOX_SIZING)    { dst->box_sizing = src->box_sizing; dst->set_mask |= AW_CSS_SET_BOX_SIZING; }
     if (m & AW_CSS_SET_FLEX_DIR)      { dst->flex_dir = src->flex_dir; dst->set_mask |= AW_CSS_SET_FLEX_DIR; }
     if (m & AW_CSS_SET_FLEX_WRAP)     { dst->flex_wrap = src->flex_wrap; dst->set_mask |= AW_CSS_SET_FLEX_WRAP; }
     if (m & AW_CSS_SET_JUSTIFY)       { dst->justify = src->justify; dst->set_mask |= AW_CSS_SET_JUSTIFY; }
     if (m & AW_CSS_SET_ALIGN_ITEMS)   { dst->align_items = src->align_items; dst->set_mask |= AW_CSS_SET_ALIGN_ITEMS; }
+    if (m & AW_CSS_SET_ALIGN_SELF)    { dst->align_self = src->align_self; dst->set_mask |= AW_CSS_SET_ALIGN_SELF; }
     if (m & AW_CSS_SET_FLEX_GROW)     { dst->flex_grow = src->flex_grow; dst->set_mask |= AW_CSS_SET_FLEX_GROW; }
+    if (m & AW_CSS_SET_FLEX_BASIS)    { dst->flex_basis_px = src->flex_basis_px; dst->flex_basis_pct = src->flex_basis_pct; dst->set_mask |= AW_CSS_SET_FLEX_BASIS; }
     if (m & AW_CSS_SET_GAP)           { dst->gap_px = src->gap_px; dst->set_mask |= AW_CSS_SET_GAP; }
-    if (m & AW_CSS_SET_GRID_COLS)     { dst->grid_cols = src->grid_cols; dst->set_mask |= AW_CSS_SET_GRID_COLS; }
+    if (m & AW_CSS_SET_ROW_GAP)       { dst->row_gap_px = src->row_gap_px; dst->set_mask |= AW_CSS_SET_ROW_GAP; }
+    if (m & AW_CSS_SET_GRID_SPAN)     { dst->grid_col_span = src->grid_col_span; dst->set_mask |= AW_CSS_SET_GRID_SPAN; }
+    if (m & AW_CSS_SET_GRID_COLS) {
+        dst->grid_cols = src->grid_cols;
+        dst->grid_auto_fit = src->grid_auto_fit;
+        dst->grid_min_px = src->grid_min_px;
+        memcpy(dst->grid_fr, src->grid_fr, sizeof(dst->grid_fr));
+        dst->set_mask |= AW_CSS_SET_GRID_COLS;
+    }
+    if (only_imp) dst->important_mask |= m;
 }
 
 static uint8_t aw_default_display(const char *tag) {
@@ -2272,7 +3090,8 @@ static void aw_compute_style(aw_tab_t *tab, int node_idx, int vw, aw_css_style_t
         out->font_px = 14; out->font_flags |= AW_FONT_BOLD; out->mar_top = 6; out->mar_bottom = 3;
     } else if (strcasecmp(tag, "p") == 0) { out->mar_top = 6; out->mar_bottom = 8; }
     else if (strcasecmp(tag, "blockquote") == 0) { out->mar_top = 6; out->mar_bottom = 6; out->pad_left = 12; out->border_left = 3; out->border_color = 0xFF94A3B8U; }
-    else if (strcasecmp(tag, "ul") == 0 || strcasecmp(tag, "ol") == 0) { out->mar_top = 4; out->mar_bottom = 6; out->pad_left = 20; }
+    else if (strcasecmp(tag, "ul") == 0) { out->mar_top = 4; out->mar_bottom = 6; out->pad_left = 20; out->list_style_type = AW_LIST_DISC; }
+    else if (strcasecmp(tag, "ol") == 0) { out->mar_top = 4; out->mar_bottom = 6; out->pad_left = 22; out->list_style_type = AW_LIST_DECIMAL; }
     else if (strcasecmp(tag, "pre") == 0) { out->font_flags |= AW_FONT_MONO | AW_FONT_PRE; out->pad_top = out->pad_bottom = out->pad_left = out->pad_right = 6; out->mar_top = out->mar_bottom = 6; }
     else if (strcasecmp(tag, "code") == 0 || strcasecmp(tag, "kbd") == 0 || strcasecmp(tag, "tt") == 0) { out->font_flags |= AW_FONT_MONO; }
     else if (strcasecmp(tag, "b") == 0 || strcasecmp(tag, "strong") == 0 || strcasecmp(tag, "th") == 0) { out->font_flags |= AW_FONT_BOLD; }
@@ -2280,26 +3099,26 @@ static void aw_compute_style(aw_tab_t *tab, int node_idx, int vw, aw_css_style_t
     else if (strcasecmp(tag, "u") == 0) { out->font_flags |= AW_FONT_UNDERLINE; }
     else if (strcasecmp(tag, "s") == 0 || strcasecmp(tag, "del") == 0 || strcasecmp(tag, "strike") == 0) { out->font_flags |= AW_FONT_STRIKE; }
     else if (strcasecmp(tag, "small") == 0 || strcasecmp(tag, "sub") == 0 || strcasecmp(tag, "sup") == 0) { out->font_px = 12; }
-    else if (strcasecmp(tag, "center") == 0) { out->align = 1; }
+    else if (strcasecmp(tag, "center") == 0) { out->align = 1; out->set_mask |= AW_CSS_SET_ALIGN; }
     else if (strcasecmp(tag, "a") == 0 && n->href) { out->fg = tab->page_link; out->set_mask |= AW_CSS_SET_FG; out->font_flags |= AW_FONT_UNDERLINE; }
 
     /* 2. Hash-bucketed rule lookup */
-    int matches[64];
+    int matches[96];
     int mcount = 0;
-    aw_collect_bucket_matches(tab, node_idx, tab->univ_head, matches, &mcount, 64);
+    aw_collect_bucket_matches(tab, node_idx, tab->univ_head, matches, &mcount, 96);
     if (tag[0]) {
         uint32_t tb = n->tag_hash & (AW_CSS_BUCKETS - 1);
-        aw_collect_bucket_matches(tab, node_idx, tab->tag_buckets[tb], matches, &mcount, 64);
+        aw_collect_bucket_matches(tab, node_idx, tab->tag_buckets[tb], matches, &mcount, 96);
     }
     if (n->id_attr && n->id_attr[0]) {
         uint32_t ib = n->id_hash & (AW_CSS_BUCKETS - 1);
-        aw_collect_bucket_matches(tab, node_idx, tab->id_buckets[ib], matches, &mcount, 64);
+        aw_collect_bucket_matches(tab, node_idx, tab->id_buckets[ib], matches, &mcount, 96);
     }
     if (n->class_attr && n->class_attr[0]) {
         const char *cp = n->class_attr;
-        uint32_t seen_b[4];
+        uint32_t seen_b[6];
         int seen_n = 0;
-        while (*cp && mcount < 64) {
+        while (*cp && mcount < 96) {
             while (isspace((unsigned char)*cp)) cp++;
             const char *st = cp;
             while (*cp && !isspace((unsigned char)*cp)) cp++;
@@ -2308,8 +3127,8 @@ static void aw_compute_style(aw_tab_t *tab, int node_idx, int vw, aw_css_style_t
                 bool dup = false;
                 for (int k = 0; k < seen_n; k++) if (seen_b[k] == cb) { dup = true; break; }
                 if (!dup) {
-                    if (seen_n < 4) seen_b[seen_n++] = cb;
-                    aw_collect_bucket_matches(tab, node_idx, tab->cls_buckets[cb], matches, &mcount, 64);
+                    if (seen_n < 6) seen_b[seen_n++] = cb;
+                    aw_collect_bucket_matches(tab, node_idx, tab->cls_buckets[cb], matches, &mcount, 96);
                 }
             }
         }
@@ -2327,22 +3146,23 @@ static void aw_compute_style(aw_tab_t *tab, int node_idx, int vw, aw_css_style_t
         }
         matches[j + 1] = key;
     }
-    for (int i = 0; i < mcount; i++) {
-        aw_merge_style(out, &tab->rules[matches[i]].st);
-    }
+    /* Normal declarations pass */
+    for (int i = 0; i < mcount; i++) aw_merge_style(out, &tab->rules[matches[i]].st, false);
+    /* !important declarations pass (higher priority than normal inline too) */
+    for (int i = 0; i < mcount; i++) aw_merge_style(out, &tab->rules[matches[i]].st, true);
 
-    /* 3. Legacy HTML presentational attributes */
-    if (n->bgcolor) {
+    /* 3. Legacy HTML presentational attributes (do not override !important) */
+    if (n->bgcolor && !(out->important_mask & AW_CSS_SET_BG)) {
         bool ok = false;
         uint32_t c = aw_parse_color(n->bgcolor, &ok);
         if (ok && (c >> 24) != 0) { out->bg = c; out->set_mask |= AW_CSS_SET_BG; }
     }
-    if (n->color_attr) {
+    if (n->color_attr && !(out->important_mask & AW_CSS_SET_FG)) {
         bool ok = false;
         uint32_t c = aw_parse_color(n->color_attr, &ok);
         if (ok && (c >> 24) != 0) { out->fg = c; out->set_mask |= AW_CSS_SET_FG; }
     }
-    if (n->align_attr) {
+    if (n->align_attr && !(out->important_mask & AW_CSS_SET_ALIGN)) {
         if (strcasecmp(n->align_attr, "center") == 0) { out->align = 1; out->set_mask |= AW_CSS_SET_ALIGN; }
         else if (strcasecmp(n->align_attr, "right") == 0) { out->align = 2; out->set_mask |= AW_CSS_SET_ALIGN; }
     }
@@ -2355,9 +3175,15 @@ static void aw_compute_style(aw_tab_t *tab, int node_idx, int vw, aw_css_style_t
         }
     }
 
-    /* 4. Inline style="" wins over stylesheet rules */
+    /* 4. Inline style="" wins over normal stylesheet rules; inline !important wins over all */
     if (n->style_attr && n->style_attr[0]) {
-        aw_parse_decls(tab, n->style_attr, strlen(n->style_attr), out, true, vw, 500);
+        aw_css_style_t inl;
+        memset(&inl, 0, sizeof(inl));
+        inl.opacity = 255;
+        inl.font_px = out->font_px;
+        aw_parse_decls(tab, n->style_attr, strlen(n->style_attr), &inl, true, vw, 500);
+        aw_merge_style(out, &inl, false);
+        aw_merge_style(out, &inl, true);
     }
     /* Body/html background & foreground propagate to page canvas */
     if (strcasecmp(tag, "body") == 0 || strcasecmp(tag, "html") == 0) {
@@ -2391,7 +3217,10 @@ static void aw_box_apply_style(aw_layout_box_t *b, const aw_css_style_t *st, uin
     b->font_size = (uint8_t)(st->font_px ? st->font_px : 14);
     b->font_flags = st->font_flags;
     b->opacity = st->opacity ? st->opacity : 255;
-    b->border_radius = st->border_radius;
+    b->border_radius = st->rad_pct ? 255 : st->border_radius;
+    b->border_style = st->border_style;
+    b->letter_spacing = st->letter_spacing;
+    if (st->z_index > 0) b->z_order = (uint8_t)(st->z_index > 255 ? 255 : st->z_index);
     if (st->font_flags & AW_FONT_BOLD) b->flags |= AW_BOX_BOLD;
     if (st->font_flags & AW_FONT_MONO) b->flags |= AW_BOX_MONO;
     if (st->font_flags & AW_FONT_UNDERLINE) b->flags |= AW_BOX_UNDERLINE;
@@ -2400,6 +3229,23 @@ static void aw_box_apply_style(aw_layout_box_t *b, const aw_css_style_t *st, uin
     if ((st->set_mask & AW_CSS_SET_BG) && (st->bg >> 24) > 0) {
         b->flags |= AW_BOX_HAS_BG;
         b->bg = st->bg;
+    }
+    if ((st->set_mask & AW_CSS_SET_GRADIENT) && (st->bg2 >> 24) > 0) {
+        b->flags |= AW_BOX_HAS_BG | AW_BOX_HAS_GRADIENT;
+        b->bg = st->bg;
+        b->bg2 = st->bg2;
+        b->grad_dir = st->grad_dir;
+    }
+    if ((st->set_mask & AW_CSS_SET_BOX_SHADOW) && (st->shadow_color >> 24) > 0) {
+        b->shadow_color = st->shadow_color;
+        b->shadow_x = st->shadow_x;
+        b->shadow_y = st->shadow_y;
+        b->shadow_blur = st->shadow_blur;
+    }
+    if ((st->set_mask & AW_CSS_SET_TEXT_SHADOW) && (st->text_shadow_color >> 24) > 0) {
+        b->text_shadow_color = st->text_shadow_color;
+        b->text_shadow_x = st->text_shadow_x;
+        b->text_shadow_y = st->text_shadow_y;
     }
     if (st->border_top || st->border_right || st->border_bottom || st->border_left) {
         b->flags |= AW_BOX_HAS_BORDER;
@@ -2410,7 +3256,8 @@ static void aw_box_apply_style(aw_layout_box_t *b, const aw_css_style_t *st, uin
         b->border_w = st->border_top ? st->border_top :
                       (st->border_bottom ? st->border_bottom :
                        (st->border_left ? st->border_left : st->border_right));
-        b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFFCBD5E1U;
+        if (st->set_mask & AW_CSS_SET_BDR_CURRENT) b->border_color = fg;
+        else b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFFCBD5E1U;
     }
 }
 
@@ -2430,8 +3277,12 @@ static int aw_measure_str_safe(const char *s, size_t len, int px, uint16_t ff) {
 /* ==================== Inline Formatting Context (IFC) ==================== */
 #define AW_MAX_LINE_ITEMS 128
 
+static void aw_shift_boxes(aw_tab_t *tab, int from_bi, int to_bi, int dx, int dy);
+
 typedef struct aw_inline_item {
     int32_t  box_idx;
+    int32_t  child_bi0;
+    int32_t  child_bi1;
     int32_t  w, h;
 } aw_inline_item_t;
 
@@ -2455,6 +3306,14 @@ typedef struct aw_layout_ctx {
     uint16_t  font_px;
     uint16_t  font_flags;
     uint8_t   align;
+    uint8_t   list_style_type;
+    int16_t   list_counter;
+    int8_t    letter_spacing;
+    int8_t    text_shadow_x, text_shadow_y;
+    uint32_t  text_shadow_color;
+    int16_t   pending_indent;
+    /* Active overflow: hidden clip rect (active when clip_y1 > clip_y0) */
+    int32_t   clip_x0, clip_y0, clip_x1, clip_y1;
     const char *href;
     /* Active inline line buffer */
     int       line_x;
@@ -2492,12 +3351,18 @@ static void aw_inline_flush(aw_layout_ctx_t *lc) {
     int lh = lc->line_h > 0 ? lc->line_h : (lc->font_px + 6);
     for (int i = 0; i < lc->line_cnt; i++) {
         int bi = lc->line_items[i].box_idx;
-        if (bi < 0 || bi >= lc->tab->box_count) continue;
-        aw_layout_box_t *b = &lc->tab->boxes[bi];
-        b->x += dx;
-        /* Vertical baseline/middle alignment within line */
-        int dy = (lh - b->h) / 2;
-        if (dy > 0) b->y += dy;
+        int dy = (lh - lc->line_items[i].h) / 2;
+        if (dy < 0) dy = 0;
+        if (bi >= 0 && bi < lc->tab->box_count) {
+            aw_layout_box_t *b = &lc->tab->boxes[bi];
+            b->x += dx;
+            b->y += dy;
+        }
+        int c0 = lc->line_items[i].child_bi0;
+        int c1 = lc->line_items[i].child_bi1;
+        if (c1 > c0) {
+            aw_shift_boxes(lc->tab, c0, c1, dx, dy);
+        }
     }
     lc->cur_y += lh;
     if (lc->cur_y > lc->max_y) lc->max_y = lc->cur_y;
@@ -2523,6 +3388,8 @@ static void aw_inline_add_box(aw_layout_ctx_t *lc, int bi, int w, int h) {
     b->h = h;
     if (lc->line_cnt < AW_MAX_LINE_ITEMS) {
         lc->line_items[lc->line_cnt].box_idx = bi;
+        lc->line_items[lc->line_cnt].child_bi0 = 0;
+        lc->line_items[lc->line_cnt].child_bi1 = 0;
         lc->line_items[lc->line_cnt].w = w;
         lc->line_items[lc->line_cnt].h = h;
         lc->line_cnt++;
@@ -2545,14 +3412,19 @@ static void aw_emit_inline_text(aw_layout_ctx_t *lc, const char *raw, size_t rle
     if (!norm) return;
     size_t nl = 0;
     bool prev_sp = !lc->line_has_non_ws;
+    bool word_start = !lc->line_has_non_ws;
     for (size_t i = 0; i < rlen; i++) {
         unsigned char c = (unsigned char)raw[i];
         if (!is_pre && isspace(c)) {
             if (!prev_sp) { norm[nl++] = ' '; prev_sp = true; }
+            word_start = true;
         } else {
             if ((lc->font_flags & AW_FONT_UPPERCASE) && c >= 'a' && c <= 'z') c = (unsigned char)(c - 32);
+            else if ((lc->font_flags & AW_FONT_LOWERCASE) && c >= 'A' && c <= 'Z') c = (unsigned char)(c + 32);
+            else if ((lc->font_flags & AW_FONT_CAPITALIZE) && word_start && c >= 'a' && c <= 'z') c = (unsigned char)(c - 32);
             norm[nl++] = (char)c;
             prev_sp = false;
+            word_start = (c == '-' || c == '/' || c == '(');
         }
     }
     norm[nl] = 0;
@@ -2571,6 +3443,10 @@ static void aw_emit_inline_text(aw_layout_ctx_t *lc, const char *raw, size_t rle
             while (pos < nl && !is_pre && norm[pos] == ' ') pos++;
             if (pos >= nl) break;
             lc->line_x = aw_eff_left(lc);
+            if (lc->pending_indent != 0) {
+                lc->line_x += lc->pending_indent;
+                lc->pending_indent = 0;
+            }
         }
         int er = aw_eff_right(lc);
         int avail = er - lc->line_x;
@@ -2590,6 +3466,7 @@ static void aw_emit_inline_text(aw_layout_ctx_t *lc, const char *raw, size_t rle
             while (we < nl && norm[we] != ' ' && (!is_pre || norm[we] != '\n')) we++;
             if (we == scan) break;
             int chunk_w = aw_measure_str_safe(norm + scan, we - scan, px, lc->font_flags);
+            if (lc->letter_spacing > 0) chunk_w += (int)(we - scan) * lc->letter_spacing;
             if (acc_w + chunk_w <= avail) {
                 acc_w += chunk_w;
                 fit = we;
@@ -2630,6 +3507,7 @@ static void aw_emit_inline_text(aw_layout_ctx_t *lc, const char *raw, size_t rle
         }
         if (emit_len > 0) {
             int rw = aw_measure_str_safe(norm + pos, emit_len, px, lc->font_flags);
+            if (lc->letter_spacing > 0) rw += (int)emit_len * lc->letter_spacing;
             if (rw < 1) rw = 1;
             aw_layout_box_t *b = aw_push_box(lc->app, lc->tab, lc->line_x, lc->cur_y, rw, lh, node_idx);
             if (b) {
@@ -2638,6 +3516,16 @@ static void aw_emit_inline_text(aw_layout_ctx_t *lc, const char *raw, size_t rle
                 b->fg = lc->fg;
                 b->font_size = (uint8_t)px;
                 b->font_flags = lc->font_flags;
+                b->letter_spacing = lc->letter_spacing;
+                if (lc->text_shadow_color >> 24) {
+                    b->text_shadow_color = lc->text_shadow_color;
+                    b->text_shadow_x = lc->text_shadow_x;
+                    b->text_shadow_y = lc->text_shadow_y;
+                }
+                if (lc->clip_y1 > lc->clip_y0) {
+                    b->clip_x0 = lc->clip_x0; b->clip_y0 = lc->clip_y0;
+                    b->clip_x1 = lc->clip_x1; b->clip_y1 = lc->clip_y1;
+                }
                 if (lc->font_flags & AW_FONT_BOLD) b->flags |= AW_BOX_BOLD;
                 if (lc->font_flags & AW_FONT_MONO) b->flags |= AW_BOX_MONO;
                 if (lc->font_flags & AW_FONT_UNDERLINE) b->flags |= AW_BOX_UNDERLINE;
@@ -2700,15 +3588,147 @@ static int aw_load_node_image(aw_layout_ctx_t *lc, const aw_dom_node_t *dn, int 
     if (lc->img_deadline_ms && (int32_t)(lc->img_deadline_ms - aw_parse_now_ms()) <= 0) return -1;
     lc->img_fetched++;
     aw_net_resp_t ir;
+    uint32_t ti0 = (lc->app && lc->app->perf_stats) ? aw_parse_now_ms() : 0;
     if (aw_net_fetch_sub(lc->app, full, &ir) == 0 && ir.body && ir.body_len > 0) {
+        uint32_t ti1 = (lc->app && lc->app->perf_stats) ? aw_parse_now_ms() : 0;
+        /* Try multi-frame animated GIF87a/89a or animated WebP first */
+        if (ir.body_len >= 14 && (memcmp(ir.body, "GIF87a", 6) == 0 || memcmp(ir.body, "GIF89a", 6) == 0)) {
+            aw_anim_frame_t *frames = NULL; int fc = 0, fw = 0, fh = 0;
+            if (aw_dec_gif_anim(ir.body, ir.body_len, &frames, &fc, &fw, &fh) == 0 && frames && fc > 0) {
+                ci = aw_img_cache_put_anim(lc->app, full, frames, fc, fw, fh);
+                if (ci >= 0) { *out_w = lc->app->img_cache[ci].w; *out_h = lc->app->img_cache[ci].h; }
+                if (lc->app->perf_stats) { fprintf(stderr, "[AW-IMG] %s net=%ums dec=%ums fc=%d\n", full, (unsigned)(ti1-ti0), (unsigned)(aw_parse_now_ms()-ti1), fc); fflush(stderr); }
+                aw_net_resp_free(&ir);
+                return ci;
+            }
+        }
+        if (ir.body_len >= 20 && memcmp(ir.body, "RIFF", 4) == 0 && memcmp(ir.body + 8, "WEBP", 4) == 0) {
+            aw_anim_frame_t *frames = NULL; int fc = 0, fw = 0, fh = 0;
+            if (aw_dec_webp_anim(ir.body, ir.body_len, &frames, &fc, &fw, &fh) == 0 && frames && fc > 1) {
+                ci = aw_img_cache_put_anim(lc->app, full, frames, fc, fw, fh);
+                if (ci >= 0) { *out_w = lc->app->img_cache[ci].w; *out_h = lc->app->img_cache[ci].h; }
+                if (lc->app->perf_stats) { fprintf(stderr, "[AW-IMG] %s net=%ums dec=%ums fc=%d\n", full, (unsigned)(ti1-ti0), (unsigned)(aw_parse_now_ms()-ti1), fc); fflush(stderr); }
+                aw_net_resp_free(&ir);
+                return ci;
+            }
+        }
         uint32_t *argb = NULL; int iw = 0, ih = 0;
         if (aw_decode_image_bytes(ir.body, ir.body_len, full, &argb, &iw, &ih) == 0 && argb) {
             ci = aw_img_cache_put(lc->app, full, argb, iw, ih);
             if (ci >= 0) { *out_w = lc->app->img_cache[ci].w; *out_h = lc->app->img_cache[ci].h; }
         }
+        if (lc->app->perf_stats) { fprintf(stderr, "[AW-IMG] %s net=%ums dec=%ums ci=%d (%dx%d)\n", full, (unsigned)(ti1-ti0), (unsigned)(aw_parse_now_ms()-ti1), ci, *out_w, *out_h); fflush(stderr); }
     }
     aw_net_resp_free(&ir);
     return ci;
+}
+
+static void aw_layout_media(aw_layout_ctx_t *lc, int node_idx, const aw_css_style_t *st, uint8_t kind) {
+    aw_tab_t *tab = lc->tab;
+    aw_dom_node_t *dn = &tab->nodes[node_idx];
+    if (tab->media_count >= AW_MAX_MEDIA) return;
+
+    /* Resolve src attribute OR best child <source src="..." type="..."> */
+    const char *raw_src = (dn->src && dn->src[0]) ? dn->src : NULL;
+    if (!raw_src) {
+        const char *fallback_src = NULL;
+        for (int c = dn->first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+            aw_dom_node_t *cn = &tab->nodes[c];
+            if (!cn->is_text && cn->tag && strcasecmp(cn->tag, "source") == 0 && cn->src && cn->src[0]) {
+                if (!fallback_src) fallback_src = cn->src;
+                const char *tp = cn->script_type ? cn->script_type : "";
+                if (kind == AW_MEDIA_VIDEO &&
+                    (strcasestr(tp, "mp4") || strcasestr(tp, "webm") ||
+                     strcasestr(cn->src, ".mp4") || strcasestr(cn->src, ".webm"))) {
+                    raw_src = cn->src; break;
+                }
+                if (kind == AW_MEDIA_AUDIO &&
+                    (strcasestr(tp, "mpeg") || strcasestr(tp, "mp3") || strcasestr(tp, "flac") ||
+                     strcasestr(tp, "ogg") || strcasestr(tp, "wav") ||
+                     strcasestr(cn->src, ".mp3") || strcasestr(cn->src, ".flac") ||
+                     strcasestr(cn->src, ".ogg") || strcasestr(cn->src, ".wav"))) {
+                    raw_src = cn->src; break;
+                }
+            }
+        }
+        if (!raw_src) raw_src = fallback_src;
+    }
+
+    int mi = tab->media_count++;
+    aw_media_slot_t *ms = &tab->media[mi];
+    memset(ms, 0, sizeof(*ms));
+    ms->used = true;
+    ms->kind = kind;
+    ms->poster_idx = -1;
+    ms->loop = true;
+    if (raw_src && raw_src[0]) {
+        aw_resolve_url(tab->url, raw_src, ms->src, sizeof(ms->src));
+    }
+    if (dn->value_attr && dn->value_attr[0]) {
+        char pfull[AW_MAX_URL];
+        aw_resolve_url(tab->url, dn->value_attr, pfull, sizeof(pfull));
+        int pi = aw_img_cache_get(lc->app, pfull);
+        if (pi < 0 && lc->img_fetched < lc->max_imgs) {
+            lc->img_fetched++;
+            aw_net_resp_t pr;
+            if (aw_net_fetch_sub(lc->app, pfull, &pr) == 0 && pr.body && pr.body_len > 0) {
+                uint32_t *pargb = NULL; int pw = 0, ph = 0;
+                if (aw_decode_image_bytes(pr.body, pr.body_len, pfull, &pargb, &pw, &ph) == 0 && pargb) {
+                    pi = aw_img_cache_put(lc->app, pfull, pargb, pw, ph);
+                }
+            }
+            aw_net_resp_free(&pr);
+        }
+        ms->poster_idx = pi;
+    }
+    if (ms->src[0]) {
+        aw_net_resp_t mr;
+        uint32_t tm0 = (lc->app && lc->app->perf_stats) ? aw_parse_now_ms() : 0;
+        if (aw_net_fetch_sub(lc->app, ms->src, &mr) == 0 && mr.body && mr.body_len > 0) {
+            uint32_t tm1 = (lc->app && lc->app->perf_stats) ? aw_parse_now_ms() : 0;
+            int mrc = aw_media_load_bytes(ms->src, mr.body, mr.body_len, ms);
+            if (lc->app->perf_stats) {
+                fprintf(stderr, "[AW-MEDIA] %s net=%ums dec=%ums rc=%d dt=%s vc=%s ac=%s %dx%d fc=%d pcm=%lu\n",
+                        ms->src, (unsigned)(tm1-tm0), (unsigned)(aw_parse_now_ms()-tm1), mrc,
+                        ms->dt_name, ms->vcodec, ms->acodec, ms->orig_w, ms->orig_h, ms->frame_count, (unsigned long)ms->pcm16_frames);
+                fflush(stderr);
+            }
+        }
+        aw_net_resp_free(&mr);
+    }
+    if (ms->duration_ms == 0) ms->duration_ms = 1000U;
+    if (!ms->dt_name[0] && ms->src[0]) {
+        const char *dot = strrchr(ms->src, '.');
+        if (dot) snprintf(ms->dt_name, sizeof(ms->dt_name), "%s", dot + 1);
+    }
+
+    aw_inline_flush(lc);
+    int avail = aw_eff_right(lc) - aw_eff_left(lc);
+    int bw = (kind == AW_MEDIA_VIDEO) ? 320 : 340;
+    if (dn->width_attr && atoi(dn->width_attr) > 0) bw = atoi(dn->width_attr);
+    if (st->width_px > 0) bw = st->width_px;
+    if (bw > avail) bw = avail;
+    if (bw < 180) bw = avail < 180 ? avail : 180;
+    int bh = (kind == AW_MEDIA_VIDEO) ? 210 : 76;
+    if (kind == AW_MEDIA_VIDEO && ms->orig_w > 0 && ms->orig_h > 0 && !(st->height_px > 0)) {
+        bh = (bw * ms->orig_h) / ms->orig_w + 28;
+        if (bh < 120) bh = 120;
+        if (bh > 320) bh = 320;
+    }
+    if (dn->height_attr && atoi(dn->height_attr) > 0) bh = atoi(dn->height_attr);
+    if (st->height_px > 0) bh = st->height_px;
+    if (st->mar_top > 0) lc->cur_y += st->mar_top;
+    int bx = aw_eff_left(lc);
+    if (lc->align == 1 && bw < avail) bx += (avail - bw) / 2;
+    aw_layout_box_t *b = aw_push_box(lc->app, tab, bx, lc->cur_y, bw, bh, node_idx);
+    if (b) {
+        b->flags |= AW_BOX_IS_MEDIA;
+        b->img_idx = (int16_t)mi;
+        b->clip_x0 = lc->clip_x0; b->clip_y0 = lc->clip_y0;
+        b->clip_x1 = lc->clip_x1; b->clip_y1 = lc->clip_y1;
+    }
+    lc->cur_y += bh + (st->mar_bottom > 0 ? st->mar_bottom : 6);
+    if (lc->cur_y > lc->max_y) lc->max_y = lc->cur_y;
 }
 
 static void aw_layout_inline_control(aw_layout_ctx_t *lc, int node_idx, const aw_css_style_t *st) {
@@ -2738,6 +3758,15 @@ static void aw_layout_inline_control(aw_layout_ctx_t *lc, int node_idx, const aw
                 int bi = lc->tab->box_count - 1;
                 b->flags |= AW_BOX_IS_IMAGE;
                 b->img_idx = (int16_t)ci;
+                b->clip_x0 = lc->clip_x0; b->clip_y0 = lc->clip_y0;
+                b->clip_x1 = lc->clip_x1; b->clip_y1 = lc->clip_y1;
+                if (st->rad_pct) b->border_radius = 255;
+                else if (st->border_radius) b->border_radius = st->border_radius;
+                if ((st->set_mask & AW_CSS_SET_BOX_SHADOW) && (st->shadow_color >> 24) > 0) {
+                    b->shadow_color = st->shadow_color;
+                    b->shadow_x = st->shadow_x; b->shadow_y = st->shadow_y;
+                    b->shadow_blur = st->shadow_blur;
+                }
                 if (lc->href && lc->href[0]) {
                     b->flags |= AW_BOX_IS_LINK;
                     b->href = aw_arena_strdup(&lc->tab->layout_arena, lc->href);
@@ -2776,13 +3805,42 @@ static void aw_layout_inline_control(aw_layout_ctx_t *lc, int node_idx, const aw
         aw_layout_box_t *b = aw_push_box(lc->app, lc->tab, lc->line_x, lc->cur_y, bw, bh, node_idx);
         if (b) {
             int bi = lc->tab->box_count - 1;
-            b->flags |= AW_BOX_IS_BUTTON | AW_BOX_HAS_BG | AW_BOX_HAS_BORDER | AW_BOX_CENTER | AW_BOX_NO_UNDERLINE;
+            uint64_t bmask = AW_CSS_SET_BORDER_T | AW_CSS_SET_BORDER_R | AW_CSS_SET_BORDER_B | AW_CSS_SET_BORDER_L;
+            bool css_no_border = ((st->set_mask & bmask) != 0) &&
+                                 !(st->border_top || st->border_right || st->border_bottom || st->border_left);
+            b->flags |= AW_BOX_IS_BUTTON | AW_BOX_HAS_BG | AW_BOX_CENTER | AW_BOX_NO_UNDERLINE;
             b->img_idx = (int16_t)fi;
             b->bg = (st->set_mask & AW_CSS_SET_BG) ? st->bg : 0xFFF1F5F9U;
             b->fg = (st->set_mask & AW_CSS_SET_FG) ? st->fg : 0xFF1E293BU;
-            b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFFCBD5E1U;
-            b->border_w = b->border_top = b->border_right = b->border_bottom = b->border_left = 1;
-            b->border_radius = st->border_radius ? st->border_radius : 4;
+            b->font_flags = lc->font_flags;
+            b->letter_spacing = st->letter_spacing ? st->letter_spacing : lc->letter_spacing;
+            b->clip_x0 = lc->clip_x0; b->clip_y0 = lc->clip_y0;
+            b->clip_x1 = lc->clip_x1; b->clip_y1 = lc->clip_y1;
+            if ((st->set_mask & AW_CSS_SET_GRADIENT) && (st->bg2 >> 24) > 0) {
+                b->flags |= AW_BOX_HAS_GRADIENT;
+                b->bg = st->bg; b->bg2 = st->bg2; b->grad_dir = st->grad_dir;
+            }
+            if ((st->set_mask & AW_CSS_SET_BOX_SHADOW) && (st->shadow_color >> 24) > 0) {
+                b->shadow_color = st->shadow_color;
+                b->shadow_x = st->shadow_x; b->shadow_y = st->shadow_y;
+                b->shadow_blur = st->shadow_blur;
+            }
+            if ((st->set_mask & AW_CSS_SET_TEXT_SHADOW) && (st->text_shadow_color >> 24) > 0) {
+                b->text_shadow_color = st->text_shadow_color;
+                b->text_shadow_x = st->text_shadow_x; b->text_shadow_y = st->text_shadow_y;
+            }
+            if (!css_no_border && st->border_style != AW_BSTYLE_NONE) {
+                b->flags |= AW_BOX_HAS_BORDER;
+                b->border_style = st->border_style;
+                if (st->set_mask & AW_CSS_SET_BDR_CURRENT) b->border_color = b->fg;
+                else b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFFCBD5E1U;
+                b->border_top = st->border_top ? st->border_top : 1;
+                b->border_right = st->border_right ? st->border_right : 1;
+                b->border_bottom = st->border_bottom ? st->border_bottom : 1;
+                b->border_left = st->border_left ? st->border_left : 1;
+                b->border_w = b->border_top;
+            }
+            b->border_radius = st->rad_pct ? 255 : (st->border_radius ? st->border_radius : 4);
             b->font_size = (uint8_t)px;
             b->text = aw_arena_strdup(&lc->tab->layout_arena, label);
             aw_inline_add_box(lc, bi, bw + 6, bh + 4);
@@ -2798,13 +3856,32 @@ static void aw_layout_inline_control(aw_layout_ctx_t *lc, int node_idx, const aw
         aw_layout_box_t *b = aw_push_box(lc->app, lc->tab, lc->line_x, lc->cur_y, iw, ih, node_idx);
         if (b) {
             int bi = lc->tab->box_count - 1;
-            b->flags |= AW_BOX_IS_INPUT | AW_BOX_HAS_BG | AW_BOX_HAS_BORDER;
+            uint64_t bmask = AW_CSS_SET_BORDER_T | AW_CSS_SET_BORDER_R | AW_CSS_SET_BORDER_B | AW_CSS_SET_BORDER_L;
+            bool css_no_border = ((st->set_mask & bmask) != 0) &&
+                                 !(st->border_top || st->border_right || st->border_bottom || st->border_left);
+            b->flags |= AW_BOX_IS_INPUT | AW_BOX_HAS_BG;
             b->img_idx = (int16_t)fi;
             b->bg = (st->set_mask & AW_CSS_SET_BG) ? st->bg : 0xFFFFFFFFU;
             b->fg = (st->set_mask & AW_CSS_SET_FG) ? st->fg : 0xFF0F172AU;
-            b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFF94A3B8U;
-            b->border_w = b->border_top = b->border_right = b->border_bottom = b->border_left = 1;
-            b->border_radius = st->border_radius ? st->border_radius : 4;
+            b->clip_x0 = lc->clip_x0; b->clip_y0 = lc->clip_y0;
+            b->clip_x1 = lc->clip_x1; b->clip_y1 = lc->clip_y1;
+            if ((st->set_mask & AW_CSS_SET_BOX_SHADOW) && (st->shadow_color >> 24) > 0) {
+                b->shadow_color = st->shadow_color;
+                b->shadow_x = st->shadow_x; b->shadow_y = st->shadow_y;
+                b->shadow_blur = st->shadow_blur;
+            }
+            if (!css_no_border && st->border_style != AW_BSTYLE_NONE) {
+                b->flags |= AW_BOX_HAS_BORDER;
+                b->border_style = st->border_style;
+                if (st->set_mask & AW_CSS_SET_BDR_CURRENT) b->border_color = b->fg;
+                else b->border_color = (st->set_mask & AW_CSS_SET_BORDER_COLOR) ? st->border_color : 0xFF94A3B8U;
+                b->border_top = st->border_top ? st->border_top : 1;
+                b->border_right = st->border_right ? st->border_right : 1;
+                b->border_bottom = st->border_bottom ? st->border_bottom : 1;
+                b->border_left = st->border_left ? st->border_left : 1;
+                b->border_w = b->border_top;
+            }
+            b->border_radius = st->rad_pct ? 255 : (st->border_radius ? st->border_radius : 4);
             b->font_size = (uint8_t)px;
             b->text = aw_arena_strdup(&lc->tab->layout_arena, label);
             aw_inline_add_box(lc, bi, iw + 6, ih + 4);
@@ -2890,6 +3967,7 @@ static void aw_layout_flex(aw_layout_ctx_t *lc, int node_idx, const aw_css_style
     int el = lc->left, er = lc->right;
     int avail = er - el;
     int gap = st->gap_px > 0 ? st->gap_px : 0;
+    int rgap = st->row_gap_px > 0 ? st->row_gap_px : gap;
 
     int children[64];
     int ccnt = 0;
@@ -2909,30 +3987,40 @@ static void aw_layout_flex(aw_layout_ctx_t *lc, int node_idx, const aw_css_style
 
     if (st->flex_dir == 1) { /* column */
         for (int i = 0; i < ccnt; i++) {
+            aw_dom_node_t *cn = &lc->tab->nodes[children[i]];
             int bi0 = lc->tab->box_count;
             int y0 = lc->cur_y;
             aw_layout_node(lc, children[i], depth + 1);
             aw_inline_flush(lc);
-            if (st->align_items == AW_ALIGN_CENTER && lc->tab->box_count > bi0) {
+            uint8_t al = (!cn->is_text && cn->comp.align_self) ? (uint8_t)(cn->comp.align_self == 4 ? AW_ALIGN_STRETCH : cn->comp.align_self) : st->align_items;
+            if ((al == AW_ALIGN_CENTER || al == AW_ALIGN_END) && lc->tab->box_count > bi0) {
                 int min_x = 99999, max_x = -99999;
                 for (int k = bi0; k < lc->tab->box_count; k++) {
                     if (lc->tab->boxes[k].x < min_x) min_x = lc->tab->boxes[k].x;
                     if (lc->tab->boxes[k].x + lc->tab->boxes[k].w > max_x) max_x = lc->tab->boxes[k].x + lc->tab->boxes[k].w;
                 }
                 int cw = max_x - min_x;
-                if (cw > 0 && cw < avail) aw_shift_boxes(lc->tab, bi0, lc->tab->box_count, (avail - cw) / 2, 0);
+                if (cw > 0 && cw < avail) {
+                    int dx = (al == AW_ALIGN_CENTER) ? (avail - cw) / 2 : (avail - cw);
+                    aw_shift_boxes(lc->tab, bi0, lc->tab->box_count, dx, 0);
+                }
             }
-            if (lc->cur_y > y0 && i + 1 < ccnt) lc->cur_y += gap;
+            if (lc->cur_y > y0 && i + 1 < ccnt) lc->cur_y += rgap;
         }
         return;
     }
 
-    /* Row flex with wrapping, flex-grow, justify-content, and align-items */
+    /* Row flex with wrapping, flex-grow, flex-basis, justify-content, align-items, align-self, auto-margin push */
     int pref[64], grow[64];
     int total_pref = 0, total_grow = 0;
     for (int i = 0; i < ccnt; i++) {
         aw_dom_node_t *cn = &lc->tab->nodes[children[i]];
-        pref[i] = aw_estimate_pref_width(lc->tab, children[i], lc->zoom, avail, 0);
+        if (!cn->is_text && (cn->comp.set_mask & AW_CSS_SET_FLEX_BASIS)) {
+            pref[i] = cn->comp.flex_basis_pct > 0 ? (avail * cn->comp.flex_basis_pct) / 100 : cn->comp.flex_basis_px;
+            if (pref[i] < 16) pref[i] = 16;
+        } else {
+            pref[i] = aw_estimate_pref_width(lc->tab, children[i], lc->zoom, avail, 0);
+        }
         grow[i] = cn->is_text ? 0 : (int)cn->comp.flex_grow;
         total_pref += pref[i];
         total_grow += grow[i];
@@ -2971,15 +4059,29 @@ static void aw_layout_flex(aw_layout_ctx_t *lc, int node_idx, const aw_css_style
         int used = gap * (rcnt - 1);
         for (int i = 0; i < rcnt; i++) used += item_w[i];
         int rem = avail - used;
+        /* Check for margin-left: auto push inside flex row (classic navbar right-align) */
+        int auto_push_idx = -1;
+        if (rem > 0) {
+            for (int i = 0; i < rcnt; i++) {
+                aw_dom_node_t *cn = &lc->tab->nodes[children[row_start + i]];
+                if (!cn->is_text && (cn->comp.mar_auto_mask & AW_MAR_AUTO_LEFT)) {
+                    auto_push_idx = i;
+                    break;
+                }
+            }
+        }
         int cx = el;
         int extra_gap = 0;
-        if (rem > 0) {
+        if (rem > 0 && auto_push_idx < 0) {
             if (st->justify == AW_JUSTIFY_CENTER) cx += rem / 2;
             else if (st->justify == AW_JUSTIFY_END) cx += rem;
             else if (st->justify == AW_JUSTIFY_BETWEEN && rcnt > 1) extra_gap = rem / (rcnt - 1);
             else if (st->justify == AW_JUSTIFY_AROUND && rcnt > 0) {
                 extra_gap = rem / rcnt;
                 cx += extra_gap / 2;
+            } else if (st->justify == AW_JUSTIFY_EVENLY && rcnt > 0) {
+                extra_gap = rem / (rcnt + 1);
+                cx += extra_gap;
             }
         }
         (void)total_pref; (void)total_grow;
@@ -2987,6 +4089,7 @@ static void aw_layout_flex(aw_layout_ctx_t *lc, int node_idx, const aw_css_style
         int row_h = 0;
         int bstart[64], bend[64], ih[64];
         for (int i = 0; i < rcnt; i++) {
+            if (i == auto_push_idx && rem > 0) cx += rem;
             aw_layout_ctx_t sub = *lc;
             sub.left = cx;
             sub.right = cx + item_w[i];
@@ -2997,8 +4100,17 @@ static void aw_layout_flex(aw_layout_ctx_t *lc, int node_idx, const aw_css_style
             sub.line_has_non_ws = false;
             sub.float_l_w = sub.float_r_w = 0;
             bstart[i] = lc->tab->box_count;
+            aw_dom_node_t *fn = &lc->tab->nodes[children[row_start + i]];
+            uint8_t saved_disp = fn->is_text ? 0 : fn->comp.display;
+            if (!fn->is_text && fn->comp.display == AW_DISP_INLINE &&
+                ((fn->comp.set_mask & (AW_CSS_SET_BG | AW_CSS_SET_GRADIENT | AW_CSS_SET_BOX_SHADOW |
+                                       AW_CSS_SET_BORDER_T | AW_CSS_SET_BORDER_R | AW_CSS_SET_BORDER_B | AW_CSS_SET_BORDER_L |
+                                       AW_CSS_SET_WIDTH | AW_CSS_SET_HEIGHT | AW_CSS_SET_PAD_L | AW_CSS_SET_PAD_R)) != 0)) {
+                fn->comp.display = AW_DISP_INLINE_BLOCK;
+            }
             aw_layout_node(&sub, children[row_start + i], depth + 1);
             aw_inline_flush(&sub);
+            if (!fn->is_text) fn->comp.display = saved_disp;
             bend[i] = lc->tab->box_count;
             ih[i] = sub.cur_y - row_y0;
             if (ih[i] > row_h) row_h = ih[i];
@@ -3006,13 +4118,15 @@ static void aw_layout_flex(aw_layout_ctx_t *lc, int node_idx, const aw_css_style
             if (sub.max_y > lc->max_y) lc->max_y = sub.max_y;
             cx += item_w[i] + gap + extra_gap;
         }
-        if (st->align_items == AW_ALIGN_CENTER || st->align_items == AW_ALIGN_END) {
-            for (int i = 0; i < rcnt; i++) {
-                int dy = (st->align_items == AW_ALIGN_CENTER) ? (row_h - ih[i]) / 2 : (row_h - ih[i]);
+        for (int i = 0; i < rcnt; i++) {
+            aw_dom_node_t *cn = &lc->tab->nodes[children[row_start + i]];
+            uint8_t al = (!cn->is_text && cn->comp.align_self) ? (uint8_t)(cn->comp.align_self == 4 ? AW_ALIGN_STRETCH : cn->comp.align_self) : st->align_items;
+            if (al == AW_ALIGN_CENTER || al == AW_ALIGN_END) {
+                int dy = (al == AW_ALIGN_CENTER) ? (row_h - ih[i]) / 2 : (row_h - ih[i]);
                 if (dy > 0) aw_shift_boxes(lc->tab, bstart[i], bend[i], 0, dy);
             }
         }
-        lc->cur_y = row_y0 + row_h + (row_end < ccnt ? gap : 0);
+        lc->cur_y = row_y0 + row_h + (row_end < ccnt ? rgap : 0);
         if (lc->cur_y > lc->max_y) lc->max_y = lc->cur_y;
         row_start = row_end;
     }
@@ -3020,11 +4134,36 @@ static void aw_layout_flex(aw_layout_ctx_t *lc, int node_idx, const aw_css_style
 
 static void aw_layout_grid(aw_layout_ctx_t *lc, int node_idx, const aw_css_style_t *st, int depth) {
     aw_dom_node_t *dn = &lc->tab->nodes[node_idx];
-    int cols = st->grid_cols >= 1 ? st->grid_cols : 2;
     int gap = st->gap_px > 0 ? st->gap_px : 8;
+    int rgap = st->row_gap_px > 0 ? st->row_gap_px : gap;
     int avail = lc->right - lc->left;
-    int cw = (avail - gap * (cols - 1)) / cols;
-    if (cw < 40) cw = 40;
+    int cols = st->grid_cols >= 1 ? st->grid_cols : 2;
+    if (st->grid_auto_fit && st->grid_min_px >= 40) {
+        int fit = (avail + gap) / (st->grid_min_px + gap);
+        if (fit < 1) fit = 1;
+        if (fit > 12) fit = 12;
+        cols = fit;
+    }
+    if (cols > 12) cols = 12;
+
+    int col_w[12], col_x[12];
+    int total_fr = 0;
+    for (int k = 0; k < cols; k++) {
+        int fr = (k < 8 && st->grid_fr[k] > 0) ? (int)st->grid_fr[k] : 1;
+        total_fr += fr;
+    }
+    if (total_fr < 1) total_fr = cols;
+    int track_avail = avail - gap * (cols - 1);
+    if (track_avail < cols * 40) track_avail = cols * 40;
+    int xacc = lc->left;
+    for (int k = 0; k < cols; k++) {
+        int fr = (k < 8 && st->grid_fr[k] > 0) ? (int)st->grid_fr[k] : 1;
+        col_x[k] = xacc;
+        col_w[k] = (track_avail * fr) / total_fr;
+        if (k == cols - 1) col_w[k] = (lc->left + avail) - xacc;
+        if (col_w[k] < 24) col_w[k] = 24;
+        xacc += col_w[k] + gap;
+    }
 
     int children[64], ccnt = 0;
     for (int c = dn->first_child; c >= 0 && ccnt < 64; c = lc->tab->nodes[c].next_sibling) {
@@ -3032,26 +4171,37 @@ static void aw_layout_grid(aw_layout_ctx_t *lc, int node_idx, const aw_css_style
         if (lc->tab->nodes[c].comp.display == AW_DISP_NONE) continue;
         children[ccnt++] = c;
     }
-    for (int i = 0; i < ccnt; i += cols) {
+    int i = 0;
+    while (i < ccnt) {
         int row_y0 = lc->cur_y;
         int row_h = 0;
-        for (int k = 0; k < cols && i + k < ccnt; k++) {
+        int col = 0;
+        while (i < ccnt && col < cols) {
+            aw_dom_node_t *cn = &lc->tab->nodes[children[i]];
+            int span = (cn->comp.grid_col_span >= 1) ? cn->comp.grid_col_span : 1;
+            if (span > cols - col) span = cols - col;
+            if (col > 0 && span > cols - col) break;
+            int cw = 0;
+            for (int s = 0; s < span; s++) cw += col_w[col + s] + (s > 0 ? gap : 0);
             aw_layout_ctx_t sub = *lc;
-            sub.left = lc->left + k * (cw + gap);
-            sub.right = sub.left + cw;
+            sub.left = col_x[col];
+            sub.right = col_x[col] + cw;
             sub.line_x = sub.left;
             sub.cur_y = row_y0;
             sub.line_cnt = 0;
             sub.line_h = 0;
             sub.line_has_non_ws = false;
             sub.float_l_w = sub.float_r_w = 0;
-            aw_layout_node(&sub, children[i + k], depth + 1);
+            aw_layout_node(&sub, children[i], depth + 1);
             aw_inline_flush(&sub);
             int h = sub.cur_y - row_y0;
             if (h > row_h) row_h = h;
             lc->img_fetched = sub.img_fetched;
+            if (sub.max_y > lc->max_y) lc->max_y = sub.max_y;
+            col += span;
+            i++;
         }
-        lc->cur_y = row_y0 + row_h + (i + cols < ccnt ? gap : 0);
+        lc->cur_y = row_y0 + row_h + (i < ccnt ? rgap : 0);
         if (lc->cur_y > lc->max_y) lc->max_y = lc->cur_y;
     }
 }
@@ -3089,6 +4239,14 @@ static void aw_layout_table(aw_layout_ctx_t *lc, int node_idx, int depth) {
             int span = cn->colspan > 1 ? cn->colspan : 1;
             if (span == 1) {
                 int pw = aw_estimate_pref_width(tab, c, lc->zoom, table_w, 0) + 12;
+                if (cn->comp.set_mask & AW_CSS_SET_WIDTH) {
+                    if (cn->comp.width_pct > 0) {
+                        int pct_w = (table_w * cn->comp.width_pct) / 100;
+                        if (pct_w > pw) pw = pct_w;
+                    } else if (cn->comp.width_px > 0 && cn->comp.width_px > pw) {
+                        pw = cn->comp.width_px;
+                    }
+                }
                 if (pw > col_pref[col]) col_pref[col] = pw;
             }
             col += span;
@@ -3121,6 +4279,7 @@ static void aw_layout_table(aw_layout_ctx_t *lc, int node_idx, int depth) {
     /* Pass 2: recursively lay out every cell with full block+inline engine */
     for (int r = 0; r < rcnt; r++) {
         aw_dom_node_t *rn = &tab->nodes[rows[r]];
+        uint8_t row_align = (rn->comp.set_mask & AW_CSS_SET_ALIGN) ? rn->comp.align : lc->align;
         int row_y0 = lc->cur_y;
         int row_h = 0;
         int col = 0;
@@ -3167,7 +4326,7 @@ static void aw_layout_table(aw_layout_ctx_t *lc, int node_idx, int depth) {
             sub.fg = (cn->comp.set_mask & AW_CSS_SET_FG) ? cn->comp.fg : lc->fg;
             sub.font_px = cn->comp.font_px ? cn->comp.font_px : lc->font_px;
             sub.font_flags = (uint16_t)(lc->font_flags | cn->comp.font_flags);
-            sub.align = (cn->comp.set_mask & AW_CSS_SET_ALIGN) ? cn->comp.align : 0;
+            sub.align = (cn->comp.set_mask & AW_CSS_SET_ALIGN) ? cn->comp.align : row_align;
             for (int ch = cn->first_child; ch >= 0; ch = tab->nodes[ch].next_sibling) {
                 aw_layout_node(&sub, ch, depth + 1);
             }
@@ -3214,6 +4373,12 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
     uint16_t old_px = lc->font_px;
     uint16_t old_ff = lc->font_flags;
     uint8_t  old_al = lc->align;
+    uint8_t  old_lst = lc->list_style_type;
+    int16_t  old_lcnt = lc->list_counter;
+    int8_t   old_ls = lc->letter_spacing;
+    int8_t   old_tsx = lc->text_shadow_x, old_tsy = lc->text_shadow_y;
+    uint32_t old_tsc = lc->text_shadow_color;
+    int32_t  old_cx0 = lc->clip_x0, old_cy0 = lc->clip_y0, old_cx1 = lc->clip_x1, old_cy1 = lc->clip_y1;
     const char *old_href = lc->href;
 
     if (st->set_mask & AW_CSS_SET_FG) lc->fg = st->fg;
@@ -3224,21 +4389,74 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
     else if (st->set_mask & AW_CSS_SET_FONT_BOLD) lc->font_flags &= (uint16_t)~AW_FONT_BOLD;
     if (st->font_flags & AW_FONT_ITALIC) lc->font_flags |= AW_FONT_ITALIC;
     else if (st->set_mask & AW_CSS_SET_FONT_ITALIC) lc->font_flags &= (uint16_t)~AW_FONT_ITALIC;
-    if (st->font_flags & AW_FONT_MONO) lc->font_flags |= AW_FONT_MONO;
-    if (st->font_flags & AW_FONT_SERIF) lc->font_flags |= AW_FONT_SERIF;
+    if (st->font_flags & AW_FONT_MONO) { lc->font_flags |= AW_FONT_MONO; lc->font_flags &= (uint16_t)~AW_FONT_SERIF; }
+    if (st->font_flags & AW_FONT_SERIF) { lc->font_flags |= AW_FONT_SERIF; lc->font_flags &= (uint16_t)~AW_FONT_MONO; }
     if (st->font_flags & AW_FONT_PRE) lc->font_flags |= AW_FONT_PRE;
     if (st->font_flags & AW_FONT_NOWRAP) lc->font_flags |= AW_FONT_NOWRAP;
-    if (st->font_flags & AW_FONT_UPPERCASE) lc->font_flags |= AW_FONT_UPPERCASE;
+    if (st->set_mask & AW_CSS_SET_TEXT_XFORM) {
+        lc->font_flags &= (uint16_t)~(AW_FONT_UPPERCASE | AW_FONT_LOWERCASE | AW_FONT_CAPITALIZE);
+        lc->font_flags |= (uint16_t)(st->font_flags & (AW_FONT_UPPERCASE | AW_FONT_LOWERCASE | AW_FONT_CAPITALIZE));
+    }
     if (st->font_flags & AW_FONT_UNDERLINE) { lc->font_flags |= AW_FONT_UNDERLINE; lc->font_flags &= (uint16_t)~AW_FONT_NO_UNDERLINE; }
     if (st->font_flags & AW_FONT_NO_UNDERLINE) { lc->font_flags |= AW_FONT_NO_UNDERLINE; lc->font_flags &= (uint16_t)~AW_FONT_UNDERLINE; }
+    if (st->font_flags & AW_FONT_OVERLINE) lc->font_flags |= AW_FONT_OVERLINE;
     if (st->font_flags & AW_FONT_STRIKE) lc->font_flags |= AW_FONT_STRIKE;
+    if (st->set_mask & AW_CSS_SET_LETTER_SP) lc->letter_spacing = st->letter_spacing;
+    if (st->set_mask & AW_CSS_SET_TEXT_SHADOW) {
+        lc->text_shadow_color = st->text_shadow_color;
+        lc->text_shadow_x = st->text_shadow_x;
+        lc->text_shadow_y = st->text_shadow_y;
+    }
     if (st->set_mask & AW_CSS_SET_ALIGN) lc->align = st->align;
     else if (strcasecmp(tag, "center") == 0) lc->align = 1;
+    if (st->set_mask & AW_CSS_SET_LIST_STYLE) lc->list_style_type = st->list_style_type;
+    if (strcasecmp(tag, "ol") == 0) {
+        lc->list_style_type = (st->set_mask & AW_CSS_SET_LIST_STYLE) ? st->list_style_type : AW_LIST_DECIMAL;
+        lc->list_counter = 0;
+    } else if (strcasecmp(tag, "ul") == 0) {
+        lc->list_style_type = (st->set_mask & AW_CSS_SET_LIST_STYLE) ? st->list_style_type : AW_LIST_DISC;
+        lc->list_counter = 0;
+    }
     if (strcasecmp(tag, "a") == 0 && dn->href && dn->href[0]) {
         lc->href = dn->href;
         if (!(st->set_mask & AW_CSS_SET_FG)) lc->fg = tab->page_link;
         if (!(st->font_flags & AW_FONT_NO_UNDERLINE)) lc->font_flags |= AW_FONT_UNDERLINE;
     }
+
+    /* HTML5 <video>, <audio>, and <picture> elements */
+    if (strcasecmp(tag, "video") == 0) {
+        aw_layout_media(lc, node_idx, st, AW_MEDIA_VIDEO);
+        goto restore;
+    }
+    if (strcasecmp(tag, "audio") == 0) {
+        aw_layout_media(lc, node_idx, st, AW_MEDIA_AUDIO);
+        goto restore;
+    }
+    if (strcasecmp(tag, "picture") == 0) {
+        const char *best_src = NULL;
+        int img_child = -1;
+        for (int c = dn->first_child; c >= 0; c = tab->nodes[c].next_sibling) {
+            aw_dom_node_t *cn = &tab->nodes[c];
+            if (cn->is_text || !cn->tag) continue;
+            if (strcasecmp(cn->tag, "source") == 0 && cn->src && cn->src[0]) {
+                const char *tp = cn->script_type ? cn->script_type : "";
+                if (!best_src || strcasestr(tp, "webp") || strcasestr(tp, "svg") ||
+                    strcasestr(tp, "png") || strcasestr(tp, "gif")) {
+                    best_src = cn->src;
+                }
+            } else if (strcasecmp(cn->tag, "img") == 0) {
+                img_child = c;
+            }
+        }
+        if (img_child >= 0) {
+            const char *saved = tab->nodes[img_child].src;
+            if (best_src) tab->nodes[img_child].src = best_src;
+            aw_layout_node(lc, img_child, depth + 1);
+            tab->nodes[img_child].src = saved;
+        }
+        goto restore;
+    }
+    if (strcasecmp(tag, "source") == 0) goto restore;
 
     /* Inline replaced elements / form controls */
     if (strcasecmp(tag, "img") == 0 || strcasecmp(tag, "svg") == 0 ||
@@ -3272,7 +4490,9 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
         int pad_l = st->pad_left, pad_r = st->pad_right, pad_t = st->pad_top, pad_b = st->pad_bottom;
         int bl = st->border_left, br = st->border_right, bt = st->border_top, bb = st->border_bottom;
         int bg_bi = -1;
-        if (((st->set_mask & AW_CSS_SET_BG) && (st->bg >> 24) > 0) || bl || br || bt || bb) {
+        if (((st->set_mask & AW_CSS_SET_BG) && (st->bg >> 24) > 0) ||
+            (st->set_mask & AW_CSS_SET_GRADIENT) ||
+            (st->set_mask & AW_CSS_SET_BOX_SHADOW) || bl || br || bt || bb) {
             aw_layout_box_t *bgb = aw_push_box(lc->app, tab, lc->line_x, lc->cur_y, iw, 20, node_idx);
             if (bgb) { bg_bi = tab->box_count - 1; aw_box_apply_style(bgb, st, lc->fg); }
         }
@@ -3288,7 +4508,10 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
             aw_inline_flush(&sub);
         }
         int ih = sub.cur_y + pad_t + pad_b + bt + bb;
-        if (ih < 18) ih = 18;
+        if (st->height_px > 0 && ih < st->height_px) ih = st->height_px;
+        if (st->min_height_px > 0 && ih < st->min_height_px) ih = st->min_height_px;
+        if (ih < 18 && !(st->set_mask & AW_CSS_SET_HEIGHT)) ih = 18;
+        if (ih < 4) ih = 4;
         int bi1 = tab->box_count;
         int target_x = lc->line_x;
         int target_y = lc->cur_y;
@@ -3298,6 +4521,12 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
             target_y = lc->cur_y;
         }
         target_x += st->mar_left;
+        if (st->position == AW_POS_RELATIVE) {
+            if (st->set_mask & AW_CSS_SET_POS_LEFT) target_x += st->pos_left;
+            else if (st->set_mask & AW_CSS_SET_POS_RIGHT) target_x -= st->pos_right;
+            if (st->set_mask & AW_CSS_SET_POS_TOP) target_y += st->pos_top;
+            else if (st->set_mask & AW_CSS_SET_POS_BOTTOM) target_y -= st->pos_bottom;
+        }
         if (bg_bi >= 0) {
             tab->boxes[bg_bi].x = target_x;
             tab->boxes[bg_bi].y = target_y;
@@ -3309,6 +4538,8 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
         if (ih > lc->line_h) lc->line_h = ih;
         if (lc->line_cnt < AW_MAX_LINE_ITEMS) {
             lc->line_items[lc->line_cnt].box_idx = bg_bi;
+            lc->line_items[lc->line_cnt].child_bi0 = bi0;
+            lc->line_items[lc->line_cnt].child_bi1 = bi1;
             lc->line_items[lc->line_cnt].w = iw;
             lc->line_items[lc->line_cnt].h = ih;
             lc->line_cnt++;
@@ -3330,6 +4561,40 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
 
     /* Block-level element */
     aw_inline_flush(lc);
+
+    /* Out-of-flow position: absolute / fixed (placed without advancing sibling flow) */
+    if (st->position == AW_POS_ABSOLUTE || st->position == AW_POS_FIXED) {
+        int avail = lc->right - lc->left;
+        int pw = (st->width_px > 0) ? st->width_px : ((st->width_pct > 0) ? (avail * st->width_pct) / 100 : (avail / 2));
+        if (pw > avail) pw = avail;
+        if (pw < 32) pw = 32;
+        int px = (st->set_mask & AW_CSS_SET_POS_LEFT) ? (lc->left + st->pos_left)
+               : ((st->set_mask & AW_CSS_SET_POS_RIGHT) ? (lc->right - pw - st->pos_right) : lc->left);
+        int py = (st->set_mask & AW_CSS_SET_POS_TOP) ? (lc->cur_y + st->pos_top) : lc->cur_y;
+        int bg_bi = -1;
+        if (((st->set_mask & AW_CSS_SET_BG) && (st->bg >> 24) > 0) ||
+            (st->set_mask & AW_CSS_SET_GRADIENT) ||
+            (st->set_mask & AW_CSS_SET_BOX_SHADOW) ||
+            st->border_top || st->border_right || st->border_bottom || st->border_left) {
+            aw_layout_box_t *bgb = aw_push_box(lc->app, tab, px, py, pw, 20, node_idx);
+            if (bgb) { bg_bi = tab->box_count - 1; aw_box_apply_style(bgb, st, lc->fg); }
+        }
+        aw_layout_ctx_t sub = *lc;
+        sub.left = px + st->border_left + st->pad_left;
+        sub.right = px + pw - st->border_right - st->pad_right;
+        if (sub.right < sub.left + 16) sub.right = sub.left + 16;
+        sub.line_x = sub.left;
+        sub.cur_y = py + st->border_top + st->pad_top;
+        sub.line_cnt = 0; sub.line_h = 0; sub.line_has_non_ws = false;
+        for (int c = dn->first_child; c >= 0; c = tab->nodes[c].next_sibling) aw_layout_node(&sub, c, depth + 1);
+        aw_inline_flush(&sub);
+        int ph = (sub.cur_y - py) + st->pad_bottom + st->border_bottom;
+        if (st->height_px > 0 && ph < st->height_px) ph = st->height_px;
+        if (bg_bi >= 0) tab->boxes[bg_bi].h = ph > 2 ? ph : 2;
+        if (py + ph > lc->max_y) lc->max_y = py + ph;
+        lc->img_fetched = sub.img_fetched;
+        goto restore;
+    }
 
     /* Clear floats */
     if (st->clear_mode == AW_CLEAR_LEFT || st->clear_mode == AW_CLEAR_BOTH) {
@@ -3363,9 +4628,15 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
 
     int el = aw_eff_left(lc);
     int er = aw_eff_right(lc);
+    int pad_t = st->pad_top, pad_r = st->pad_right, pad_b = st->pad_bottom, pad_l = st->pad_left;
+    int bt = st->border_top, br = st->border_right, bb = st->border_bottom, bl = st->border_left;
     int avail_w = er - el - (st->mar_auto_mask ? 0 : (st->mar_left + st->mar_right));
     if (avail_w < 32) avail_w = 32;
     int box_w = aw_compute_box_width(st, avail_w);
+    if ((st->set_mask & AW_CSS_SET_BOX_SIZING) && st->box_sizing == 0 && (st->set_mask & AW_CSS_SET_WIDTH)) {
+        int exp_w = box_w + pad_l + pad_r + bl + br;
+        if (exp_w <= er - el) box_w = exp_w;
+    }
     int box_x = el + ((st->mar_auto_mask & AW_MAR_AUTO_LEFT) ? 0 : st->mar_left);
 
     /* Horizontal centering via margin: auto! */
@@ -3379,19 +4650,24 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
 
     if (st->mar_top > 0) lc->cur_y += st->mar_top;
     int box_y = lc->cur_y;
-    int pad_t = st->pad_top, pad_r = st->pad_right, pad_b = st->pad_bottom, pad_l = st->pad_left;
-    int bt = st->border_top, br = st->border_right, bb = st->border_bottom, bl = st->border_left;
+    int rel_bi0 = tab->box_count;
 
-    /* Reserve background/border box if visible */
+    /* Reserve background/border/shadow box if visible */
     int bg_bi = -1;
-    bool has_bg = ((st->set_mask & AW_CSS_SET_BG) && (st->bg >> 24) > 0 &&
-                   strcasecmp(tag, "html") != 0 && strcasecmp(tag, "body") != 0);
+    bool has_bg = (((st->set_mask & AW_CSS_SET_BG) && (st->bg >> 24) > 0) ||
+                   ((st->set_mask & AW_CSS_SET_GRADIENT) && (st->bg2 >> 24) > 0)) &&
+                  strcasecmp(tag, "html") != 0 && strcasecmp(tag, "body") != 0;
+    bool has_sh = ((st->set_mask & AW_CSS_SET_BOX_SHADOW) && (st->shadow_color >> 24) > 0);
     bool has_bdr = (bt || br || bb || bl);
-    if (has_bg || has_bdr) {
+    if (has_bg || has_bdr || has_sh) {
         aw_layout_box_t *bgb = aw_push_box(lc->app, tab, box_x, box_y, box_w, 16, node_idx);
         if (bgb) {
             bg_bi = tab->box_count - 1;
             aw_box_apply_style(bgb, st, lc->fg);
+            if (lc->clip_y1 > lc->clip_y0) {
+                bgb->clip_x0 = lc->clip_x0; bgb->clip_y0 = lc->clip_y0;
+                bgb->clip_x1 = lc->clip_x1; bgb->clip_y1 = lc->clip_y1;
+            }
         }
     }
 
@@ -3401,12 +4677,38 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
     if (lc->right < lc->left + 20) lc->right = lc->left + 20;
     lc->line_x = lc->left;
     lc->cur_y = box_y + bt + pad_t;
+    if (st->set_mask & AW_CSS_SET_TEXT_INDENT) lc->pending_indent = st->text_indent;
 
-    /* List item bullet (only when list-style != none) */
+    /* Activate overflow: hidden clip region at the padding edge when bounded */
+    if (st->overflow_hidden && st->height_px > 0) {
+        int nx0 = box_x + bl;
+        int ny0 = box_y + bt;
+        int nx1 = box_x + box_w - br;
+        int ny1 = box_y + st->height_px - bb;
+        if (lc->clip_y1 > lc->clip_y0) {
+            if (lc->clip_x0 > nx0) nx0 = lc->clip_x0;
+            if (lc->clip_y0 > ny0) ny0 = lc->clip_y0;
+            if (lc->clip_x1 > lc->clip_x0 && lc->clip_x1 < nx1) nx1 = lc->clip_x1;
+            if (lc->clip_y1 < ny1) ny1 = lc->clip_y1;
+        }
+        lc->clip_x0 = nx0; lc->clip_y0 = ny0;
+        lc->clip_x1 = nx1; lc->clip_y1 = ny1;
+    }
+
+    /* List item marker (bullet / circle / square / decimal / lower-alpha / upper-alpha) */
     if (strcasecmp(tag, "li") == 0 && !st->list_style_none) {
         bool parent_no_list = (dn->parent >= 0 && tab->nodes[dn->parent].comp.list_style_none);
         if (!parent_no_list) {
-            aw_emit_inline_text(lc, "\xE2\x80\xA2 ", 4, node_idx, NULL);
+            uint8_t lt = (st->set_mask & AW_CSS_SET_LIST_STYLE) ? st->list_style_type : old_lst;
+            lc->list_counter++;
+            char mk[16];
+            if (lt == AW_LIST_DECIMAL) snprintf(mk, sizeof(mk), "%d. ", (int)lc->list_counter);
+            else if (lt == AW_LIST_LOWER_ALPHA) snprintf(mk, sizeof(mk), "%c. ", (char)('a' + ((lc->list_counter - 1) % 26)));
+            else if (lt == AW_LIST_UPPER_ALPHA) snprintf(mk, sizeof(mk), "%c. ", (char)('A' + ((lc->list_counter - 1) % 26)));
+            else if (lt == AW_LIST_SQUARE) strcpy(mk, "\xE2\x96\xAA ");
+            else if (lt == AW_LIST_CIRCLE) strcpy(mk, "\xE2\x97\xA6 ");
+            else strcpy(mk, "\xE2\x80\xA2 ");
+            aw_emit_inline_text(lc, mk, strlen(mk), node_idx, NULL);
         }
     }
 
@@ -3424,12 +4726,44 @@ static void aw_layout_node(aw_layout_ctx_t *lc, int node_idx, int depth) {
     aw_inline_flush(lc);
 
     lc->cur_y += pad_b + bb;
-    if (st->height_px > 0 && lc->cur_y - box_y < st->height_px) {
+    if (st->overflow_hidden && st->height_px > 0) {
         lc->cur_y = box_y + st->height_px;
+    } else if (st->height_px > 0 && lc->cur_y - box_y < st->height_px) {
+        lc->cur_y = box_y + st->height_px;
+    }
+    if (st->min_height_px > 0 && lc->cur_y - box_y < st->min_height_px) {
+        lc->cur_y = box_y + st->min_height_px;
+    }
+    /* Vertically center content when line-height fills a fixed-height box (e.g. avatar badge) */
+    if (st->height_px > 0 && st->line_height_px >= st->height_px - bt - bb - 8) {
+        int cbi0 = (bg_bi >= 0) ? (bg_bi + 1) : rel_bi0;
+        if (tab->box_count > cbi0) {
+            int min_y = 999999, max_y = -999999;
+            for (int k = cbi0; k < tab->box_count; k++) {
+                if (tab->boxes[k].y < min_y) min_y = tab->boxes[k].y;
+                if (tab->boxes[k].y + tab->boxes[k].h > max_y) max_y = tab->boxes[k].y + tab->boxes[k].h;
+            }
+            int inner_h = st->height_px - bt - bb;
+            int content_h = max_y - min_y;
+            if (content_h > 0 && content_h < inner_h) {
+                int target_top = box_y + bt + (inner_h - content_h) / 2;
+                int dy = target_top - min_y;
+                if (dy != 0) aw_shift_boxes(tab, cbi0, tab->box_count, 0, dy);
+            }
+        }
     }
     if (bg_bi >= 0) {
         int bh = lc->cur_y - box_y;
         tab->boxes[bg_bi].h = bh > 2 ? bh : 2;
+    }
+    /* Apply position: relative visual offset without shifting flow */
+    if (st->position == AW_POS_RELATIVE) {
+        int dx = 0, dy = 0;
+        if (st->set_mask & AW_CSS_SET_POS_LEFT) dx = st->pos_left;
+        else if (st->set_mask & AW_CSS_SET_POS_RIGHT) dx = -st->pos_right;
+        if (st->set_mask & AW_CSS_SET_POS_TOP) dy = st->pos_top;
+        else if (st->set_mask & AW_CSS_SET_POS_BOTTOM) dy = -st->pos_bottom;
+        if (dx || dy) aw_shift_boxes(tab, rel_bi0, tab->box_count, dx, dy);
     }
     if (st->mar_bottom > 0) lc->cur_y += st->mar_bottom;
     if (lc->cur_y > lc->max_y) lc->max_y = lc->cur_y;
@@ -3443,6 +4777,14 @@ restore:
     lc->font_px = old_px;
     lc->font_flags = old_ff;
     lc->align = old_al;
+    lc->list_style_type = old_lst;
+    lc->list_counter = (strcasecmp(tag, "li") == 0) ? lc->list_counter : old_lcnt;
+    lc->letter_spacing = old_ls;
+    lc->text_shadow_x = old_tsx;
+    lc->text_shadow_y = old_tsy;
+    lc->text_shadow_color = old_tsc;
+    lc->clip_x0 = old_cx0; lc->clip_y0 = old_cy0;
+    lc->clip_x1 = old_cx1; lc->clip_y1 = old_cy1;
     lc->href = old_href;
 }
 
@@ -3451,12 +4793,17 @@ static void aw_collect_image_urls(aw_tab_t *tab, int node_idx, const char **urls
     const aw_dom_node_t *n = &tab->nodes[node_idx];
     if (n->is_text) return;
     if (n->comp.display == AW_DISP_NONE || (n->tag && aw_is_skip_tag(n->tag))) return;
-    if (n->tag && strcasecmp(n->tag, "img") == 0 && !aw_is_spacer_img(n) &&
-        strncasecmp(n->src, "data:", 5) != 0) {
-        char full[AW_MAX_URL];
-        aw_resolve_url(tab->url, n->src, full, sizeof(full));
-        if (strncasecmp(full, "http://", 7) == 0 || strncasecmp(full, "https://", 8) == 0) {
-            urls[(*cnt)++] = aw_arena_strdup(&tab->layout_arena, full);
+    if (n->tag && n->src && n->src[0] && strncasecmp(n->src, "data:", 5) != 0) {
+        bool want = false;
+        if (strcasecmp(n->tag, "img") == 0 && !aw_is_spacer_img(n)) want = true;
+        else if (strcasecmp(n->tag, "source") == 0 || strcasecmp(n->tag, "video") == 0 ||
+                 strcasecmp(n->tag, "audio") == 0) want = true;
+        if (want) {
+            char full[AW_MAX_URL];
+            aw_resolve_url(tab->url, n->src, full, sizeof(full));
+            if (strncasecmp(full, "http://", 7) == 0 || strncasecmp(full, "https://", 8) == 0) {
+                urls[(*cnt)++] = aw_arena_strdup(&tab->layout_arena, full);
+            }
         }
     }
     for (int c = n->first_child; c >= 0 && *cnt < max_cnt; c = tab->nodes[c].next_sibling) {
@@ -3480,7 +4827,7 @@ void aw_layout_tab(aw_app_t *app, aw_tab_t *tab, int view_w) {
     if (body < 0) body = 0;
     uint32_t t1 = aw_parse_now_ms();
 
-    /* Prefetch visible cross-origin HTTP(S) page images (capped at 16) */
+    /* Prefetch visible HTTP(S) page images & media (capped at 16) */
     int max_imgs = (app && app->max_page_imgs > 0) ? app->max_page_imgs : 16;
     if (max_imgs > 16) max_imgs = 16;
     if (app && max_imgs > 0) {
@@ -3503,7 +4850,11 @@ void aw_layout_tab(aw_app_t *app, aw_tab_t *tab, int view_w) {
     lc.cur_y = 8;
     lc.max_y = 8;
     lc.max_imgs = max_imgs;
-    lc.img_deadline_ms = t2 + 14000U;
+    bool is_local_page = (tab->url[0] && (strncasecmp(tab->url, "file://", 7) == 0 ||
+                          strstr(tab->url, "://10.0.2.2") != NULL ||
+                          strstr(tab->url, "://127.0.0.1") != NULL ||
+                          strstr(tab->url, "://localhost") != NULL));
+    lc.img_deadline_ms = t2 + (is_local_page ? 120000U : 14000U);
     lc.fg = tab->page_fg;
     lc.font_px = 14;
     aw_layout_node(&lc, body, 0);

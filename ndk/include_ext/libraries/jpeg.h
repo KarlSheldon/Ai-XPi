@@ -1,4 +1,4 @@
-/* Clean-room jpeg.h for Ai XBench 64 v0.7 (jpeg.library v6.2) */
+/* Clean-room jpeg.h for AmI x64 v0.7 (jpeg.library v6.2) */
 #ifndef LIBRARIES_JPEG_H
 #define LIBRARIES_JPEG_H
 #include <exec/types.h>

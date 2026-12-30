@@ -99,6 +99,8 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/datatypes_web.c
         kickstart/libs/dt_retro_platforms.c
         kickstart/libs/dt_pc_unix_platforms.c
+        kickstart/libs/dt_aminet_gfx.c
+        kickstart/libs/dt_aminet_media.c
         kickstart/libs/dt_audio_codecs.c
         kickstart/libs/dt_video_codecs.c
         kickstart/libs/dt_archive_codecs.c
@@ -127,6 +129,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/os32_libs_ext.c
         kickstart/libs/narrator_synth.c
         m68k_kernel/gui/win_toolbar_core.c
+        m68k_kernel/gui/ribbon_toolbar_core.c
         m68k_kernel/gui/gels_bobs_engine.c
         m68k_kernel/gui/gfx_screen_sprite_engine.c
         m68k_kernel/gui/classact_ext.c
@@ -146,6 +149,7 @@ if(BUILD_HOST_TESTS)
 
     add_executable(test_tcpip_stack
         m68k_kernel/net/tcpip_stack.c
+        m68k_kernel/net/bsd_roadshow_ext.c
         tests/net/test_tcpip_stack.c
     )
     target_include_directories(test_tcpip_stack PRIVATE m68k_kernel/include)
@@ -350,6 +354,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/vfs/hmem_rad.c
         m68k_kernel/vfs/gdrive_vfs.c
         m68k_kernel/net/tcpip_stack.c
+        m68k_kernel/net/bsd_roadshow_ext.c
         m68k_kernel/posix/posix_loaders.c
         kickstart/libs/utility_lib.c
         kickstart/libs/keymap_locale_lib.c
@@ -363,6 +368,7 @@ if(BUILD_M68K_OS)
         m68k_kernel/midi/midi_subsystem.c
         kickstart/libs/intuition_lib.c
         m68k_kernel/gui/win_toolbar_core.c
+        m68k_kernel/gui/ribbon_toolbar_core.c
         m68k_kernel/gui/gels_bobs_engine.c
         m68k_kernel/gui/gfx_screen_sprite_engine.c
         m68k_kernel/gui/classact_ext.c
@@ -384,6 +390,8 @@ if(BUILD_M68K_OS)
         kickstart/libs/datatypes_web.c
         kickstart/libs/dt_retro_platforms.c
         kickstart/libs/dt_pc_unix_platforms.c
+        kickstart/libs/dt_aminet_gfx.c
+        kickstart/libs/dt_aminet_media.c
         kickstart/libs/dt_audio_codecs.c
         kickstart/libs/dt_video_codecs.c
         kickstart/libs/dt_archive_codecs.c
@@ -392,6 +400,7 @@ if(BUILD_M68K_OS)
         kickstart/libs/workbench_lib.c
         kickstart/libs/dos_lib.c
         m68k_kernel/dos/dos_aminet_handlers.c
+        kickstart/libs/dos_aminet_handlers_ext.c
         kickstart/libs/math_libs.c
         kickstart/libs/ext_compat_libs.c
         kickstart/libs/reaction_classes.c
@@ -411,6 +420,7 @@ if(BUILD_M68K_OS)
         workbench/prefs/wb_prefs.c
         workbench/prefs/wb_prefs_devices.c
         workbench/prefs/wb_prefs_mesa.c
+        workbench/prefs/wb_prefs_internet.c
         filesystems/partition/part_engine.c
         filesystems/pfs3/pfs3_fs.c
         filesystems/amigafs/amigafs.c
@@ -544,11 +554,18 @@ if(BUILD_M68K_OS)
         "Compressors/xpkNONE.library:xpk_sublibs.c:-DXPK_SUB_NONE"
         "Compressors/xpkSQSH.library:xpk_sublibs.c:-DXPK_SUB_SQSH"
         "Compressors/xpkNUKE.library:xpk_sublibs.c:-DXPK_SUB_NUKE"
+        "Compressors/xpkRDCN.library:xpk_sublibs.c:-DXPK_SUB_RDCN"
+        "Compressors/xpkBLZW.library:xpk_sublibs.c:-DXPK_SUB_BLZW"
+        "Compressors/xpkGZIP.library:xpk_sublibs.c:-DXPK_SUB_GZIP"
+        "Compressors/xpkLZ4 .library:xpk_sublibs.c:-DXPK_SUB_LZ4"
+        "Compressors/xpkIDEA.library:xpk_sublibs.c:-DXPK_SUB_IDEA"
+        "Compressors/xpkBLFH.library:xpk_sublibs.c:-DXPK_SUB_BLFH"
         "amigavector.library:amigavector_lib.c:"
         "warp3d.library:warp3d_lib.c:"
         "amigasoundfx.library:amigasoundfx_lib.c:"
         "poseidon.library:poseidon_lib.c:"
         "toolbar.library:toolbar_lib.c:"
+        "ribbon.library:ribbon_lib.c:"
         "classact.library:classact_lib.c:"
         "wbstart.library:wbstart_lib.c:"
         "mpega.library:mpega_lib.c:"
@@ -577,6 +594,46 @@ if(BUILD_M68K_OS)
         "bgui.library:bgui_lib.c:"
         "amigaini.library:amigaini_lib.c:"
         "jpeg.library:jpeg_lib.c:"
+        "miami.library:miami_lib.c:"
+        "miamibpf.library:miamibpf_lib.c:"
+        "miamipanel.library:miamipanel_lib.c:"
+        "genesis.library:genesis_lib.c:"
+        "amisslmaster.library:amisslmaster_lib.c:"
+        "AmiSSL/amisslext.library:amisslext_lib.c:"
+        "arp.library:arp_lib.c:"
+        "req.library:req_lib.c:"
+        "wizard.library:wizard_lib.c:"
+        "chunky.library:chunky_lib.c:"
+        "amf.library:amf_lib.c:"
+        "png.library:png_lib.c:"
+        "pngalpha.library:pngalpha_lib.c:"
+        "freetype2.library:freetype2_lib.c:"
+        "cairo.library:cairo_lib.c:"
+        "medplayer.library:medplayer_lib.c:-DMED_4CH"
+        "octaplayer.library:medplayer_lib.c:-DMED_8CH"
+        "6581sid.library:sid6581_lib.c:"
+        "dbplayer.library:dbplayer_lib.c:"
+        "mhi.library:mhi_lib.c:"
+        "vorbisfile.library:audio_codecs_libs.c:-DCODEC_VORBISFILE"
+        "a52.library:audio_codecs_libs.c:-DCODEC_A52"
+        "wavpack.library:audio_codecs_libs.c:-DCODEC_WAVPACK"
+        "cddb.library:audio_codecs_libs.c:-DCODEC_CDDB"
+        "lz4.library:lz4_lib.c:"
+        "lzma.library:comp_extra_libs.c:-DCOMP_LZMA"
+        "bz2.library:comp_extra_libs.c:-DCOMP_BZ2"
+        "zstd.library:comp_extra_libs.c:-DCOMP_ZSTD"
+        "brotli.library:comp_extra_libs.c:-DCOMP_BROTLI"
+        "zip.library:comp_extra_libs.c:-DCOMP_ZIP"
+        "expat.library:expat_lib.c:"
+        "sqlite3.library:sqlite3_lib.c:"
+        "crc.library:crc_lib.c:"
+        "bignum.library:bignum_lib.c:"
+        "openpci.library:openpci_lib.c:-DPCI_OPENPCI"
+        "prometheus.library:openpci_lib.c:-DPCI_PROMETHEUS"
+        "muitoolkit.library:util_extra_libs.c:-DUTIL_MUITOOLKIT"
+        "configio.library:util_extra_libs.c:-DUTIL_CONFIGIO"
+        "containers.library:util_extra_libs.c:-DUTIL_CONTAINERS"
+        "minigl.library:util_extra_libs.c:-DUTIL_MINIGL"
     )
     set(AMINET_LIB_DEPS "")
     foreach(_spec ${AMINET_LIB_SPECS})
@@ -613,12 +670,52 @@ if(BUILD_M68K_OS)
         endif()
         list(APPEND AMINET_LIB_DEPS "${_lib_out}")
     endforeach()
+    # Real AmiSSL v5.27 linked directly against non-PIC m68k Mbed TLS 3.6.2 (0 B ROM cost)
+    set(AMISSL_SYSROOT "${CMAKE_SOURCE_DIR}/build/m68k-sysroot")
+    set(AMISSL_DIR "${AMINET_LIBS_DIR}/AmiSSL")
+    set(AMISSL_V5_ELF "${AMINET_LIBS_DIR}/amissl_v5.elf")
+    set(AMISSL_V5_LIB "${AMISSL_DIR}/amissl_v5.library")
+    set(AMISSL_ALIASES
+        "${AMISSL_DIR}/amissl_v362.library"
+        "${AMISSL_DIR}/amissl_v4.library"
+        "${AMISSL_DIR}/amissl_v3.library"
+        "${AMISSL_DIR}/amissl_v111a.library"
+    )
+    if(EXISTS "${AMISSL_SYSROOT}/usr/lib/libmbedtls.a")
+        add_custom_command(
+            OUTPUT "${AMISSL_V5_LIB}" ${AMISSL_ALIASES}
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${AMISSL_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/libs/aminet
+                    -I${AMISSL_SYSROOT}/usr/include
+                    ${CMAKE_SOURCE_DIR}/libs/aminet/amissl_v5_lib.c
+                    ${CMAKE_SOURCE_DIR}/libs/aminet/amissl_libc_shim.c
+                    -L${AMISSL_SYSROOT}/usr/lib -lmbedtls -lmbedx509 -lmbedcrypto -lgcc
+                    -o "${AMISSL_V5_ELF}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${AMISSL_V5_ELF}" "${AMISSL_V5_LIB}"
+            COMMAND ${CMAKE_COMMAND} -E copy "${AMISSL_V5_LIB}" "${AMISSL_DIR}/amissl_v362.library"
+            COMMAND ${CMAKE_COMMAND} -E copy "${AMISSL_V5_LIB}" "${AMISSL_DIR}/amissl_v4.library"
+            COMMAND ${CMAKE_COMMAND} -E copy "${AMISSL_V5_LIB}" "${AMISSL_DIR}/amissl_v3.library"
+            COMMAND ${CMAKE_COMMAND} -E copy "${AMISSL_V5_LIB}" "${AMISSL_DIR}/amissl_v111a.library"
+            DEPENDS libs/aminet/amissl_v5_lib.c libs/aminet/amissl_libc_shim.c
+                    libs/aminet/amissl_v5_lvos.inc ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND AMINET_LIB_DEPS "${AMISSL_V5_LIB}" ${AMISSL_ALIASES})
+    endif()
     set(AMINET_LIBS_TEST ${CMAKE_BINARY_DIR}/aminet_libs_test)
     add_custom_command(
         OUTPUT ${AMINET_LIBS_TEST}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_aminet_libs_test.py
                 ${AMINET_LIBS_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
         DEPENDS tests/amigados_arexx/mk_aminet_libs_test.py ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+    )
+    set(AMINET_LIBS_WAVE3_TEST ${CMAKE_BINARY_DIR}/aminet_libs_wave3_test)
+    add_custom_command(
+        OUTPUT ${AMINET_LIBS_WAVE3_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_aminet_libs_wave3_test.py
+                ${AMINET_LIBS_WAVE3_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
+        DEPENDS tests/amigados_arexx/mk_aminet_libs_wave3_test.py ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
     )
     set(WAVE3_DEV_TEST ${CMAKE_BINARY_DIR}/wave3_dev_test)
     add_custom_command(
@@ -634,6 +731,7 @@ if(BUILD_M68K_OS)
         "usbparallel.device:usbparallel_dev.c"
         "usbserial.device:usbserial_dev.c"
         "netserial.device:netserial_dev.c"
+        "i2c.device:i2c_dev.c"
     )
     set(REDIR_DEV_DEPS "")
     foreach(_rspec ${REDIR_DEV_SPECS})
@@ -655,6 +753,219 @@ if(BUILD_M68K_OS)
         )
         list(APPEND REDIR_DEV_DEPS "${_dout}")
     endforeach()
+    # On-disk SANA-II Rev 2/3 network .device drivers staged into SYS:Devs/Networks/ (0 B ROM cost)
+    set(SANA2_DEV_SPECS
+        "Networks/e1000e.device:e1000e:1:1500:1000000000"
+        "Networks/sana2.device:sana2:1:1500:100000000"
+        "Networks/ppp.device:ppp:253:1500:115200"
+        "Networks/miamippp.device:miamippp:253:1500:115200"
+        "Networks/slip.device:slip:255:1006:115200"
+        "Networks/miamislip.device:miamislip:255:1006:115200"
+        "Networks/a2065.device:a2065:1:1500:10000000"
+        "Networks/ariadne.device:ariadne:1:1500:10000000"
+        "Networks/ariadne_ii.device:ariadne_ii:1:1500:10000000"
+        "Networks/cnet.device:cnet:1:1500:10000000"
+        "Networks/3c589.device:3c589:1:1500:10000000"
+        "Networks/xircomce2.device:xircomce2:1:1500:10000000"
+        "Networks/hydra.device:hydra:1:1500:10000000"
+        "Networks/prism2.device:prism2:1:1500:11000000"
+        "Networks/atheros5000.device:atheros5000:1:1500:54000000"
+        "Networks/plip.device:plip:254:1500:1000000"
+        "Networks/plipbox.device:plipbox:1:1500:10000000"
+        "Networks/cslip.device:cslip:255:1006:115200"
+        "Networks/rtl8029.device:rtl8029:1:1500:10000000"
+        "Networks/rtl8150eth.device:rtl8150eth:1:1500:100000000"
+        "Networks/daynaport.device:daynaport:1:1500:10000000"
+        "Networks/parnet.device:parnet:1:1500:500000"
+        "Networks/usbrndis.device:usbrndis:1:1500:480000000"
+        "Networks/enc28j60.device:enc28j60:1:1500:10000000"
+    )
+    foreach(_sspec ${SANA2_DEV_SPECS})
+        string(REPLACE ":" ";" _sparts "${_sspec}")
+        list(GET _sparts 0 _srel)
+        list(GET _sparts 1 _spfx)
+        list(GET _sparts 2 _shw)
+        list(GET _sparts 3 _smtu)
+        list(GET _sparts 4 _sbps)
+        set(_self "${REDIR_DEVS_DIR}/${_spfx}.elf")
+        set(_sout "${REDIR_DEVS_DIR}/${_srel}")
+        get_filename_component(_sdir "${_sout}" DIRECTORY)
+        add_custom_command(
+            OUTPUT "${_sout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_sdir}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DSANA2_BASE_NAME=${_spfx}
+                    -DSANA2_HW_TYPE=${_shw}U
+                    -DSANA2_MTU=${_smtu}U
+                    -DSANA2_BPS=${_sbps}U
+                    ${CMAKE_SOURCE_DIR}/devs/sana2_net_dev.c -lgcc -o "${_self}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_self}" "${_sout}"
+            DEPENDS devs/sana2_net_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_sout}")
+    endforeach()
+    # Virtual/recoverable block devices (diskimage, fmsdisk, adf, statram, vdisk)
+    set(DISKIMAGE_DEV_SPECS
+        "diskimage:0"
+        "fmsdisk:0"
+        "adf:0"
+        "statram:1"
+        "vdisk:1"
+    )
+    foreach(_dispec ${DISKIMAGE_DEV_SPECS})
+        string(REPLACE ":" ";" _diparts "${_dispec}")
+        list(GET _diparts 0 _dipfx)
+        list(GET _diparts 1 _diram)
+        set(_dielf "${REDIR_DEVS_DIR}/${_dipfx}.elf")
+        set(_diout "${REDIR_DEVS_DIR}/${_dipfx}.device")
+        add_custom_command(
+            OUTPUT "${_diout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DDI_BASE_NAME=${_dipfx}
+                    -DDI_IS_RAMDISK=${_diram}
+                    ${CMAKE_SOURCE_DIR}/devs/diskimage_dev.c -lgcc -o "${_dielf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_dielf}" "${_diout}"
+            DEPENDS devs/diskimage_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_diout}")
+    endforeach()
+    # SCSI/IDE/ATAPI/CF/Floppy proxy devices
+    set(SCSI_COMPAT_DEV_SPECS
+        "atapi:cd.device"
+        "ide:scsi.device"
+        "cybppc:scsi.device"
+        "cyberscsi:scsi.device"
+        "blizzppc:scsi.device"
+        "z3scsi:scsi.device"
+        "omniscsi:scsi.device"
+        "oktagon:scsi.device"
+        "cfd:scsi.device"
+        "compactflash:scsi.device"
+        "uaehf:scsi.device"
+        "uaescsi:scsi.device"
+        "aic78xx:scsi.device"
+        "pcisata:ahci.device"
+        "hackdisk:trackdisk.device"
+        "catweasel:trackdisk.device"
+    )
+    foreach(_scspec ${SCSI_COMPAT_DEV_SPECS})
+        string(REPLACE ":" ";" _scparts "${_scspec}")
+        list(GET _scparts 0 _scpfx)
+        list(GET _scparts 1 _scback)
+        set(_scelf "${REDIR_DEVS_DIR}/${_scpfx}.elf")
+        set(_scout "${REDIR_DEVS_DIR}/${_scpfx}.device")
+        add_custom_command(
+            OUTPUT "${_scout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DSCSI_BASE_NAME=${_scpfx}
+                    -DSCSI_BACKEND=${_scback}
+                    -DSCSI_NSD_TYPE=5U
+                    ${CMAKE_SOURCE_DIR}/devs/scsi_compat_dev.c -lgcc -o "${_scelf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_scelf}" "${_scout}"
+            DEPENDS devs/scsi_compat_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_scout}")
+    endforeach()
+    # Serial & Hayes modem compatibility devices
+    set(SERIAL_COMPAT_DEV_SPECS
+        "8n1:serial.device:1"
+        "artser:serial.device:1"
+        "baudbandit:serial.device:1"
+        "v34ser:serial.device:1"
+        "duart:serial.device:1"
+        "gvpser:serial.device:1"
+        "pciserial:serial.device:1"
+        "modem0:telser.device:0"
+        "dialer:telser.device:0"
+    )
+    foreach(_srspec ${SERIAL_COMPAT_DEV_SPECS})
+        string(REPLACE ":" ";" _srparts "${_srspec}")
+        list(GET _srparts 0 _srpfx)
+        list(GET _srparts 1 _srback)
+        list(GET _srparts 2 _srring)
+        set(_srelf "${REDIR_DEVS_DIR}/${_srpfx}.elf")
+        set(_srout "${REDIR_DEVS_DIR}/${_srpfx}.device")
+        add_custom_command(
+            OUTPUT "${_srout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DSER_BASE_NAME=${_srpfx}
+                    -DSER_BACKEND=${_srback}
+                    -DSER_USE_RING=${_srring}
+                    ${CMAKE_SOURCE_DIR}/devs/serial_compat_dev.c -lgcc -o "${_srelf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_srelf}" "${_srout}"
+            DEPENDS devs/serial_compat_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_srout}")
+    endforeach()
+    # Parallel & network printer compatibility devices
+    set(PARALLEL_COMPAT_DEV_SPECS
+        "pciparallel:parallel.device:12"
+        "pit:parallel.device:12"
+        "fastpar:parallel.device:12"
+        "netprinter:lpr.device:10"
+    )
+    foreach(_prspec ${PARALLEL_COMPAT_DEV_SPECS})
+        string(REPLACE ":" ";" _prparts "${_prspec}")
+        list(GET _prparts 0 _prpfx)
+        list(GET _prparts 1 _prback)
+        list(GET _prparts 2 _prnsd)
+        set(_prelf "${REDIR_DEVS_DIR}/${_prpfx}.elf")
+        set(_prout "${REDIR_DEVS_DIR}/${_prpfx}.device")
+        add_custom_command(
+            OUTPUT "${_prout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DPAR_BASE_NAME=${_prpfx}
+                    -DPAR_BACKEND=${_prback}
+                    -DPAR_NSD_TYPE=${_prnsd}U
+                    ${CMAKE_SOURCE_DIR}/devs/parallel_compat_dev.c -lgcc -o "${_prelf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_prelf}" "${_prout}"
+            DEPENDS devs/parallel_compat_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_prout}")
+    endforeach()
+    # Specialized Aminet devices (eaudio, mpeg, tape, newmouse, ipc, poseidon)
+    set(SPECIAL_DEV_SPECS
+        "eaudio:1"
+        "mpeg:2"
+        "tape:3"
+        "newmouse:4"
+        "ipc:5"
+        "poseidon:6"
+    )
+    foreach(_spspec ${SPECIAL_DEV_SPECS})
+        string(REPLACE ":" ";" _spparts "${_spspec}")
+        list(GET _spparts 0 _sppfx)
+        list(GET _spparts 1 _spkind)
+        set(_spelf "${REDIR_DEVS_DIR}/${_sppfx}.elf")
+        set(_spout "${REDIR_DEVS_DIR}/${_sppfx}.device")
+        add_custom_command(
+            OUTPUT "${_spout}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${REDIR_DEVS_DIR}"
+            COMMAND ${M68K_GCC} -m68060 -Os -ffreestanding -fno-pic -fno-pie -fno-common
+                    -fno-stack-protector -fno-jump-tables -nostdlib -Wl,-q -T ${AMINET_LIB_LD}
+                    -I${CMAKE_SOURCE_DIR}/devs
+                    -DSPEC_BASE_NAME=${_sppfx}
+                    -DSPEC_KIND=${_spkind}
+                    ${CMAKE_SOURCE_DIR}/devs/special_dev.c -lgcc -o "${_spelf}"
+            COMMAND $<TARGET_FILE:elf2hunk> "${_spelf}" "${_spout}"
+            DEPENDS devs/special_dev.c ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
+        )
+        list(APPEND REDIR_DEV_DEPS "${_spout}")
+    endforeach()
     set(PORT_REDIR_TEST ${CMAKE_BINARY_DIR}/port_redir_test)
     add_custom_command(
         OUTPUT ${PORT_REDIR_TEST}
@@ -662,7 +973,14 @@ if(BUILD_M68K_OS)
                 ${PORT_REDIR_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
         DEPENDS tests/amigados_arexx/mk_port_redir_test.py ${REDIR_DEV_COMMON} ${AMINET_LIB_LD} elf2hunk
     )
-    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF})
+    set(AMINET_DEV_HANDLER_TEST ${CMAKE_BINARY_DIR}/aminet_dev_handler_test)
+    add_custom_command(
+        OUTPUT ${AMINET_DEV_HANDLER_TEST}
+        COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/amigados_arexx/mk_aminet_dev_handler_test.py
+                ${AMINET_DEV_HANDLER_TEST} $<TARGET_FILE:elf2hunk> ${CMAKE_SOURCE_DIR}
+        DEPENDS tests/amigados_arexx/mk_aminet_dev_handler_test.py ${AMINET_LIB_COMMON} ${AMINET_LIB_LD} elf2hunk
+    )
+    set(GUEST_TEST_DEPS ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF})
     set(GLIBC_TEST_DEPS "")
     if(EXISTS "${CMAKE_SOURCE_DIR}/build/m68k-sysroot/lib/libc.so.6")
         set(GLT_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/glibc_compliance_test.c)
@@ -794,9 +1112,23 @@ if(BUILD_M68K_OS)
                     -o ${SL_MESA3D}
             DEPENDS ${SL_MESA3D_SRC}
         )
+        set(SL_X11WL_SRC ${CMAKE_SOURCE_DIR}/tests/posix_gnu/test_x11_wayland.c)
+        set(SL_X11WL ${CMAKE_BINARY_DIR}/test_x11_wayland)
+        add_custom_command(
+            OUTPUT ${SL_X11WL}
+            COMMAND ${M68K_GCC} ${SL_COMMON_FLAGS}
+                    -D__AMIGAOS68K_POSIX__
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                    -I${CMAKE_SOURCE_DIR}/posix_gnu/mesa3d/include
+                    -I${CMAKE_SOURCE_DIR}/posix_gnu/x11_wayland/include
+                    ${SL_X11WL_SRC}
+                    -lXext -lXrandr -lXrender -lX11 -lwayland-egl -lwayland-client -lwayland-server -lGL -lEGL -lvulkan -laix_disp_out -lm
+                    -o ${SL_X11WL}
+            DEPENDS ${SL_X11WL_SRC}
+        )
         list(APPEND GUEST_TEST_DEPS
             ${SL_LIBSTDCXX} ${SL_LIBCXX} ${SL_COMP}
-            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2} ${SL_NCURSES} ${SL_MESA3D})
+            ${SL_OSSL} ${SL_LRSSL} ${SL_GNUTLS} ${SL_XML2} ${SL_NCURSES} ${SL_MESA3D} ${SL_X11WL})
     endif()
     add_custom_target(guest_tests ALL DEPENDS ${GUEST_TEST_DEPS})
 
@@ -935,13 +1267,13 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
                     -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto
                     -lbrotlidec -lbrotlicommon
                     -llexbor_static -lqjs -lm3 -llua
-                    -lfreetype -lpng16 -ljpeg -lwebpdecoder -lz -lGLESv2
+                    -lfreetype -lpng16 -ljpeg -lwebpdemux -lwebpdecoder -lz -lGLESv2
                     -Wl,--end-group
                     -lm -lpthread -latomic -ldl
                     -o ${AMIGAWEB_BIN}.unstripped
             COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGAWEB_BIN} ${AMIGAWEB_BIN}.unstripped
             COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGAWEB_BIN}.unstripped
-            DEPENDS ${AW_SRCS} ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_common.h ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_url.h ${NDK_LIBAMIGA_ELF}
+            DEPENDS ${AW_SRCS} ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_common.h ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_url.h ${CMAKE_SOURCE_DIR}/browser/amigaweb/aw_media.h ${NDK_LIBAMIGA_ELF}
         )
         add_custom_target(amigaweb_m68k ALL DEPENDS ${AMIGAWEB_BIN})
 
@@ -1511,7 +1843,247 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(mesa3ddemo_m68k ALL DEPENDS ${MESA3DDEMO_BIN})
 
-        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN})
+        set(AIXPACKER_BIN ${CMAKE_BINARY_DIR}/aixpacker)
+        add_custom_command(
+            OUTPUT ${AIXPACKER_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/aixpacker
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aixpacker_main.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aix_codecs_std.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aix_codecs_lha_rar.c
+                    -lz -lbz2 -llzma -lzstd -lm
+                    -o ${AIXPACKER_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIXPACKER_BIN} ${AIXPACKER_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIXPACKER_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aixpacker/aixpacker.h
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aixpacker_main.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aix_codecs_std.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixpacker/aix_codecs_lha_rar.c
+        )
+        add_custom_target(aixpacker_m68k ALL DEPENDS ${AIXPACKER_BIN})
+
+        set(AIXOPUS_BIN ${CMAKE_BINARY_DIR}/aixopus)
+        add_custom_command(
+            OUTPUT ${AIXOPUS_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/aixopus
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/aixopus/opus_core.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixopus/opus_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${AIXOPUS_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIXOPUS_BIN} ${AIXOPUS_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIXOPUS_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aixopus/opus.h
+                    ${CMAKE_SOURCE_DIR}/apps/aixopus/opus_core.c
+                    ${CMAKE_SOURCE_DIR}/apps/aixopus/opus_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aixopus_m68k ALL DEPENDS ${AIXOPUS_BIN})
+
+        set(AERION_BIN ${CMAKE_BINARY_DIR}/aerion)
+        add_custom_command(
+            OUTPUT ${AERION_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/aerion
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_store.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_net.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_dt.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -Wl,--start-group -lcurl -lnghttp2 -lmbedtls -lmbedx509 -lmbedcrypto -lbrotlidec -lbrotlicommon -lz -Wl,--end-group
+                    -lm -lpthread -latomic -ldl
+                    -o ${AERION_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AERION_BIN} ${AERION_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AERION_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/aerion/aerion.h
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_store.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_net.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_dt.c
+                    ${CMAKE_SOURCE_DIR}/apps/aerion/aerion_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aerion_m68k ALL DEPENDS ${AERION_BIN})
+
+        set(CLIPMAN_BIN ${CMAKE_BINARY_DIR}/clipman)
+        add_custom_command(
+            OUTPUT ${CLIPMAN_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/clipboard
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/clipboard/clipman_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${CLIPMAN_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${CLIPMAN_BIN} ${CLIPMAN_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${CLIPMAN_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/clipboard/clip_shared.h
+                    ${CMAKE_SOURCE_DIR}/apps/clipboard/clipman_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(clipman_m68k ALL DEPENDS ${CLIPMAN_BIN})
+
+        set(CLIPPREFS_BIN ${CMAKE_BINARY_DIR}/clipprefs)
+        add_custom_command(
+            OUTPUT ${CLIPPREFS_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/clipboard
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/clipboard/clipprefs_gui.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${CLIPPREFS_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${CLIPPREFS_BIN} ${CLIPPREFS_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${CLIPPREFS_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/clipboard/clip_shared.h
+                    ${CMAKE_SOURCE_DIR}/apps/clipboard/clipprefs_gui.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(clipprefs_m68k ALL DEPENDS ${CLIPPREFS_BIN})
+
+        set(IFFCHECK_BIN ${CMAKE_BINARY_DIR}/iffcheck)
+        add_custom_command(
+            OUTPUT ${IFFCHECK_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/apps/iffcheck/iffcheck_main.c
+                    -o ${IFFCHECK_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${IFFCHECK_BIN} ${IFFCHECK_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${IFFCHECK_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/iffcheck/iffcheck_main.c
+        )
+        add_custom_target(iffcheck_m68k ALL DEPENDS ${IFFCHECK_BIN})
+
+        # Incorporated KarlSheldon MC68060 Application Suite (apps/suite/)
+        set(SUITE_ROOT ${CMAKE_SOURCE_DIR}/apps/suite)
+        set(SUITE_BASE_FLAGS ${AW_C_FLAGS} -O3 -fno-strict-aliasing -DUSE_SYSTEM_ZLIB -Wno-unused-function)
+
+        set(SUITE_FW_DIR ${SUITE_ROOT}/AiWriter)
+        set(SUITE_FW_SRC
+            ${SUITE_FW_DIR}/src/doc.c ${SUITE_FW_DIR}/src/layout.c ${SUITE_FW_DIR}/src/outline_font.c
+            ${SUITE_FW_DIR}/src/zip_codec.c ${SUITE_FW_DIR}/src/ilbm.c ${SUITE_FW_DIR}/src/io_formats.c
+            ${SUITE_FW_DIR}/src/export_docs.c ${SUITE_FW_DIR}/src/doc_formats.c ${SUITE_FW_DIR}/src/datatypes_import.c
+            ${SUITE_FW_DIR}/src/clipboard.c ${SUITE_FW_DIR}/src/spell.c ${SUITE_FW_DIR}/src/arexx.c
+            ${SUITE_FW_DIR}/src/render.c ${SUITE_FW_DIR}/src/ui.c ${SUITE_FW_DIR}/src/aix_plat.c
+            ${SUITE_FW_DIR}/src/main.c)
+        set(AIWRITER_BIN ${CMAKE_BINARY_DIR}/suite_AiWriter)
+        add_custom_command(
+            OUTPUT ${AIWRITER_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_FW_DIR}/src
+                    ${SUITE_FW_SRC} ${NDK_LIBAMIGA_ELF} -lz -lm
+                    -o ${AIWRITER_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIWRITER_BIN} ${AIWRITER_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIWRITER_BIN}.unstripped
+            DEPENDS ${SUITE_FW_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aiwriter_m68k ALL DEPENDS ${AIWRITER_BIN})
+
+        set(SUITE_AMB_DIR ${SUITE_ROOT}/AmigaBasic)
+        set(SUITE_AMB_SRC
+            ${SUITE_AMB_DIR}/src/math68060.c ${SUITE_AMB_DIR}/src/audio.c ${SUITE_AMB_DIR}/src/github.c
+            ${SUITE_AMB_DIR}/src/help.c ${SUITE_AMB_DIR}/src/error.c ${SUITE_AMB_DIR}/src/lexer.c
+            ${SUITE_AMB_DIR}/src/program.c ${SUITE_AMB_DIR}/src/vars.c ${SUITE_AMB_DIR}/src/fileio.c
+            ${SUITE_AMB_DIR}/src/eval.c ${SUITE_AMB_DIR}/src/exec.c ${SUITE_AMB_DIR}/src/gfx_draw.c
+            ${SUITE_AMB_DIR}/src/ide.c ${SUITE_AMB_DIR}/src/aix_gfx.c ${SUITE_AMB_DIR}/src/main.c)
+        set(AMIGABASIC_BIN ${CMAKE_BINARY_DIR}/suite_AmigaBasic)
+        add_custom_command(
+            OUTPUT ${AMIGABASIC_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS}
+                    -fno-builtin-sin -fno-builtin-cos -fno-builtin-tan -fno-builtin-atan
+                    -fno-builtin-exp -fno-builtin-log -fno-builtin-log10 -fno-builtin-pow
+                    -I${SUITE_AMB_DIR}/src
+                    ${SUITE_AMB_SRC} ${NDK_LIBAMIGA_ELF} -lm
+                    -o ${AMIGABASIC_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGABASIC_BIN} ${AMIGABASIC_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGABASIC_BIN}.unstripped
+            DEPENDS ${SUITE_AMB_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigabasic_m68k ALL DEPENDS ${AMIGABASIC_BIN})
+
+        set(SUITE_AS_DIR ${SUITE_ROOT}/AiSheet)
+        set(SUITE_AS_SRC
+            ${SUITE_AS_DIR}/src/sheet.c ${SUITE_AS_DIR}/src/formula.c ${SUITE_AS_DIR}/src/font_engine.c
+            ${SUITE_AS_DIR}/src/ilbm.c ${SUITE_AS_DIR}/src/io_formats.c ${SUITE_AS_DIR}/src/export_pdf.c
+            ${SUITE_AS_DIR}/src/render.c ${SUITE_AS_DIR}/src/ui.c ${SUITE_AS_DIR}/src/aix_plat.c
+            ${SUITE_AS_DIR}/src/main.c)
+        set(AISHEET_BIN ${CMAKE_BINARY_DIR}/suite_AiSheet)
+        add_custom_command(
+            OUTPUT ${AISHEET_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_AS_DIR}/src
+                    ${SUITE_AS_SRC} ${NDK_LIBAMIGA_ELF} -lm
+                    -o ${AISHEET_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AISHEET_BIN} ${AISHEET_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AISHEET_BIN}.unstripped
+            DEPENDS ${SUITE_AS_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aisheet_m68k ALL DEPENDS ${AISHEET_BIN})
+
+        set(SUITE_AP_DIR ${SUITE_ROOT}/AiPage)
+        set(SUITE_AP_SRC
+            ${SUITE_AP_DIR}/src/doc.c ${SUITE_AP_DIR}/src/outline_font.c ${SUITE_AP_DIR}/src/zip_codec.c
+            ${SUITE_AP_DIR}/src/ilbm.c ${SUITE_AP_DIR}/src/io_aipg.c ${SUITE_AP_DIR}/src/export_pdf.c
+            ${SUITE_AP_DIR}/src/export_word.c ${SUITE_AP_DIR}/src/datatypes_io.c ${SUITE_AP_DIR}/src/clipboard.c
+            ${SUITE_AP_DIR}/src/spell.c ${SUITE_AP_DIR}/src/arexx.c ${SUITE_AP_DIR}/src/render.c
+            ${SUITE_AP_DIR}/src/ui.c ${SUITE_AP_DIR}/src/aix_plat.c ${SUITE_AP_DIR}/src/main.c)
+        set(AIPAGE_BIN ${CMAKE_BINARY_DIR}/suite_AiPage)
+        add_custom_command(
+            OUTPUT ${AIPAGE_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_AP_DIR}/src
+                    ${SUITE_AP_SRC} ${NDK_LIBAMIGA_ELF} -lz -lm
+                    -o ${AIPAGE_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIPAGE_BIN} ${AIPAGE_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIPAGE_BIN}.unstripped
+            DEPENDS ${SUITE_AP_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aipage_m68k ALL DEPENDS ${AIPAGE_BIN})
+
+        set(SUITE_AIB_DIR ${SUITE_ROOT}/Ai-Basic)
+        set(SUITE_AIB_SRC
+            ${SUITE_AIB_DIR}/src/error.c ${SUITE_AIB_DIR}/src/lexer.c ${SUITE_AIB_DIR}/src/program.c
+            ${SUITE_AIB_DIR}/src/vars.c ${SUITE_AIB_DIR}/src/eval.c ${SUITE_AIB_DIR}/src/fileio.c
+            ${SUITE_AIB_DIR}/src/exec.c ${SUITE_AIB_DIR}/src/gfx_draw.c ${SUITE_AIB_DIR}/src/github.c
+            ${SUITE_AIB_DIR}/src/help.c ${SUITE_AIB_DIR}/src/ide.c ${SUITE_AIB_DIR}/src/aix_gfx.c
+            ${SUITE_AIB_DIR}/src/main.c)
+        set(ABASIC_BIN ${CMAKE_BINARY_DIR}/suite_ABasiC)
+        add_custom_command(
+            OUTPUT ${ABASIC_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_AIB_DIR}/src
+                    ${SUITE_AIB_SRC} ${NDK_LIBAMIGA_ELF} -lm
+                    -o ${ABASIC_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${ABASIC_BIN} ${ABASIC_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${ABASIC_BIN}.unstripped
+            DEPENDS ${SUITE_AIB_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(abasic_m68k ALL DEPENDS ${ABASIC_BIN})
+
+        set(SUITE_AG_DIR ${SUITE_ROOT}/AmiGimp)
+        set(SUITE_AG_SRC
+            ${SUITE_AG_DIR}/src/image.c ${SUITE_AG_DIR}/src/paint.c ${SUITE_AG_DIR}/src/ilbm.c
+            ${SUITE_AG_DIR}/src/io_formats.c ${SUITE_AG_DIR}/src/clipboard.c ${SUITE_AG_DIR}/src/datatypes_io.c
+            ${SUITE_AG_DIR}/src/arexx.c ${SUITE_AG_DIR}/src/render.c ${SUITE_AG_DIR}/src/ui.c
+            ${SUITE_AG_DIR}/src/aix_plat.c ${SUITE_AG_DIR}/src/main.c)
+        set(AMIGIMP_BIN ${CMAKE_BINARY_DIR}/suite_AmiGimp)
+        add_custom_command(
+            OUTPUT ${AMIGIMP_BIN}
+            COMMAND ${M68K_GCC} ${SUITE_BASE_FLAGS} -I${SUITE_AG_DIR}/src
+                    ${SUITE_AG_SRC} ${NDK_LIBAMIGA_ELF} -lm
+                    -o ${AMIGIMP_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGIMP_BIN} ${AMIGIMP_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGIMP_BIN}.unstripped
+            DEPENDS ${SUITE_AG_SRC} ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(amigimp_m68k ALL DEPENDS ${AMIGIMP_BIN})
+
+        set(SUITE_APP_BINS ${AIWRITER_BIN} ${AMIGABASIC_BIN} ${AISHEET_BIN} ${AIPAGE_BIN} ${ABASIC_BIN} ${AMIGIMP_BIN})
+        add_custom_target(suite_apps_m68k ALL DEPENDS ${SUITE_APP_BINS})
+        add_custom_target(suite_check_updates
+            COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/scripts/sync_karlsheldon_apps.py --check
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        )
+
+        set(AMIGAWORK_BINS ${AWIRC_BIN} ${AMITELNET_BIN} ${AMIGAFTP60_BIN} ${AMIJS_BIN} ${AMIWORK_BIN} ${AMIGAMARKDOWN_BIN} ${AMIGAJSON_BIN} ${AMIGAPDF_BIN} ${AIXHELP_BIN} ${AMIDOCK_BIN} ${SYSSPEED_BIN} ${AMINETSEARCH_BIN} ${AIXDEV_BIN} ${AMIGACONV_BIN} ${AIXASM_BIN} ${BOINGBALL_BIN} ${BOBSDEMO_BIN} ${PASCALSPRITES_BIN} ${MEMACS_BIN} ${WBMENUEDIT_BIN} ${AMIGITHUB_BIN} ${MESA3DDEMO_BIN} ${AIXPACKER_BIN} ${AIXOPUS_BIN} ${IFFCHECK_BIN} ${SUITE_APP_BINS})
     else()
         set(GDRIVED_BIN "")
         set(BP7_RTL_AMIGA "")
@@ -1526,7 +2098,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${AERION_BIN} ${CLIPMAN_BIN} ${CLIPPREFS_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

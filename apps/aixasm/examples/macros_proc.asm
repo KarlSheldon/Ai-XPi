@@ -1,4 +1,4 @@
-; AiXAsm 1.0 Example 3: Macros, Procedures, Local Labels, REPT & Conditionals
+; AmI x64 Asm 1.0 Example 3: Macros, Procedures, Local Labels, REPT & Conditionals
 ENABLE_ADD      EQU     1
 
 ADDVAL  MACRO

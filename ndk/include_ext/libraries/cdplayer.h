@@ -1,4 +1,4 @@
-/* Clean-room cdplayer.h for Ai XBench 64 v0.7 (cdplayer.library v37.0) */
+/* Clean-room cdplayer.h for AmI x64 v0.7 (cdplayer.library v37.0) */
 #ifndef LIBRARIES_CDPLAYER_H
 #define LIBRARIES_CDPLAYER_H
 #include <exec/types.h>

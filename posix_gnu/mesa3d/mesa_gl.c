@@ -101,7 +101,7 @@ static mesa_vtx_pkt_t xform_vtx(mesa_sw_ctx_t *c, float x, float y, float z,
 }
 
 const GLubyte *glGetString(GLenum name) {
-    if (name == GL_VENDOR)   return (const GLubyte *)"Mesa / Ai XBench 64";
+    if (name == GL_VENDOR)   return (const GLubyte *)"Mesa / AmI x64";
     if (name == GL_VERSION)  return (const GLubyte *)"3.3 (Compatibility Profile) Mesa 24.3";
     if (name == GL_SHADING_LANGUAGE_VERSION) return (const GLubyte *)"3.30";
     if (name == GL_RENDERER) return (const GLubyte *)(g_cur ? g_cur->renderer_str : "Mesa 24.3 llvmpipe (MC68060)");

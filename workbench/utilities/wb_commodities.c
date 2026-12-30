@@ -866,7 +866,7 @@ void wb_app_deficons_prefs(void) {
 
 /* ==================== IHelp (All 16 Commodities) ==================== */
 static const char *const g_ihelp_lines[] = {
-    "Ai XBench 64 v0.7 Hotkey Reference (IHelp v47.2)",
+    "AmI x64 v0.7 Hotkey Reference (IHelp v47.2)",
     "------------------------------------------------------",
     "Workbench & Menus:",
     "  Right-Mouse Button       Open / select screen menu bar",
@@ -894,8 +894,8 @@ static const char *const g_ihelp_lines[] = {
     "  MouseAccel               Threshold, multiplier & button swap",
     "",
     "FKey Defaults:",
-    "  Shift+F1..F4             Ai X Shell / Clock / Calc / ScreenMode",
-    "  Shift+F5 / Shift+F6      Cycle Windows / Insert 'Ai XBench 64 v0.7'",
+    "  Shift+F1..F4             AmI x64 Shell / Clock / Calc / ScreenMode",
+    "  Shift+F5 / Shift+F6      Cycle Windows / Insert 'AmI x64 v0.7'",
     NULL
 };
 
@@ -921,7 +921,7 @@ static void ihelp_draw(struct Window *w, struct RastPort *rp) {
 void wb_app_ihelp(void) {
     struct TagItem wt[] = {
         { WA_Left, 240 }, { WA_Top, 110 }, { WA_Width, 480 }, { WA_Height, 300 },
-        { WA_Title, (IPTR)"IHelp - Ai XBench 64 v0.7 Hotkeys v47.2" },
+        { WA_Title, (IPTR)"IHelp - AmI x64 v0.7 Hotkeys v47.2" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
         { TAG_DONE, 0 }
     };

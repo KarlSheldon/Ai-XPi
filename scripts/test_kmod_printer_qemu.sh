@@ -93,7 +93,7 @@ def main():
     ]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
-        log, ok = read_until(p, "Ai XBench 64 v0.7 active!", 120)
+        log, ok = read_until(p, "AmI x64 v0.7 active!", 120)
         if not ok:
             print("FAIL: Workbench 3.2 did not boot")
             sys.exit(1)

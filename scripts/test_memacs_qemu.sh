@@ -47,7 +47,7 @@ def main():
         # 2. Create sample C file so syntax highlighting is clearly visible
         demo_lines = [
             "#include <stdio.h>",
-            "/* MicroEMACS 4.0 for Ai X 68060 */",
+            "/* MicroEMACS 4.0 for AmI x64 68060 */",
             "static int fib(int n) {",
             "    if (n <= 1) return n;",
             "    return fib(n - 1) + fib(n - 2);",

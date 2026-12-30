@@ -1,4 +1,4 @@
-/* Clean-room AiXDev 1.0 — Unified GNU & Pascal GUI IDE + Legacy Amiga C/C++ Converter.
+/* Clean-room AmI x64 Dev 1.0 — Unified GNU & Pascal GUI IDE + Legacy Amiga C/C++ Converter.
  * Features:
  *   - Window-attached menus + top icon toolbar via amiga_wb_win_chrome()
  *   - Toggleable Project Explorer (multi-file .aixproj) + single-file editing
@@ -42,7 +42,7 @@ static int g_scroll_line = 0;
 static int g_cursor_line = 0;
 static int g_err_line = 0;
 static aix_lang_t g_lang = AIX_LANG_AUTO;
-static char g_build_log[AIX_MAX_LOG] = "AiXDev 1.0 Ready — GNU 13.3.0 (C/C++/Fortran/Obj-C/M2/Ada) + BP7 Pascal\n";
+static char g_build_log[AIX_MAX_LOG] = "AmI x64 Dev 1.0 Ready — GNU 13.3.0 (C/C++/Fortran/Obj-C/M2/Ada) + BP7 Pascal\n";
 static char g_report_log[AIX_MAX_LOG] = "Use Project -> Import Legacy Amiga Project... or ARexx IMPORT.\n";
 static char g_status[160] = "Ready | ARexx: AIXDEV | BP7IDE available on Tools menu";
 static char g_last_bin[256] = "";
@@ -98,14 +98,14 @@ static void ide_str(int x, int y, const char *s, uint32_t col, int max_chars) {
 
 static void load_sample_buffer(void) {
     const char *smp =
-        "/* AiXDev 1.0 - Unified GNU & Pascal IDE (Ai XBench 64 v0.7) */\n"
+        "/* AmI x64 Dev 1.0 - Unified GNU & Pascal IDE (AmI x64 v0.7) */\n"
         "#include <stdio.h>\n"
         "#include <exec/types.h>\n"
         "\n"
         "int main(int argc, char **argv) {\n"
         "    LONG version = 47;\n"
         "    (void)argc; (void)argv;\n"
-        "    printf(\"Hello from AiXDev MC68060! OS compat v%ld\\n\", (long)version);\n"
+        "    printf(\"Hello from AmI x64 Dev MC68060! OS compat v%ld\\n\", (long)version);\n"
         "    return 0;\n"
         "}\n";
     strncpy(g_buf, smp, sizeof(g_buf) - 1);
@@ -586,7 +586,7 @@ int main(int argc, char **argv) {
         else open_source_file(open_arg);
     }
 
-    int win = amiga_wb_win_open("AiXDev 1.0 - Unified GNU & Pascal IDE", IDE_W, IDE_H, AMIGA_WB_WIN_MENU);
+    int win = amiga_wb_win_open("AmI x64 Dev 1.0 - Unified GNU & Pascal IDE", IDE_W, IDE_H, AMIGA_WB_WIN_MENU);
     if (win < 0) return 1;
 
     amiga_wb_menu_spec_t ms;
@@ -615,7 +615,7 @@ int main(int argc, char **argv) {
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Modula-2 / Ada");
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "AminetSearch");
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "BP7IDE");
-    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "About AiXDev");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "About AmI x64 Dev");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
@@ -734,7 +734,7 @@ int main(int argc, char **argv) {
                 else if (mn == 3 && it == 3) g_lang = AIX_LANG_MODULA2;
                 else if (mn == 4 && it == 0) spawn_bg_exec("/usr/bin/aminetsearch", NULL);
                 else if (mn == 4 && it == 1) spawn_bg_exec("/usr/bin/bp", NULL);
-                else if (mn == 5 && it == 0) strcpy(g_status, "AiXDev 1.0 - Ai XBench 64 v0.7 (GNU 13 + BP7 + amigaconv)");
+                else if (mn == 5 && it == 0) strcpy(g_status, "AmI x64 Dev 1.0 - AmI x64 v0.7 (GNU 13 + BP7 + amigaconv)");
                 render_ide(win);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 if (g_bld.show_popup) {

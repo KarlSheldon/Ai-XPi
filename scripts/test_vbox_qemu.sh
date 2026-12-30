@@ -307,7 +307,7 @@ def check_2_ahci_ps2():
     shutil.copy2(VDI_PATH, vdi_tmp)
     p = launch_ahci_qemu(vdi_tmp, "vdi", "/tmp/OVMF_VARS_VBOX2.fd", serial_stdio=True)
     try:
-        log, ok = read_until(p, "Ai XBench 64 v0.7 active!", 120)
+        log, ok = read_until(p, "AmI x64 v0.7 active!", 120)
         assert ok, "Did not reach Workbench 3.2 on AHCI VDI!"
         for needle in ["[BLK] Registered sda", "[PS2-HID] i8042 Keyboard & Aux Mouse online", "on sda"]:
             assert needle in log, f"Missing expected boot line: {needle}"
@@ -367,7 +367,7 @@ def check_4_ova_vmdk(vmdk_p):
     subprocess.check_call(["qemu-img", "convert", "-f", "vmdk", "-O", "raw", vmdk_p, raw_tmp])
     p = launch_ahci_qemu(raw_tmp, "raw", "/tmp/OVMF_VARS_VBOX4.fd", serial_stdio=True)
     try:
-        log, ok = read_until(p, "Ai XBench 64 v0.7 active!", 120)
+        log, ok = read_until(p, "AmI x64 v0.7 active!", 120)
         assert ok, "OVA VMDK did not boot to Workbench 3.2!"
         assert "[BLK] Registered sda" in log and "on sda" in log, "OVA VMDK did not mount sda!"
         _, ok = read_until(p, "1.SYS:>", 45)

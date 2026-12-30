@@ -1,8 +1,8 @@
-# AiXDev 1.0 — Unified GNU & Pascal IDE + Legacy Amiga C/C++ Converter
+# AmI x64 Dev 1.0 — Unified GNU & Pascal IDE + Legacy Amiga C/C++ Converter
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
-`AiXDev` (`/usr/bin/aixdev`, `SYS:Tools/AiXDev`) integrates single-file and multi-file project development using the `toolbar.library` v47.1 window-attached menu bar and docked top icon toolbar. **`BP7IDE` remains installed alongside `AiXDev`** and is directly accessible from the `BP7IDE` toolbar button and `Tools` menu.
+`AmI x64 Dev` (`/usr/bin/aixdev`, `SYS:Tools/AiXDev`) integrates single-file and multi-file project development using the `toolbar.library` v47.1 window-attached menu bar and docked top icon toolbar. **`BP7IDE` remains installed alongside `AmI x64 Dev`** and is directly accessible from the `BP7IDE` toolbar button and `Tools` menu.
 
 ## Supported Languages & Compiler Availability
 
@@ -41,7 +41,7 @@ Auto-detects and converts projects non-destructively from all **7** classic Amig
 Outputs into a clean target directory containing:
 - `amiga_legacy_compat.h` (safe GCC 13 / `glibc 2.39` / `libstdc++` compatibility macros)
 - `Makefile` (configured for `gcc`/`g++` + `-I/sys/NDK/Include_H -L/sys/NDK/Lib -lauto -lamiga`)
-- `<name>.aixproj` (AiXDev project manifest)
+- `<name>.aixproj` (AmI x64 Dev project manifest)
 - `CONVERSION_REPORT.txt` (summary of rewritten qualifiers, removed pragmas, header updates, and C++ upgrades)
 
 Standalone CLI usage:
@@ -51,7 +51,7 @@ amigaconv --src <in_dir> --out <out_dir> [--toolchain auto|lattice|sasc|hisoft|s
 
 ## GUI Toolbar, Menus & Keyboard Workflow
 
-- **Window-Attached Menus:** `File` (`New`, `Open`, `Save`, `Quit`), `Project` (`Open Project`, `Import Legacy C/C++`, `Close`), `Build` (`Compile`, `Build Project`, `Run`, `Clean`), `Language` (`C`, `C++`, `Pascal`, `Fortran`, `Obj-C`, `Obj-C++`, `Asm`), `Tools` (`AminetSearch`, `BP7IDE`, `Shell`), `Help` (`AiXHelp`, `About AiXDev`).
+- **Window-Attached Menus:** `File` (`New`, `Open`, `Save`, `Quit`), `Project` (`Open Project`, `Import Legacy C/C++`, `Close`), `Build` (`Compile`, `Build Project`, `Run`, `Clean`), `Language` (`C`, `C++`, `Pascal`, `Fortran`, `Obj-C`, `Obj-C++`, `Asm`), `Tools` (`AminetSearch`, `BP7IDE`, `Shell`), `Help` (`AmI x64 Help`, `About AmI x64 Dev`).
 - **Top Icon Toolbar:** `New`, `Save`, `Import`, `Compile`, `Build`, `Run`, `Explor`, `BP7IDE`.
 - **Panes:** Left `PROJECT EXPLORER`, syntax-highlighted line-numbered editor, and bottom tabbed `Build Output` / `Conversion Report` pane.
 

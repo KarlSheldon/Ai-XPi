@@ -216,7 +216,7 @@ static void js_gui_load_sample(void) {
         "function fib(n) {\n"
         "  return n <= 1 ? n : fib(n - 1) + fib(n - 2);\n"
         "}\n"
-        "print('Ai XBench 64 v0.7 JavaScript Engine Ready!');\n"
+        "print('AmI x64 v0.7 JavaScript Engine Ready!');\n"
         "for (var i = 0; i <= 8; i++) print('fib(' + i + ') = ' + fib(i));\n";
     strncpy(g_js_editor, smp, sizeof(g_js_editor) - 1);
     g_js_editor[sizeof(g_js_editor) - 1] = 0;

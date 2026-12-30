@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Wave B Live QEMU verification for Ai XBench 64 v0.7:
+Wave B Live QEMU verification for AmI x64 v0.7:
   - THEME LIST (all 13 presets)
   - SYS:Prefs/Themes live GUI selector screenshot
   - Live switching & screenshots across distinct themes:

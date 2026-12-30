@@ -1635,7 +1635,7 @@ void wb_app_prefs_workbench(void) {
     st->glist = glist;
     struct TagItem wt[] = {
         { WA_Left, 384 }, { WA_Top, 42 }, { WA_Width, 376 }, { WA_Height, 214 },
-        { WA_Title, (IPTR)"Ai XBench 64 v0.7 Preferences" },
+        { WA_Title, (IPTR)"AmI x64 v0.7 Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -2904,7 +2904,7 @@ void wb_app_prefs_themes(void) {
     st->glist = glist;
     struct TagItem wt[] = {
         { WA_Left, 180 }, { WA_Top, 110 }, { WA_Width, 580 }, { WA_Height, 314 },
-        { WA_Title, (IPTR)"Themes Preferences (Ai XBench 64 v0.7)" },
+        { WA_Title, (IPTR)"Themes Preferences (AmI x64 v0.7)" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };
@@ -4632,6 +4632,16 @@ void wb_app_memacs(const char *arg)        { wb_launch_aw_app("/usr/bin/memacs",
 void wb_app_wbmenuprefs(const char *arg)   { wb_launch_aw_app("/usr/bin/wbmenuedit", arg); }
 void wb_app_github(const char *arg)        { wb_launch_aw_app("/usr/bin/amigithub", arg); }
 void wb_app_mesa3ddemo(const char *arg)    { wb_launch_aw_app("/usr/bin/mesa3ddemo", arg); }
+void wb_app_aixopus(const char *arg)       { wb_launch_aw_app("/usr/bin/aixopus", arg); }
+void wb_app_aerion(const char *arg)        { wb_desktop_spawn_app("/usr/bin/aerion", (arg && arg[0]) ? arg : ""); }
+void wb_app_clipmanager(const char *arg)   { wb_desktop_spawn_app("/usr/bin/clipman", (arg && arg[0]) ? arg : ""); }
+void wb_app_clipprefs(const char *arg)     { wb_desktop_spawn_app("/usr/bin/clipprefs", (arg && arg[0]) ? arg : ""); }
+void wb_app_aiwriter(const char *arg)  { wb_desktop_spawn_app("/sys/Apps/AiWriter/AiWriter", (arg && arg[0]) ? arg : ""); }
+void wb_app_amigabasic(const char *arg)    { wb_desktop_spawn_app("/sys/Apps/AmigaBasic/AmigaBasic", (arg && arg[0]) ? arg : ""); }
+void wb_app_aisheet(const char *arg)       { wb_desktop_spawn_app("/sys/Apps/AiSheet/AiSheet", (arg && arg[0]) ? arg : ""); }
+void wb_app_aipage(const char *arg)        { wb_desktop_spawn_app("/sys/Apps/AiPage/AiPage", (arg && arg[0]) ? arg : ""); }
+void wb_app_abasic(const char *arg)        { wb_desktop_spawn_app("/sys/Apps/Ai-Basic/ABasiC", (arg && arg[0]) ? arg : ""); }
+void wb_app_amigimp(const char *arg)       { wb_desktop_spawn_app("/sys/Apps/AmiGimp/AmiGimp", (arg && arg[0]) ? arg : ""); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
 int cmd_amitelnet(const char *args)     { return exec_any_binary("/usr/bin/amitelnet", (args && args[0]) ? args : ""); }
@@ -4654,6 +4664,28 @@ int cmd_memacs(const char *args)        { return exec_any_binary("/usr/bin/memac
 int cmd_wbmenuprefs(const char *args)   { return exec_any_binary("/usr/bin/wbmenuedit", (args && args[0]) ? args : ""); }
 int cmd_github(const char *args)        { return exec_any_binary("/usr/bin/amigithub", (args && args[0]) ? args : ""); }
 int cmd_mesa3ddemo(const char *args)    { return exec_any_binary("/usr/bin/mesa3ddemo", (args && args[0]) ? args : ""); }
+int cmd_aixopus(const char *args)       { return exec_any_binary("/usr/bin/aixopus", (args && args[0]) ? args : ""); }
+int cmd_aerion(const char *args)        { return exec_any_binary("/usr/bin/aerion", (args && args[0]) ? args : ""); }
+int cmd_clipman(const char *args)       { return exec_any_binary("/usr/bin/clipman", (args && args[0]) ? args : ""); }
+int cmd_clipprefs(const char *args)     { return exec_any_binary("/usr/bin/clipprefs", (args && args[0]) ? args : ""); }
+int cmd_aiwriter(const char *args)  { return exec_any_binary("/sys/Apps/AiWriter/AiWriter", (args && args[0]) ? args : ""); }
+int cmd_amigabasic(const char *args)    { return exec_any_binary("/sys/Apps/AmigaBasic/AmigaBasic", (args && args[0]) ? args : ""); }
+int cmd_aisheet(const char *args)       { return exec_any_binary("/sys/Apps/AiSheet/AiSheet", (args && args[0]) ? args : ""); }
+int cmd_aipage(const char *args)        { return exec_any_binary("/sys/Apps/AiPage/AiPage", (args && args[0]) ? args : ""); }
+int cmd_abasic(const char *args)        { return exec_any_binary("/sys/Apps/Ai-Basic/ABasiC", (args && args[0]) ? args : ""); }
+int cmd_amigimp(const char *args)       { return exec_any_binary("/sys/Apps/AmiGimp/AmiGimp", (args && args[0]) ? args : ""); }
+int cmd_aixpacker(const char *args)     { return exec_any_binary("/usr/bin/AiXPacker", (args && args[0]) ? args : ""); }
+int cmd_lha_cli(const char *args)       { return exec_any_binary("/usr/bin/lha", (args && args[0]) ? args : ""); }
+int cmd_lhz_cli(const char *args)       { return exec_any_binary("/usr/bin/lhz", (args && args[0]) ? args : ""); }
+int cmd_lzh_cli(const char *args)       { return exec_any_binary("/usr/bin/lzh", (args && args[0]) ? args : ""); }
+int cmd_zip_cli(const char *args)       { return exec_any_binary("/usr/bin/zip", (args && args[0]) ? args : ""); }
+int cmd_unzip_cli(const char *args)     { return exec_any_binary("/usr/bin/unzip", (args && args[0]) ? args : ""); }
+int cmd_7zip_cli(const char *args)      { return exec_any_binary("/usr/bin/7zip", (args && args[0]) ? args : ""); }
+int cmd_rar_cli(const char *args)       { return exec_any_binary("/usr/bin/rar", (args && args[0]) ? args : ""); }
+int cmd_unrar_cli(const char *args)     { return exec_any_binary("/usr/bin/unrar", (args && args[0]) ? args : ""); }
+int cmd_dms_cli(const char *args)       { return exec_any_binary("/usr/bin/dms", (args && args[0]) ? args : ""); }
+int cmd_powerpacker_cli(const char *args) { return exec_any_binary("/usr/bin/powerpacker", (args && args[0]) ? args : ""); }
+int cmd_xpk_cli(const char *args)       { return exec_any_binary("/usr/bin/xpk", (args && args[0]) ? args : ""); }
 #else
 void wb_app_amigawebirc(const char *arg)   { (void)arg; }
 void wb_app_amitelnet(const char *arg)     { (void)arg; }
@@ -4676,6 +4708,16 @@ void wb_app_memacs(const char *arg)        { (void)arg; }
 void wb_app_wbmenuprefs(const char *arg)   { (void)arg; }
 void wb_app_github(const char *arg)        { (void)arg; }
 void wb_app_mesa3ddemo(const char *arg)    { (void)arg; }
+void wb_app_aixopus(const char *arg)       { (void)arg; }
+void wb_app_aerion(const char *arg)        { (void)arg; }
+void wb_app_clipmanager(const char *arg)   { (void)arg; }
+void wb_app_clipprefs(const char *arg)     { (void)arg; }
+void wb_app_aiwriter(const char *arg)  { (void)arg; }
+void wb_app_amigabasic(const char *arg)    { (void)arg; }
+void wb_app_aisheet(const char *arg)       { (void)arg; }
+void wb_app_aipage(const char *arg)        { (void)arg; }
+void wb_app_abasic(const char *arg)        { (void)arg; }
+void wb_app_amigimp(const char *arg)       { (void)arg; }
 #endif
 
 /* ==================== AmigaOS 3.2 Prefs CLI (FROM/K, EDIT/S, USE/S, SAVE/S) ==================== */
@@ -5271,6 +5313,18 @@ static const pref_cli_desc_t g_pref_cli_table[] = {
     { "opengl",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
     { "vulkan",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
     { "warp3d",      "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "x11",         "x11wayland.prefs", NULL,                    NULL,                    wb_app_prefs_x11wayland },
+    { "xorg",        "x11wayland.prefs", NULL,                    NULL,                    wb_app_prefs_x11wayland },
+    { "xaix",        "x11wayland.prefs", NULL,                    NULL,                    wb_app_prefs_x11wayland },
+    { "wayland",     "x11wayland.prefs", NULL,                    NULL,                    wb_app_prefs_x11wayland },
+    { "x11wayland",  "x11wayland.prefs", NULL,                    NULL,                    wb_app_prefs_x11wayland },
+    { "displaygfx",  "x11wayland.prefs", NULL,                    NULL,                    wb_app_prefs_x11wayland },
+    { "gles",        "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "webgl",       "mesa3d.prefs",     NULL,                    NULL,                    wb_app_prefs_mesa3d },
+    { "internet",      "internet.ini",   NULL,                    NULL,                    wb_app_prefs_internet },
+    { "internetprefs", "internet.ini",   NULL,                    NULL,                    wb_app_prefs_internet },
+    { "browser",       "internet.ini",   NULL,                    NULL,                    wb_app_prefs_internet },
+    { "useragent",     "internet.ini",   NULL,                    NULL,                    wb_app_prefs_internet },
     { "palette",    "palette.prefs",    wb_pref_load_palette,    wb_pref_save_palette,    wb_app_prefs_palette },
     { "wbpattern",  "wbpattern.prefs",  wb_pref_load_wbpattern,  wb_pref_save_wbpattern,  wb_app_prefs_wbpattern },
     { "screenmode", "screenmode.prefs", wb_pref_load_screenmode, wb_pref_save_screenmode, wb_app_prefs_screenmode },

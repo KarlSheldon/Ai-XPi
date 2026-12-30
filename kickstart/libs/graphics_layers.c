@@ -419,6 +419,7 @@ LONG ObtainPen(struct ColorMap *cm, ULONG n, ULONG r, ULONG g, ULONG b, LONG f) 
 }
 
 extern void rtg_attach_bitmap_from_alloc(struct BitMap *bm, ULONG flags, struct BitMap *friend_bm);
+extern void rtg_detach_bitmap_on_free(struct BitMap *bm);
 
 struct BitMap *AllocBitMap(ULONG sx, ULONG sy, ULONG depth, ULONG flags, struct BitMap *friend_bm) {
     if (sx == 0 || sy == 0 || sx > 4096U || sy > 4096U) return NULL;
@@ -457,7 +458,19 @@ struct BitMap *AllocBitMap(ULONG sx, ULONG sy, ULONG depth, ULONG flags, struct 
     bm->BytesPerRow = (UWORD)(sx * 4U);
     bm->Depth = (UBYTE)(depth ? depth : 32);
     bm->Flags = (UBYTE)((flags & 0xFFU) | BMF_RTG_ARGB32);
-    bm->bm_ARGB = (ULONG *)wb_zalloc((size_t)sx * (size_t)sy * 4U);
+    size_t bm_bytes = (size_t)sx * (size_t)sy * 4U;
+#ifdef PFS3_FREESTANDING
+    bm->bm_ARGB = (bm_bytes >= 65536U)
+        ? (ULONG *)exec_alloc_mem((ULONG)bm_bytes, MEMF_PUBLIC | MEMF_CLEAR)
+        : (ULONG *)wb_zalloc(bm_bytes);
+    if (!bm->bm_ARGB) {
+        bm->bm_ARGB = (bm_bytes >= 65536U)
+            ? (ULONG *)wb_zalloc(bm_bytes)
+            : (ULONG *)exec_alloc_mem((ULONG)bm_bytes, MEMF_PUBLIC | MEMF_CLEAR);
+    }
+#else
+    bm->bm_ARGB = (ULONG *)wb_zalloc(bm_bytes);
+#endif
     if (!bm->bm_ARGB) { wb_free(bm); return NULL; }
     bm->bm_OwnsARGB = TRUE;
     rtg_attach_bitmap_from_alloc(bm, flags, friend_bm);
@@ -466,8 +479,17 @@ struct BitMap *AllocBitMap(ULONG sx, ULONG sy, ULONG depth, ULONG flags, struct 
 
 void FreeBitMap(struct BitMap *bm) {
     if (!bm) return;
-    if (bm->bm_OwnsARGB && bm->bm_ARGB) wb_free(bm->bm_ARGB);
-    else if (!(bm->Flags & BMF_RTG_ARGB32) && bm->Planes[0]) wb_free(bm->Planes[0]);
+    rtg_detach_bitmap_on_free(bm);
+    if (bm->bm_OwnsARGB && bm->bm_ARGB) {
+#ifdef PFS3_FREESTANDING
+        if ((uintptr_t)bm->bm_ARGB >= 0x80000000UL)
+            exec_free_mem(bm->bm_ARGB, bm->bm_Stride * bm->bm_Height * 4U);
+        else
+#endif
+            wb_free(bm->bm_ARGB);
+    } else if (!(bm->Flags & BMF_RTG_ARGB32) && bm->Planes[0]) {
+        wb_free(bm->Planes[0]);
+    }
     wb_free(bm);
 }
 

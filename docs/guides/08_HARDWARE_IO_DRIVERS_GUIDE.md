@@ -1,6 +1,6 @@
 # Manual 08: Hardware, Graphics, Audio, Print, Scan & Install Guide
 
-> **Ai XBench 64 v0.7 Documentation Suite** | **Manual 08 of 10** | **Coverage:** RTG, BOBs/Blitter, GPU Accel, AHI, USB-MIDI, Print/Scan, USB/VM Install.
+> **AmI x64 v0.7 Documentation Suite** | **Manual 08 of 10** | **Coverage:** RTG, BOBs/Blitter, GPU Accel, AHI, USB-MIDI, Print/Scan, USB/VM Install.
 
 ## 1. RTG Graphics, BOBs/GELs & Upgraded Blitter
 

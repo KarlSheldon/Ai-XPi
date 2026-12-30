@@ -13,6 +13,7 @@
 #include "graphics/rastport.h"
 #include "utility/tagitem.h"
 #include "libraries/toolbar.h"
+#include "libraries/ribbon.h"
 
 #define TB_SEP_EXTENT 7
 
@@ -130,7 +131,7 @@ static ULONG tb_contrast_fg(ULONG bg) {
     return (gfx_argb_luma(bg) < 128) ? 0xFFFFFFFFU : 0xFF141820U;
 }
 
-static void tb_post_event(struct Window *win, ULONG cls, UWORD code, UWORD qual) {
+void win_tb_post_event(struct Window *win, ULONG cls, UWORD code, UWORD qual) {
     if (!win) return;
 #ifdef PFS3_FREESTANDING
     intuition_post_msg(win, cls, code, qual, NULL);
@@ -139,7 +140,7 @@ static void tb_post_event(struct Window *win, ULONG cls, UWORD code, UWORD qual)
 #endif
 }
 
-static void tb_sync_menu_check(struct Window *win, UWORD menu_code) {
+void win_tb_sync_menu_check(struct Window *win, UWORD menu_code) {
     if (!win || !win->MenuStrip || menu_code == MENUNULL) return;
     ULONG mn = MENUNUM(menu_code);
     ULONG itn = ITEMNUM(menu_code);
@@ -195,6 +196,13 @@ static WORD tb_strip_thickness(const tb_strip_t *s) {
     return (WORD)(s->tile_w + s->pad * 2);
 }
 
+static WORD tb_edge_thickness(APTR p) {
+    if (!p) return 0;
+    if (win_rb_is_ribbon(p)) return win_rb_thickness(p);
+    tb_strip_t *s = tb_validate(p);
+    return (s && s->visible) ? tb_strip_thickness(s) : 0;
+}
+
 void win_chrome_recalc_borders(struct Window *win) {
     if (!win) return;
     tb_ensure_base_borders(win);
@@ -204,15 +212,10 @@ void win_chrome_recalc_borders(struct Window *win) {
     LONG bb = win->BaseBorderBottom;
 
     if (win->WinMenuEnabled && win->MenuStrip) bt += TB_MENUBAR_H;
-    tb_strip_t *st_top = tb_validate(win->WinToolbars[TB_DOCK_TOP]);
-    tb_strip_t *st_bot = tb_validate(win->WinToolbars[TB_DOCK_BOTTOM]);
-    tb_strip_t *st_lft = tb_validate(win->WinToolbars[TB_DOCK_LEFT]);
-    tb_strip_t *st_rgt = tb_validate(win->WinToolbars[TB_DOCK_RIGHT]);
-
-    if (st_top && st_top->visible) bt += tb_strip_thickness(st_top);
-    if (st_bot && st_bot->visible) bb += tb_strip_thickness(st_bot);
-    if (st_lft && st_lft->visible) bl += tb_strip_thickness(st_lft);
-    if (st_rgt && st_rgt->visible) br += tb_strip_thickness(st_rgt);
+    bt += tb_edge_thickness(win->WinToolbars[TB_DOCK_TOP]);
+    bb += tb_edge_thickness(win->WinToolbars[TB_DOCK_BOTTOM]);
+    bl += tb_edge_thickness(win->WinToolbars[TB_DOCK_LEFT]);
+    br += tb_edge_thickness(win->WinToolbars[TB_DOCK_RIGHT]);
 
     if (bl > 127) bl = 127;
     if (bt > 127) bt = 127;
@@ -239,15 +242,10 @@ BOOL win_chrome_get_rect(struct Window *win, ULONG dock_edge,
     if (fy1 < fy0) fy1 = fy0;
 
     LONG mbar_h = (win->WinMenuEnabled && win->MenuStrip) ? TB_MENUBAR_H : 0;
-    tb_strip_t *st_top = tb_validate(win->WinToolbars[TB_DOCK_TOP]);
-    tb_strip_t *st_bot = tb_validate(win->WinToolbars[TB_DOCK_BOTTOM]);
-    tb_strip_t *st_lft = tb_validate(win->WinToolbars[TB_DOCK_LEFT]);
-    tb_strip_t *st_rgt = tb_validate(win->WinToolbars[TB_DOCK_RIGHT]);
-
-    LONG top_h = (st_top && st_top->visible) ? tb_strip_thickness(st_top) : 0;
-    LONG bot_h = (st_bot && st_bot->visible) ? tb_strip_thickness(st_bot) : 0;
-    LONG lft_w = (st_lft && st_lft->visible) ? tb_strip_thickness(st_lft) : 0;
-    LONG rgt_w = (st_rgt && st_rgt->visible) ? tb_strip_thickness(st_rgt) : 0;
+    LONG top_h = tb_edge_thickness(win->WinToolbars[TB_DOCK_TOP]);
+    LONG bot_h = tb_edge_thickness(win->WinToolbars[TB_DOCK_BOTTOM]);
+    LONG lft_w = tb_edge_thickness(win->WinToolbars[TB_DOCK_LEFT]);
+    LONG rgt_w = tb_edge_thickness(win->WinToolbars[TB_DOCK_RIGHT]);
 
     LONG rx = 0, ry = 0, rw = 0, rh = 0;
     if (dock_edge == TB_DOCK_MENUBAR) {
@@ -310,8 +308,8 @@ static BOOL tb_tile_rect(struct Window *win, const tb_strip_t *s, int idx,
 }
 
 /* ==================== Procedural Built-in GlowIcon Renderer ==================== */
-static void tb_draw_builtin_icon(struct RastPort *rp, ULONG id, LONG x, LONG y,
-                                 LONG w, LONG h, ULONG acc, BOOL disabled) {
+void win_tb_draw_builtin_icon(struct RastPort *rp, ULONG id, LONG x, LONG y,
+                              LONG w, LONG h, ULONG acc, BOOL disabled) {
     if (w < 6 || h < 6) return;
     ULONG fg   = disabled ? 0xFF888C94U : 0xFF1F2A38U;
     ULONG wht  = disabled ? 0xFFD0D4D8U : 0xFFFAFBFDU;
@@ -470,6 +468,134 @@ static void tb_draw_builtin_icon(struct RastPort *rp, ULONG id, LONG x, LONG y,
             gfx_draw_line_argb(rp, bx + 3, by + 3, bx + bw - 4, by + bh - 4, wht);
             gfx_draw_line_argb(rp, bx + bw - 4, by + 3, bx + 3, by + bh - 4, wht);
             break;
+        /* Office / MS Word procedural glyphs (25..44) */
+        case RBI_BOLD:
+            gfx_fill_rect_argb(rp, bx + 2, by + 1, 3, bh - 2, fg);
+            gfx_fill_rect_argb(rp, bx + 2, by + 1, bw - 5, 2, fg);
+            gfx_fill_rect_argb(rp, bx + 2, cy - 1, bw - 4, 2, fg);
+            gfx_fill_rect_argb(rp, bx + 2, by + bh - 3, bw - 4, 2, fg);
+            gfx_fill_rect_argb(rp, bx + bw - 4, by + 2, 2, (bh / 2) - 2, fg);
+            gfx_fill_rect_argb(rp, bx + bw - 3, cy, 2, (bh / 2) - 2, fg);
+            break;
+        case RBI_ITALIC:
+            gfx_fill_rect_argb(rp, cx - 1, by + 1, 5, 2, fg);
+            gfx_fill_rect_argb(rp, cx - 4, by + bh - 3, 5, 2, fg);
+            gfx_draw_line_argb(rp, cx + 1, by + 2, cx - 2, by + bh - 3, fg);
+            gfx_draw_line_argb(rp, cx + 2, by + 2, cx - 1, by + bh - 3, fg);
+            break;
+        case RBI_UNDERLINE:
+            gfx_fill_rect_argb(rp, bx + 2, by + 1, 2, bh - 5, fg);
+            gfx_fill_rect_argb(rp, bx + bw - 4, by + 1, 2, bh - 5, fg);
+            gfx_fill_rect_argb(rp, bx + 3, by + bh - 5, bw - 6, 2, fg);
+            gfx_fill_rect_argb(rp, bx + 1, by + bh - 2, bw - 2, 2, blue);
+            break;
+        case RBI_STRIKE:
+            gfx_fill_rect_argb(rp, bx + 3, by + 2, bw - 6, 2, fg);
+            gfx_fill_rect_argb(rp, bx + 3, by + bh - 4, bw - 6, 2, fg);
+            gfx_fill_rect_argb(rp, bx + 3, by + 3, 2, cy - by - 2, fg);
+            gfx_fill_rect_argb(rp, bx + bw - 5, cy + 1, 2, by + bh - cy - 4, fg);
+            gfx_fill_rect_argb(rp, bx, cy, bw, 2, red);
+            break;
+        case RBI_ALIGN_LEFT:
+            gfx_fill_rect_argb(rp, bx + 1, by + 2, bw - 2, 2, fg);
+            gfx_fill_rect_argb(rp, bx + 1, by + 5, (bw * 2) / 3, 2, blue);
+            gfx_fill_rect_argb(rp, bx + 1, by + 8, bw - 2, 2, fg);
+            if (bh >= 13) gfx_fill_rect_argb(rp, bx + 1, by + 11, (bw * 3) / 5, 2, blue);
+            break;
+        case RBI_ALIGN_CENTER:
+            gfx_fill_rect_argb(rp, bx + 1, by + 2, bw - 2, 2, fg);
+            gfx_fill_rect_argb(rp, bx + bw / 5, by + 5, (bw * 3) / 5, 2, blue);
+            gfx_fill_rect_argb(rp, bx + 1, by + 8, bw - 2, 2, fg);
+            if (bh >= 13) gfx_fill_rect_argb(rp, bx + bw / 4, by + 11, bw / 2, 2, blue);
+            break;
+        case RBI_ALIGN_RIGHT:
+            gfx_fill_rect_argb(rp, bx + 1, by + 2, bw - 2, 2, fg);
+            gfx_fill_rect_argb(rp, bx + bw / 3, by + 5, bw - bw / 3 - 1, 2, blue);
+            gfx_fill_rect_argb(rp, bx + 1, by + 8, bw - 2, 2, fg);
+            if (bh >= 13) gfx_fill_rect_argb(rp, bx + (bw * 2) / 5, by + 11, bw - (bw * 2) / 5 - 1, 2, blue);
+            break;
+        case RBI_ALIGN_JUSTIFY:
+            gfx_fill_rect_argb(rp, bx + 1, by + 2, bw - 2, 2, fg);
+            gfx_fill_rect_argb(rp, bx + 1, by + 5, bw - 2, 2, blue);
+            gfx_fill_rect_argb(rp, bx + 1, by + 8, bw - 2, 2, fg);
+            if (bh >= 13) gfx_fill_rect_argb(rp, bx + 1, by + 11, bw - 2, 2, blue);
+            break;
+        case RBI_BULLETS:
+            for (int row = 0; row < 3; row++) {
+                LONG ry = by + 2 + row * (bh / 3);
+                gfx_fill_rect_argb(rp, bx + 1, ry, 2, 2, blue);
+                gfx_fill_rect_argb(rp, bx + 5, ry, bw - 6, 2, fg);
+            }
+            break;
+        case RBI_NUMBERS:
+            for (int row = 0; row < 3; row++) {
+                LONG ry = by + 2 + row * (bh / 3);
+                gfx_fill_rect_argb(rp, bx + 1, ry, 3, 2, red);
+                gfx_fill_rect_argb(rp, bx + 6, ry, bw - 7, 2, fg);
+            }
+            break;
+        case RBI_FONTCOLOR:
+            gfx_draw_line_argb(rp, cx, by + 1, bx + 2, by + bh - 4, fg);
+            gfx_draw_line_argb(rp, cx, by + 1, bx + bw - 3, by + bh - 4, fg);
+            gfx_fill_rect_argb(rp, bx + 3, cy + 1, bw - 6, 2, fg);
+            gfx_fill_rect_argb(rp, bx + 1, by + bh - 3, bw - 2, 3, red);
+            break;
+        case RBI_HIGHLIGHT:
+            gfx_fill_rect_argb(rp, bx + 1, by + bh - 4, bw - 2, 4, ylw);
+            gfx_draw_line_argb(rp, bx + 3, by + bh - 5, bx + bw - 2, by + 1, fg);
+            gfx_draw_line_argb(rp, bx + 4, by + bh - 5, bx + bw - 1, by + 2, grn);
+            break;
+        case RBI_TABLE:
+            gfx_fill_rect_argb(rp, bx + 1, by + 1, bw - 2, bh - 2, wht);
+            gfx_fill_rect_argb(rp, bx + 1, by + 1, bw - 2, 3, blue);
+            gfx_draw_bevel(rp, bx + 1, by + 1, bw - 2, bh - 2, FALSE, fg, fg);
+            gfx_fill_rect_argb(rp, cx, by + 1, 1, bh - 2, fg);
+            gfx_fill_rect_argb(rp, bx + 1, cy, bw - 2, 1, fg);
+            break;
+        case RBI_PICTURE:
+            gfx_fill_rect_argb(rp, bx + 1, by + 1, bw - 2, bh - 2, 0xFFB8DCFFU);
+            gfx_fill_rect_argb(rp, bx + 3, by + 3, 3, 3, ylw);
+            gfx_fill_rect_argb(rp, bx + 1, by + bh - 5, bw - 2, 4, grn);
+            gfx_draw_line_argb(rp, bx + 2, by + bh - 4, cx, cy, 0xFF1F7040U);
+            gfx_draw_line_argb(rp, cx, cy, bx + bw - 2, by + bh - 4, 0xFF1F7040U);
+            gfx_draw_bevel(rp, bx + 1, by + 1, bw - 2, bh - 2, FALSE, fg, fg);
+            break;
+        case RBI_LINK:
+            gfx_draw_bevel(rp, bx, cy - 2, bw / 2 + 1, 5, FALSE, blue, blue);
+            gfx_draw_bevel(rp, bx + bw / 2 - 1, cy - 2, bw / 2 + 1, 5, FALSE, blue, blue);
+            gfx_fill_rect_argb(rp, cx - 2, cy, 5, 1, blue);
+            break;
+        case RBI_CHART:
+            gfx_fill_rect_argb(rp, bx + 1, by + bh - 2, bw - 2, 1, fg);
+            gfx_fill_rect_argb(rp, bx + 2, cy, 3, bh - (cy - by) - 2, blue);
+            gfx_fill_rect_argb(rp, bx + 6, by + 2, 3, bh - 4, grn);
+            if (bw >= 13) gfx_fill_rect_argb(rp, bx + 10, by + 4, 3, bh - 6, red);
+            break;
+        case RBI_PAGESETUP:
+            gfx_fill_rect_argb(rp, bx + 1, by, bw - 2, bh, wht);
+            gfx_draw_bevel(rp, bx + 1, by, bw - 2, bh, FALSE, wht, fg);
+            gfx_fill_rect_argb(rp, bx + 3, by + 2, 1, bh - 4, blue);
+            gfx_fill_rect_argb(rp, bx + 2, by + 3, bw - 4, 1, blue);
+            break;
+        case RBI_COLUMNS:
+            gfx_fill_rect_argb(rp, bx + 1, by + 1, bw / 2 - 2, bh - 2, 0xFFD0E4FFU);
+            gfx_draw_bevel(rp, bx + 1, by + 1, bw / 2 - 2, bh - 2, FALSE, blue, fg);
+            gfx_fill_rect_argb(rp, cx + 1, by + 1, bw / 2 - 2, bh - 2, 0xFFD0E4FFU);
+            gfx_draw_bevel(rp, cx + 1, by + 1, bw / 2 - 2, bh - 2, FALSE, blue, fg);
+            break;
+        case RBI_SPELLCHECK:
+            gfx_draw_text_argb(rp, bx + 1, cy + 1, "A", 1, fg, 0, FALSE);
+            gfx_draw_line_argb(rp, bx + 2, by + bh - 4, cx, by + bh - 2, grn);
+            gfx_draw_line_argb(rp, cx, by + bh - 2, bx + bw - 2, cy - 1, grn);
+            gfx_draw_line_argb(rp, cx, by + bh - 1, bx + bw - 1, cy, grn);
+            break;
+        case RBI_RULER:
+            gfx_fill_rect_argb(rp, bx, cy - 3, bw, 6, ylw);
+            gfx_draw_bevel(rp, bx, cy - 3, bw, 6, FALSE, 0xFFFFEFA8U, fg);
+            for (LONG rx = bx + 2; rx < bx + bw - 1; rx += 3) {
+                gfx_fill_rect_argb(rp, rx, cy - 3, 1, ((rx - bx) % 6 == 2) ? 4 : 2, fg);
+            }
+            break;
         default:
             gfx_fill_rect_argb(rp, bx + 2, by + 2, bw - 4, bh - 4, blue);
             gfx_draw_bevel(rp, bx + 2, by + 2, bw - 4, bh - 4, FALSE, wht, fg);
@@ -553,10 +679,22 @@ void win_chrome_draw(struct Window *win, struct RastPort *rp) {
     /* 2. Four docked icon/tile toolbars */
     ULONG def_bg = gfx_pen_to_argb(rp, 0);
     ULONG acc = gfx_pen_to_argb(rp, 3);
-    const tb_tile_entry_t *tip_tile = NULL;
+    const char *tip_str = NULL;
     LONG tip_x = 0, tip_y = 0;
 
     for (ULONG edge = 0; edge < 4U; edge++) {
+        if (win_rb_is_ribbon(win->WinToolbars[edge])) {
+            if (!win_chrome_get_rect(win, edge, &rx, &ry, &rw, &rh)) continue;
+            LONG sx = win->LeftEdge + rx;
+            LONG sy = win->TopEdge + ry;
+            rp->ClipBounds.MinX = (WORD)sx;
+            rp->ClipBounds.MinY = (WORD)sy;
+            rp->ClipBounds.MaxX = (WORD)(sx + rw - 1);
+            rp->ClipBounds.MaxY = (WORD)(sy + rh - 1);
+            win_rb_draw(win, win->WinToolbars[edge], rp, sx, sy, rw, rh,
+                        &tip_str, &tip_x, &tip_y);
+            continue;
+        }
         tb_strip_t *s = tb_validate(win->WinToolbars[edge]);
         if (!s || !s->visible) continue;
         if (!win_chrome_get_rect(win, edge, &rx, &ry, &rw, &rh)) continue;
@@ -608,7 +746,7 @@ void win_chrome_draw(struct Window *win, struct RastPort *rp) {
             BOOL hovered  = (!disabled && g_tb_hover_win == win && g_tb_hover_edge == edge && g_tb_hover_idx == i);
             BOOL pressed  = (!disabled && g_tb_press_win == win && g_tb_press_edge == edge && g_tb_press_idx == i);
             if (hovered && te->tooltip[0]) {
-                tip_tile = te; tip_x = tx; tip_y = ty + th + 2;
+                tip_str = te->tooltip; tip_x = tx; tip_y = ty + th + 2;
             }
 
             if (pressed || checked) {
@@ -675,8 +813,8 @@ void win_chrome_draw(struct Window *win, struct RastPort *rp) {
                 DrawImage(rp, (struct Image *)te->gfx_data, gx, gy);
 #endif
             } else if (te->gfx_type == TBG_BUILTIN && te->gfx_data) {
-                tb_draw_builtin_icon(rp, (ULONG)(uintptr_t)te->gfx_data, gx, gy, gw, gh,
-                                     te->accent_argb ? te->accent_argb : acc, disabled);
+                win_tb_draw_builtin_icon(rp, (ULONG)(uintptr_t)te->gfx_data, gx, gy, gw, gh,
+                                         te->accent_argb ? te->accent_argb : acc, disabled);
             }
 
             if (show_lbl) {
@@ -687,13 +825,13 @@ void win_chrome_draw(struct Window *win, struct RastPort *rp) {
     }
 
     /* Optional hover tooltip pill inside window bounds */
-    if (tip_tile && tip_tile->tooltip[0]) {
+    if (tip_str && tip_str[0]) {
         rp->ClipBounds.MinX = win->LeftEdge;
         rp->ClipBounds.MinY = win->TopEdge;
         rp->ClipBounds.MaxX = (WORD)(win->LeftEdge + win->Width - 1);
         rp->ClipBounds.MaxY = (WORD)(win->TopEdge + win->Height - 1);
-        LONG tl = (LONG)wb_strlen(tip_tile->tooltip);
-        WORD tw = TextLength(rp, tip_tile->tooltip, (ULONG)tl);
+        LONG tl = (LONG)wb_strlen(tip_str);
+        WORD tw = TextLength(rp, tip_str, (ULONG)tl);
         LONG px = tip_x, py = tip_y;
         if (px + tw + 10 > win->LeftEdge + win->Width - 4) px = win->LeftEdge + win->Width - tw - 14;
         if (py + 16 > win->TopEdge + win->Height - 4) py = tip_y - 44;
@@ -701,7 +839,7 @@ void win_chrome_draw(struct Window *win, struct RastPort *rp) {
         if (py < win->TopEdge + 2) py = win->TopEdge + 2;
         gfx_fill_rect_argb(rp, px, py, tw + 8, 15, 0xFFFFF8D0U);
         gfx_draw_bevel(rp, px, py, tw + 8, 15, FALSE, 0xFF404040U, 0xFF404040U);
-        gfx_draw_text_argb(rp, px + 4, py + 11, tip_tile->tooltip, tl, 0xFF141820U, 0, FALSE);
+        gfx_draw_text_argb(rp, px + 4, py + 11, tip_str, tl, 0xFF141820U, 0, FALSE);
     }
 
     rp->ClipBounds = old_clip;
@@ -729,10 +867,10 @@ static BOOL tb_fire_tile(struct Window *win, tb_strip_t *s, int idx, UWORD qual)
     if (!te->used || (te->flags & (TBF_SEPARATOR | TBF_DISABLED))) return FALSE;
     if (te->flags & TBF_TOGGLE) te->flags ^= TBF_CHECKED;
     if (te->menu_code != MENUNULL) {
-        tb_sync_menu_check(win, te->menu_code);
-        tb_post_event(win, IDCMP_MENUPICK, te->menu_code, qual);
+        win_tb_sync_menu_check(win, te->menu_code);
+        win_tb_post_event(win, IDCMP_MENUPICK, te->menu_code, qual);
     } else {
-        tb_post_event(win, IDCMP_GADGETUP, te->tile_id, qual);
+        win_tb_post_event(win, IDCMP_GADGETUP, te->tile_id, qual);
     }
     win->NeedsRedraw = TRUE;
 #ifdef PFS3_FREESTANDING
@@ -742,7 +880,6 @@ static BOOL tb_fire_tile(struct Window *win, tb_strip_t *s, int idx, UWORD qual)
 }
 
 BOOL win_chrome_handle_click(struct Window *win, LONG mx, LONG my, UWORD qual) {
-    (void)qual;
     if (!win) return FALSE;
     LONG lx = mx - win->LeftEdge;
     LONG ly = my - win->TopEdge;
@@ -770,10 +907,13 @@ BOOL win_chrome_handle_click(struct Window *win, LONG mx, LONG my, UWORD qual) {
         }
     }
 
-    /* 2. Docked toolbars */
+    /* 2. Docked toolbars & ribbons */
     for (ULONG edge = 0; edge < 4U; edge++) {
         if (!win_chrome_get_rect(win, edge, &rx, &ry, &rw, &rh)) continue;
         if (lx >= rx && lx < rx + rw && ly >= ry && ly < ry + rh) {
+            if (win_rb_is_ribbon(win->WinToolbars[edge])) {
+                return win_rb_handle_click(win, win->WinToolbars[edge], edge, mx, my, qual);
+            }
             int idx = tb_hit_tile(win, edge, mx, my);
             if (idx >= 0) {
                 tb_strip_t *s = tb_validate(win->WinToolbars[edge]);
@@ -794,6 +934,7 @@ BOOL win_chrome_handle_click(struct Window *win, LONG mx, LONG my, UWORD qual) {
 }
 
 BOOL win_chrome_handle_release(LONG mx, LONG my, UWORD qual) {
+    if (win_rb_handle_release(mx, my, qual)) return TRUE;
     if (!g_tb_press_win) return FALSE;
     struct Window *win = g_tb_press_win;
     ULONG edge = g_tb_press_edge;
@@ -816,6 +957,10 @@ BOOL win_chrome_handle_hover(LONG mx, LONG my) {
     struct Window *nw = NULL;
     ULONG ne = 0;
     int ni = -1;
+    BOOL rb_changed = FALSE;
+    struct Window *rb_win = NULL;
+    APTR rb_ptr = NULL;
+    ULONG rb_edge = 0;
 #ifdef PFS3_FREESTANDING
     extern struct Screen *intuition_get_wb_screen(void);
     struct Screen *scr = intuition_get_wb_screen();
@@ -825,6 +970,13 @@ BOOL win_chrome_handle_hover(LONG mx, LONG my) {
             if (mx >= w->LeftEdge && mx < w->LeftEdge + w->Width &&
                 my >= w->TopEdge  && my < w->TopEdge  + w->Height) {
                 for (ULONG e = 0; e < 4U; e++) {
+                    if (win_rb_is_ribbon(w->WinToolbars[e])) {
+                        if (win_rb_handle_hover(w, w->WinToolbars[e], e, mx, my, &rb_changed)) {
+                            rb_win = w; rb_ptr = w->WinToolbars[e]; rb_edge = e;
+                            break;
+                        }
+                        continue;
+                    }
                     int idx = tb_hit_tile(w, e, mx, my);
                     if (idx >= 0) { nw = w; ne = e; ni = idx; break; }
                 }
@@ -835,6 +987,13 @@ BOOL win_chrome_handle_hover(LONG mx, LONG my) {
 #else
     (void)mx; (void)my;
 #endif
+    if (!rb_win) {
+        BOOL cleared = FALSE;
+        (void)win_rb_handle_hover(NULL, NULL, 0, mx, my, &cleared);
+        if (cleared) rb_changed = TRUE;
+    }
+    (void)rb_ptr; (void)rb_edge;
+    BOOL tb_changed = FALSE;
     if (nw != g_tb_hover_win || ne != g_tb_hover_edge || ni != g_tb_hover_idx) {
         struct Window *old = g_tb_hover_win;
         g_tb_hover_win = nw; g_tb_hover_edge = ne; g_tb_hover_idx = ni;
@@ -844,13 +1003,14 @@ BOOL win_chrome_handle_hover(LONG mx, LONG my) {
 #else
         (void)old;
 #endif
-        return TRUE;
+        tb_changed = TRUE;
     }
-    return FALSE;
+    return (tb_changed || rb_changed);
 }
 
 void win_chrome_on_window_close(struct Window *win) {
     if (!win) return;
+    win_rb_on_window_close(win);
     if (g_tb_press_win == win) { g_tb_press_win = NULL; g_tb_press_idx = -1; }
     if (g_tb_hover_win == win) { g_tb_hover_win = NULL; g_tb_hover_idx = -1; }
     for (int e = 0; e < 4; e++) {
@@ -936,8 +1096,12 @@ BOOL win_tb_attach(struct Window *win, APTR strip, ULONG dock_edge) {
         win_tb_detach(s->owner_win, s->dock_edge);
     }
     if (win->WinToolbars[dock_edge] && win->WinToolbars[dock_edge] != s) {
-        tb_strip_t *old = tb_validate(win->WinToolbars[dock_edge]);
-        if (old) old->owner_win = NULL;
+        if (win_rb_is_ribbon(win->WinToolbars[dock_edge])) {
+            win_rb_detach(win, dock_edge);
+        } else {
+            tb_strip_t *old = tb_validate(win->WinToolbars[dock_edge]);
+            if (old) old->owner_win = NULL;
+        }
     }
     s->dock_edge = dock_edge;
     s->owner_win = win;

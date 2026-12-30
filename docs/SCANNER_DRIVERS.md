@@ -1,6 +1,6 @@
 # Canon, HP & Epson USB / WiFi Scanner Drivers (`scanner.device` v40.1)
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 Clean-room flatbed & network scanner subsystem supporting **Canon**, **HP**, and **Epson** USB and WiFi scanners, all **10 `GID_PICTURE` DataType output encoders**, interactive preview & crop controls, pixel output scaling, direct **Scan-to-PDF**, and direct **Copy-to-Printer** (with pre-print Output Settings Requester).
 

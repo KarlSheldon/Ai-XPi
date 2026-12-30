@@ -1,4 +1,4 @@
-/* Clean-room triton.h for Ai XBench 64 v0.7 (triton.library v6.115) */
+/* Clean-room triton.h for AmI x64 v0.7 (triton.library v6.115) */
 #ifndef LIBRARIES_TRITON_H
 #define LIBRARIES_TRITON_H
 #include <exec/types.h>

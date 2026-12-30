@@ -249,4 +249,4 @@ static const ULONG g_fifo_functable[] __attribute__((used, section(".text.romtag
 };
 
 AMINET_LIB_ROMTAG(fifo, "fifo.library",
-                  "fifo 38.4 (28.12.2026) Ai-X Clean-Room\r\n", 38)
+                  "fifo 38.4 (28.12.2026) AmI x64 Clean-Room\r\n", 38)

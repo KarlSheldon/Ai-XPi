@@ -792,7 +792,7 @@ static ULONG tiff_read_val(const UBYTE *ent, BOOL le) {
     return t32(ent + 8, le);
 }
 
-/* 8. TIFF (LE/BE IFD0, 1/4/8/24/32bpp, None/PackBits, Photometric 0/1/2/3) */
+/* 8. TIFF (LE/BE IFD0, multi-strip, 1/4/8/16/24/32bpp, None/PackBits, Photometric 0/1/2/3) */
 int dt_decode_tiff(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || !out || len < 8) return -1;
     BOOL le;
@@ -804,7 +804,10 @@ int dt_decode_tiff(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (ifd + 2 > len) return -1;
     UWORD nent = t16(d + ifd, le);
     ULONG w = 0, h = 0, bps = 8, spp = 1, comp = 1, photo = 1;
-    ULONG strip_off = 0, strip_cnt = 0, cmap_off = 0, cmap_cnt = 0;
+    ULONG strip_off_ent = 0, strip_cnt_ent = 0, n_strips = 0, n_scnt = 0;
+    UWORD strip_off_tp = 4, strip_cnt_tp = 4;
+    ULONG strip_off_val = 0, strip_cnt_val = 0;
+    ULONG cmap_off = 0, cmap_cnt = 0;
 
     for (UWORD i = 0; i < nent && ifd + 2 + (ULONG)(i + 1) * 12 <= len; i++) {
         const UBYTE *e = d + ifd + 2 + (ULONG)i * 12;
@@ -817,36 +820,56 @@ int dt_decode_tiff(const UBYTE *d, ULONG len, dt_object_t *out) {
             case 258: bps = (cnt == 1) ? val : (t32(e + 8, le) + 2 <= len ? t16(d + t32(e + 8, le), le) : 8); break;
             case 259: comp = val; break;
             case 262: photo = val; break;
-            case 273: strip_off = (cnt == 1) ? val : (t32(e + 8, le) + 4 <= len ? t32(d + t32(e + 8, le), le) : 0); break;
+            case 273: n_strips = cnt; strip_off_tp = tp; strip_off_val = val; strip_off_ent = t32(e + 8, le); break;
             case 277: spp = val; break;
-            case 279: strip_cnt = (cnt == 1) ? val : (t32(e + 8, le) + 4 <= len ? t32(d + t32(e + 8, le), le) : 0); break;
+            case 279: n_scnt = cnt; strip_cnt_tp = tp; strip_cnt_val = val; strip_cnt_ent = t32(e + 8, le); break;
             case 320: if (tp == 3) { cmap_off = t32(e + 8, le); cmap_cnt = cnt; } break;
             default: break;
         }
     }
-    if (w == 0 || h == 0 || w > 4096 || h > 4096 || strip_off >= len) return -1;
+    if (w == 0 || h == 0 || w > 4096 || h > 4096 || n_strips == 0 || spp == 0) return -1;
     if (comp != 1 && comp != 32773) return -1;
-    ULONG avail = (strip_cnt && strip_off + strip_cnt <= len) ? strip_cnt : (len - strip_off);
     ULONG row_bytes = (w * spp * bps + 7U) / 8U;
     ULONG raw_sz = row_bytes * h;
-    UBYTE *raw = NULL;
-    const UBYTE *src = d + strip_off;
-    if (comp == 32773) {
-        raw = (UBYTE *)wb_zalloc(raw_sz);
-        if (!raw) return -1;
-        ULONG sp = 0, dp = 0;
-        while (sp < avail && dp < raw_sz) {
-            int8_t n = (int8_t)src[sp++];
-            if (n >= 0) {
-                ULONG cnt = (ULONG)n + 1U;
-                for (ULONG k = 0; k < cnt && sp < avail && dp < raw_sz; k++) raw[dp++] = src[sp++];
-            } else if (n > -128) {
-                ULONG cnt = (ULONG)(1 - n);
-                UBYTE v = (sp < avail) ? src[sp++] : 0;
-                for (ULONG k = 0; k < cnt && dp < raw_sz; k++) raw[dp++] = v;
+    if (raw_sz == 0 || raw_sz > 16U * 1024U * 1024U) return -1;
+    UBYTE *raw = (UBYTE *)wb_zalloc(raw_sz);
+    if (!raw) return -1;
+    ULONG dp = 0;
+    for (ULONG s = 0; s < n_strips && dp < raw_sz; s++) {
+        ULONG so = 0, sc = 0;
+        if (n_strips == 1) so = strip_off_val;
+        else {
+            ULONG esz = (strip_off_tp == 3) ? 2U : 4U;
+            if (strip_off_ent + (s + 1U) * esz > len) break;
+            so = (esz == 2U) ? t16(d + strip_off_ent + s * 2U, le) : t32(d + strip_off_ent + s * 4U, le);
+        }
+        if (so >= len) break;
+        if (n_scnt == 0) sc = len - so;
+        else if (n_scnt == 1 && n_strips == 1) sc = strip_cnt_val;
+        else if (s < n_scnt) {
+            ULONG esz = (strip_cnt_tp == 3) ? 2U : 4U;
+            if (strip_cnt_ent + (s + 1U) * esz > len) sc = len - so;
+            else sc = (esz == 2U) ? t16(d + strip_cnt_ent + s * 2U, le) : t32(d + strip_cnt_ent + s * 4U, le);
+        } else sc = len - so;
+        if (so + sc > len) sc = len - so;
+        if (comp == 1) {
+            ULONG cp = (dp + sc <= raw_sz) ? sc : (raw_sz - dp);
+            wb_memcpy(raw + dp, d + so, cp);
+            dp += cp;
+        } else {
+            ULONG sp = 0;
+            while (sp < sc && dp < raw_sz) {
+                int8_t n = (int8_t)d[so + sp++];
+                if (n >= 0) {
+                    ULONG cnt = (ULONG)n + 1U;
+                    for (ULONG k = 0; k < cnt && sp < sc && dp < raw_sz; k++) raw[dp++] = d[so + sp++];
+                } else if (n > -128) {
+                    ULONG cnt = (ULONG)(1 - n);
+                    UBYTE v = (sp < sc) ? d[so + sp++] : 0;
+                    for (ULONG k = 0; k < cnt && dp < raw_sz; k++) raw[dp++] = v;
+                }
             }
         }
-        src = raw; avail = raw_sz;
     }
 
     ULONG pal[256];
@@ -868,8 +891,8 @@ int dt_decode_tiff(const UBYTE *d, ULONG len, dt_object_t *out) {
     ULONG *px = (ULONG *)wb_zalloc((size_t)w * h * sizeof(ULONG));
     if (!px) { wb_free(raw); return -1; }
     for (ULONG y = 0; y < h; y++) {
-        const UBYTE *r = src + y * row_bytes;
-        if (y * row_bytes >= avail) break;
+        const UBYTE *r = raw + y * row_bytes;
+        if (y * row_bytes >= dp) break;
         for (ULONG x = 0; x < w; x++) {
             if (photo == 2 && spp >= 3 && bps == 8) {
                 ULONG off = x * spp;
@@ -877,6 +900,20 @@ int dt_decode_tiff(const UBYTE *d, ULONG len, dt_object_t *out) {
                     ULONG a = (spp >= 4 && off + 3 < row_bytes) ? r[off + 3] : 255U;
                     px[y * w + x] = (a << 24) | ((ULONG)r[off] << 16) | ((ULONG)r[off + 1] << 8) | r[off + 2];
                 }
+            } else if (photo == 2 && spp >= 3 && bps == 16) {
+                ULONG off = x * spp * 2U;
+                if (off + 5 < row_bytes) {
+                    UBYTE rr = (UBYTE)(t16(r + off, le) >> 8);
+                    UBYTE gg = (UBYTE)(t16(r + off + 2, le) >> 8);
+                    UBYTE bb = (UBYTE)(t16(r + off + 4, le) >> 8);
+                    UBYTE aa = (spp >= 4 && off + 7 < row_bytes) ? (UBYTE)(t16(r + off + 6, le) >> 8) : 255U;
+                    px[y * w + x] = ((ULONG)aa << 24) | ((ULONG)rr << 16) | ((ULONG)gg << 8) | bb;
+                }
+            } else if (bps == 16) {
+                ULONG off = x * spp * 2U;
+                UBYTE g = (off + 1 < row_bytes) ? (UBYTE)(t16(r + off, le) >> 8) : 0;
+                if (photo == 0) g = (UBYTE)(255 - g);
+                px[y * w + x] = 0xFF000000U | ((ULONG)g << 16) | ((ULONG)g << 8) | g;
             } else if (bps == 8) {
                 px[y * w + x] = pal[x < row_bytes ? r[x] : 0];
             } else if (bps == 4) {

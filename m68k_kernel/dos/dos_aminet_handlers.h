@@ -40,8 +40,10 @@ LONG dos_ext_write(int ext_id, const void *buf, LONG len, uint64_t *pos);
 LONG dos_ext_seek(int ext_id, LONG offset, LONG mode, uint64_t *pos, uint64_t size);
 void dos_ext_close(int ext_id);
 
-/* ROOT: virtual directory listing all mounted volumes and assigns. */
+/* ROOT: / PROC: / ARC: virtual directory helpers. */
 int dos_ext_is_root_path(const char *name);
 int dos_ext_root_fill_entries(fs_dirent_t *ents, int max_ents);
+int dos_ext_is_vdir_path(const char *name);
+int dos_ext_vdir_fill_entries(const char *path, fs_dirent_t *ents, int max_ents);
 
 #endif /* DOS_AMINET_HANDLERS_H */

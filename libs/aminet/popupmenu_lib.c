@@ -169,6 +169,62 @@ BOOL c_PM_RemoveMenuItem(pm_item_t *menu, pm_item_t *rem) {
 void c_PM_AbortHook(APTR hook) { g_pm_abort_hook = hook; }
 APTR pm_get_abort_hook(void) { return g_pm_abort_hook; }
 
+BOOL c_PM_ItemChecked(pm_item_t *menu, ULONG id) {
+    pm_item_t *it = c_PM_FindItem(menu, id);
+    return (it && (it->flags & 2U)) ? TRUE : FALSE;
+}
+
+LONG c_PM_AlterState(pm_item_t *menu, const ULONG *idlist, ULONG action) {
+    if (!menu || !idlist) return 0;
+    LONG changed = 0;
+    for (int i = 0; i < 64 && idlist[i] != 0; i++) {
+        pm_item_t *it = c_PM_FindItem(menu, idlist[i]);
+        if (!it) continue;
+        if (action == 1UL) it->flags |= 4U;       /* disable */
+        else if (action == 2UL) it->flags &= ~4U; /* enable */
+        else if (action == 3UL) it->flags |= 2U;  /* check */
+        else if (action == 4UL) it->flags &= ~2U; /* uncheck */
+        changed++;
+    }
+    return changed;
+}
+
+ULONG *c_PM_ExLstA(const ULONG *tags) {
+    if (!tags) return NULL;
+    int n = 0;
+    while (n < 64 && tags[n] != 0) n++;
+    ULONG *lst = (ULONG *)am_AllocMem((ULONG)(n + 2) * 4U, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!lst) return NULL;
+    lst[0] = (ULONG)(n + 2) * 4U;
+    for (int i = 0; i < n; i++) lst[i + 1] = tags[i];
+    lst[n + 1] = 0;
+    return lst + 1;
+}
+
+ULONG c_PM_GetVersion(void) { return (10U << 16) | 8U; }
+
+BOOL c_PM_ReloadPrefs(void) {
+    struct Library *dos = am_OpenLibrary("dos.library", 36);
+    if (!dos) return TRUE;
+    BPTR fh = am_dos_Open(dos, "ENV:PopupMenu.prefs", 1005);
+    if (fh) am_dos_Close(dos, fh);
+    am_CloseLibrary(dos);
+    return TRUE;
+}
+
+LONG c_PM_LayoutMenuA(APTR win, pm_item_t *menu, const struct TagItem *tags) {
+    (void)win; (void)tags;
+    LONG count = 0;
+    for (pm_item_t *it = menu; it; it = it->next) count++;
+    return count;
+}
+
+void c_PM_FreeIDList(ULONG *list) {
+    if (!list) return;
+    ULONG *base = list - 1;
+    if (base[0] >= 8 && base[0] <= 4096) am_FreeMem(base, base[0]);
+}
+
 AMINET_LIB_BASE_STUBS(pm, pm_init)
 LVO_FN1(_pm_makemenu, c_PM_MakeMenuA,       "%a1")
 LVO_FN1(_pm_makeitem, c_PM_MakeItemA,       "%a1")
@@ -182,6 +238,13 @@ LVO_FN4(_pm_filter,   c_PM_ExFilterIMsgA,   "%a1", "%a2", "%a3", "%a0")
 LVO_FN2(_pm_insert,   c_PM_InsertMenuItemA, "%a1", "%a2")
 LVO_FN2(_pm_remove,   c_PM_RemoveMenuItem,  "%a1", "%a2")
 LVO_FN1(_pm_abort,    c_PM_AbortHook,       "%a1")
+LVO_FN2(_pm_checked,  c_PM_ItemChecked,     "%a1", "%d1")
+LVO_FN3(_pm_alter,    c_PM_AlterState,      "%a1", "%a2", "%d1")
+LVO_FN1(_pm_exlst,    c_PM_ExLstA,          "%a1")
+LVO_FN0(_pm_getver,   c_PM_GetVersion)
+LVO_FN0(_pm_reload,   c_PM_ReloadPrefs)
+LVO_FN3(_pm_layout,   c_PM_LayoutMenuA,     "%a0", "%a1", "%a2")
+LVO_FN1(_pm_freeid,   c_PM_FreeIDList,      "%a0")
 
 static const ULONG g_pm_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_pm_open_entry, (ULONG)_pm_close_entry, (ULONG)_pm_expunge_entry, (ULONG)_pm_extfunc_entry,
@@ -197,6 +260,13 @@ static const ULONG g_pm_functable[] __attribute__((used, section(".text.romtag")
     (ULONG)_pm_insert,   /* -84 */
     (ULONG)_pm_remove,   /* -90 */
     (ULONG)_pm_abort,    /* -96 */
+    (ULONG)_pm_checked,  /* -102 PM_ItemChecked */
+    (ULONG)_pm_alter,    /* -108 PM_AlterState */
+    (ULONG)_pm_exlst,    /* -114 PM_ExLstA */
+    (ULONG)_pm_getver,   /* -120 PM_GetVersion */
+    (ULONG)_pm_reload,   /* -126 PM_ReloadPrefs */
+    (ULONG)_pm_layout,   /* -132 PM_LayoutMenuA */
+    (ULONG)_pm_freeid,   /* -138 PM_FreeIDList */
     0xFFFFFFFFUL
 };
 AMINET_LIB_ROMTAG(pm, "popupmenu.library", "popupmenu 10.8 (Clean-Room)", 10)

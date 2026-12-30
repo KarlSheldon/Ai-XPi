@@ -1,4 +1,4 @@
-/* Clean-room ttengine.h for Ai XBench 64 v0.7 (ttengine.library v7.2) */
+/* Clean-room ttengine.h for AmI x64 v0.7 (ttengine.library v7.2) */
 #ifndef LIBRARIES_TTENGINE_H
 #define LIBRARIES_TTENGINE_H
 #include <exec/types.h>

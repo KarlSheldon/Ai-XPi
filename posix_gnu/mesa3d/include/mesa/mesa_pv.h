@@ -41,6 +41,17 @@ extern "C" {
 #define PV_MESA_VK_OPS          0x6CU
 #define PV_MESA_LAST_BENCH_US   0x70U
 #define PV_MESA_LAST_TRIS_S     0x74U
+#define PV_MESA_X11WL_CFG       0x78U
+#define PV_MESA_X11WL_AUTH      0x7CU
+#define PV_MESA_X11_OPS         0x80U
+#define PV_MESA_WL_OPS          0x84U
+
+#define MESA_X11WL_X11_X64      (1U << 0)
+#define MESA_X11WL_WL_X64       (1U << 1)
+#define MESA_X11WL_X11_MODE_SH  2U
+#define MESA_X11WL_WL_MODE_SH   4U
+#define MESA_X11WL_MODE_MASK    3U
+#define MESA_X11WL_GLX_X64      (1U << 6)
 
 #define MESA_MODE_NORMAL_RTG    0U
 #define MESA_MODE_WORKBENCH     1U
@@ -69,6 +80,12 @@ extern "C" {
 #define MESA_CMD_GET_STATS      9U
 #define MESA_CMD_VK_CLEAR       10U
 #define MESA_CMD_VK_DRAW_TRIS   11U
+#define MESA_CMD_X11WL_BLIT     12U
+
+#define MESA_BLIT_ALPHA         (1U << 0)
+#define MESA_BLIT_SCALE         (1U << 1)
+#define MESA_BLIT_WL_TAG        (1U << 2)
+#define MESA_BLIT_SOLID         (1U << 3)
 
 #define MESA_TRI_ZTEST          (1U << 0)
 #define MESA_TRI_ZWRITE         (1U << 1)

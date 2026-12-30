@@ -181,6 +181,10 @@ BOOL URL_OpenA(const char *url, const struct TagItem *tags) {
     wb_strncpy(g_last_url, url, sizeof(g_last_url) - 1);
     g_last_url[sizeof(g_last_url) - 1] = '\0';
 #ifdef PFS3_FREESTANDING
+    if (wb_strnicmp(url, "mailto:", 7) == 0) {
+        extern int dos_mailto_dispatch(const char *uri, const char *body, uint32_t body_len);
+        return dos_mailto_dispatch(url, NULL, 0U) == 0 ? TRUE : FALSE;
+    }
     extern int cmd_amigaweb(const char *args);
     return cmd_amigaweb(url) == 0 ? TRUE : FALSE;
 #else

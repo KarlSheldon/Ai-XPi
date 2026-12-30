@@ -230,7 +230,7 @@ def main():
     log = ""
     t1_s = t2_s = t3_s = 0.0
     try:
-        log, ok = read_until(proc, "Ai XBench 64 v0.7 active!", 120, acc=log)
+        log, ok = read_until(proc, "AmI x64 v0.7 active!", 120, acc=log)
         if not ok:
             errf.flush()
             with open("/tmp/qemu_audio_stderr.log") as ef:

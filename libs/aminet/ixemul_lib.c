@@ -202,6 +202,53 @@ CONST_STRPTR c_ix_strerror(LONG e) {
 }
 LONG c_ix_sys_exec(CONST_STRPTR cmd) { return (g_dos && cmd) ? am_dos_Execute(g_dos, cmd, 0, 0) : -1; }
 
+LONG c_ix_rmdir(CONST_STRPTR path) {
+    if (!g_dos || !path) { g_errno = 22; return -1; }
+    LONG ok = am_dos_DeleteFile(g_dos, path);
+    if (!ok) { g_errno = 2; return -1; }
+    g_errno = 0; return 0;
+}
+LONG c_ix_access(CONST_STRPTR path, LONG mode) {
+    (void)mode;
+    if (!g_dos || !path) { g_errno = 22; return -1; }
+    BPTR lk = am_dos_Lock(g_dos, path, -2);
+    if (!lk) { g_errno = 2; return -1; }
+    am_dos_UnLock(g_dos, lk);
+    g_errno = 0; return 0;
+}
+LONG c_ix_isatty(LONG fd) { return (fd >= 0 && fd <= 2) ? 1 : 0; }
+LONG c_ix_dup(LONG fd) {
+    if (fd < 3 || fd >= MAX_IX_FDS || !g_fds[fd]) { g_errno = 9; return -1; }
+    for (int i = 3; i < MAX_IX_FDS; i++) {
+        if (!g_fds[i]) { g_fds[i] = g_fds[fd]; return i; }
+    }
+    g_errno = 24; return -1;
+}
+LONG c_ix_dup2(LONG oldfd, LONG newfd) {
+    if (oldfd < 3 || oldfd >= MAX_IX_FDS || !g_fds[oldfd] || newfd < 3 || newfd >= MAX_IX_FDS) {
+        g_errno = 9; return -1;
+    }
+    g_fds[newfd] = g_fds[oldfd];
+    return newfd;
+}
+LONG c_ix_sleep(ULONG secs) {
+    if (g_dos && secs) am_dos_Delay(g_dos, (LONG)(secs * 50U));
+    return 0;
+}
+ULONG c_ix_getuid(void) { return 0U; }
+ULONG c_ix_getgid(void) { return 0U; }
+LONG c_ix_unsetenv(CONST_STRPTR name) {
+    if (!g_dos || !name) { g_errno = 22; return -1; }
+    (void)am_dos_DeleteVar(g_dos, name, 0x0100 /* GVF_LOCAL_ONLY */);
+    return 0;
+}
+STRPTR c_ix_realpath(CONST_STRPTR path, STRPTR out) {
+    if (!path || !out) { g_errno = 22; return NULL; }
+    am_strncpy(out, path, 256);
+    g_errno = 0;
+    return out;
+}
+
 AMINET_LIB_BASE_STUBS(ix, ix_init)
 LVO_FN3(_ix_open,    c_ix_open,         "%a0", "%d0", "%d1")
 LVO_FN1(_ix_close,   c_ix_close,        "%d0")
@@ -228,6 +275,16 @@ LVO_FN0(_ix_getpid,  c_ix_getpid)
 LVO_FN0(_ix_errno,   c_ix_errno)
 LVO_FN1(_ix_strerr,  c_ix_strerror,     "%d0")
 LVO_FN1(_ix_exec,    c_ix_sys_exec,     "%a0")
+LVO_FN1(_ix_rmdir,   c_ix_rmdir,        "%a0")
+LVO_FN2(_ix_access,  c_ix_access,       "%a0", "%d0")
+LVO_FN1(_ix_isatty,  c_ix_isatty,       "%d0")
+LVO_FN1(_ix_dup,     c_ix_dup,          "%d0")
+LVO_FN2(_ix_dup2,    c_ix_dup2,         "%d0", "%d1")
+LVO_FN1(_ix_sleep,   c_ix_sleep,        "%d0")
+LVO_FN0(_ix_getuid,  c_ix_getuid)
+LVO_FN0(_ix_getgid,  c_ix_getgid)
+LVO_FN1(_ix_unset,   c_ix_unsetenv,     "%a0")
+LVO_FN2(_ix_rpath,   c_ix_realpath,     "%a0", "%a1")
 
 static const ULONG g_ix_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_ix_open_entry, (ULONG)_ix_close_entry, (ULONG)_ix_expunge_entry, (ULONG)_ix_extfunc_entry,
@@ -256,6 +313,16 @@ static const ULONG g_ix_functable[] __attribute__((used, section(".text.romtag")
     (ULONG)_ix_errno,   /* -162 */
     (ULONG)_ix_strerr,  /* -168 */
     (ULONG)_ix_exec,    /* -174 */
+    (ULONG)_ix_rmdir,   /* -180 ix_rmdir */
+    (ULONG)_ix_access,  /* -186 ix_access */
+    (ULONG)_ix_isatty,  /* -192 ix_isatty */
+    (ULONG)_ix_dup,     /* -198 ix_dup */
+    (ULONG)_ix_dup2,    /* -204 ix_dup2 */
+    (ULONG)_ix_sleep,   /* -210 ix_sleep */
+    (ULONG)_ix_getuid,  /* -216 ix_getuid */
+    (ULONG)_ix_getgid,  /* -222 ix_getgid */
+    (ULONG)_ix_unset,   /* -228 ix_unsetenv */
+    (ULONG)_ix_rpath,   /* -234 ix_realpath */
     0xFFFFFFFFUL
 };
 AMINET_LIB_ROMTAG(ix, "ixemul.library", "ixemul 48.0 (Clean-Room)", 48)

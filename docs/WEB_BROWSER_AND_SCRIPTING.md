@@ -1,6 +1,6 @@
 # AmigaWeb 1.5 Browser, AmigaWork Suite & Web DataTypes
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 > **Scope note:** `AmigaWeb` is a **native MC68060 Chromium-style tabbed Workbench web browser** built specifically for AmigaOS68k and powered by **real upstream C libraries cross-compiled from source** into `build/m68k-sysroot` (`/usr/lib`, `/usr/bin`). It is **not** a port of upstream Google Chrome / Chromium (upstream Chromium has no MC68060 / 32-bit big-endian target, requires ≥100 GB disk, Clang/`libc++`/Rust, Linux X11/GTK/seccomp, and >400 MiB RSS).
 
@@ -194,13 +194,13 @@ lua -e "print(2^10)"
 - **TCP/IP Stack Pipelining (`m68k_kernel/net/tcpip_stack.c`):** Raised `SOCK_RX_CAP=131072` (128 KiB), `TCP_TX_CAP=65536` (64 KiB), and `TCP_OOO_SLOTS=32` with expanded DNS TTL caching for smoother TLS/HTTP throughput across modern sites.
 - **Expanded Fast CA Bundle:** Curated **`ca-fast.crt`** expanded to **30 root CAs** (auto-upgrading to full `ca-certificates.crt` on `CURLE_PEER_FAILED_VERIFICATION`).
 - **`AmiJS` Workbench GUI Mode:** Running `AmiJS --gui` opens a native Workbench JavaScript REPL/output window alongside its CLI mode.
-- **`AmigaPDF 2.0` & `AiXHelp 1.0`:** Replaced `AmigaPDF 1.1` with the full `toolbar.library`-powered **`AmigaPDF 2.0`** (FlateDecode, outlines, thumbnails, 2-up spread, zoom/rotation, Light/Sepia/Night themes, search, bookmarks, print) and added **`AiXHelp 1.0`** to browse and search all 10 PDF manuals in `SYS:Documentation/PDF/`.
+- **`AmigaPDF 2.0` & `AmI x64 Help 1.0`:** Replaced `AmigaPDF 1.1` with the full `toolbar.library`-powered **`AmigaPDF 2.0`** (FlateDecode, outlines, thumbnails, 2-up spread, zoom/rotation, Light/Sepia/Night themes, search, bookmarks, print) and added **`AmI x64 Help 1.0`** to browse and search all 10 PDF manuals in `SYS:Documentation/PDF/`.
 
 ---
 
 ## 10. Future Web Browser Roadmap
 
-Planned engineering milestones for future releases beyond **Ai XBench 64 v0.7**:
+Planned engineering milestones for future releases beyond **AmI x64 v0.7**:
 
 1. **Full CSS Grid & Flexbox Layout Engine:** Multi-axis grid tracks, intrinsic sizing, `gap`, `align-items`, and `justify-content` beyond current block/inline/table/basic-flex layout.
 2. **ES6+ JavaScript DOM & Async Runtime:** Deeper DOM mutation observers, `fetch()` streaming, Promises/async-await microtask scheduling, and ES module graph loading in QuickJS-NG.

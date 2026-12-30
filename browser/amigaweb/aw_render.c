@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "aw_common.h"
+#include "aw_media.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,57 +97,59 @@ static void aw_ensure_face(int idx) {
     switch (idx) {
         case AW_FACE_SANS_REG:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Arial.ttf",
                 "/sys/Fonts/_TrueType/LiberationSans-Regular.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSans.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf");
             break;
         case AW_FACE_SANS_BOLD:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Arial_Bold.ttf",
                 "/sys/Fonts/_TrueType/LiberationSans-Bold.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSans-Bold.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf");
             break;
         case AW_FACE_SANS_ITAL:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Arial_Italic.ttf",
                 "/sys/Fonts/_TrueType/LiberationSans-Italic.ttf",
                 "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
-                NULL, NULL);
+                NULL);
             break;
         case AW_FACE_SANS_BI:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Arial_Bold_Italic.ttf",
                 "/sys/Fonts/_TrueType/LiberationSans-BoldItalic.ttf",
                 "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
-                NULL, NULL);
+                NULL);
             break;
         case AW_FACE_SERIF_REG:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Times_New_Roman.ttf",
                 "/sys/Fonts/_TrueType/LiberationSerif-Regular.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSerif.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf");
             break;
         case AW_FACE_SERIF_BLD:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Times_New_Roman_Bold.ttf",
                 "/sys/Fonts/_TrueType/LiberationSerif-Bold.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSerif-Bold.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf");
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf");
             break;
         case AW_FACE_MONO_REG:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Courier_New.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSansMono.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-                NULL);
+                "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf");
             break;
         case AW_FACE_MONO_BOLD:
             g_faces[idx] = aw_try_load_face(
+                "/sys/Fonts/_TrueType/Courier_New_Bold.ttf",
                 "/sys/Fonts/_TrueType/DejaVuSansMono-Bold.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
-                NULL);
+                "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf");
             break;
         default: break;
     }
@@ -204,7 +207,14 @@ static void aw_img_free_slot(aw_app_t *app, int i) {
             app->img_cache_bytes -= app->img_cache[i].bytes;
         else
             app->img_cache_bytes = 0;
-        free(app->img_cache[i].argb);
+        if (app->img_cache[i].anim_frames && app->img_cache[i].anim_count > 0) {
+            for (int f = 0; f < app->img_cache[i].anim_count; f++) {
+                free(app->img_cache[i].anim_frames[f].argb);
+            }
+            free(app->img_cache[i].anim_frames);
+        } else {
+            free(app->img_cache[i].argb);
+        }
         app->img_cache[i].argb = NULL;
     }
     free(app->img_cache[i].key);
@@ -214,6 +224,10 @@ static void aw_img_free_slot(aw_app_t *app, int i) {
     app->img_cache[i].bytes = 0;
     app->img_cache[i].last_tick = 0;
     app->img_cache[i].opaque = false;
+    app->img_cache[i].anim_count = 0;
+    app->img_cache[i].anim_cur = 0;
+    app->img_cache[i].anim_next_ms = 0;
+    app->img_cache[i].anim_frames = NULL;
 }
 
 void aw_img_cache_clear(aw_app_t *app) {
@@ -224,6 +238,85 @@ void aw_img_cache_clear(aw_app_t *app) {
         }
     }
     app->img_cache_bytes = 0;
+}
+
+int aw_img_cache_put_anim(aw_app_t *app, const char *key, aw_anim_frame_t *frames,
+                          int count, int w, int h) {
+    if (!app || !key || !frames || count <= 0 || w <= 0 || h <= 0) {
+        if (frames) {
+            for (int i = 0; i < count; i++) free(frames[i].argb);
+            free(frames);
+        }
+        return -1;
+    }
+    if (count == 1) {
+        uint32_t *single = frames[0].argb;
+        int fw = frames[0].w ? (int)frames[0].w : w;
+        int fh = frames[0].h ? (int)frames[0].h : h;
+        free(frames);
+        return aw_img_cache_put(app, key, single, fw, fh);
+    }
+    size_t total_bytes = 0;
+    for (int i = 0; i < count; i++) {
+        total_bytes += (size_t)frames[i].w * (size_t)frames[i].h * 4U;
+    }
+    size_t budget = app->img_cache_budget ? app->img_cache_budget : AW_IMG_CACHE_DEF;
+    if (total_bytes > budget) {
+        uint32_t *single = frames[0].argb;
+        int fw = frames[0].w ? (int)frames[0].w : w;
+        int fh = frames[0].h ? (int)frames[0].h : h;
+        for (int i = 1; i < count; i++) free(frames[i].argb);
+        free(frames);
+        return aw_img_cache_put(app, key, single, fw, fh);
+    }
+    while (app->img_cache_bytes + total_bytes > budget) {
+        int victim = -1;
+        uint32_t oldest = UINT32_MAX;
+        for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+            if (app->img_cache[i].argb && app->img_cache[i].last_tick < oldest) {
+                oldest = app->img_cache[i].last_tick;
+                victim = i;
+            }
+        }
+        if (victim < 0) break;
+        aw_img_free_slot(app, victim);
+        app->img_cache_evictions++;
+    }
+    int slot = -1;
+    for (int i = 0; i < AW_IMG_CACHE_SLOTS; i++) {
+        if (!app->img_cache[i].argb) { slot = i; break; }
+    }
+    if (slot < 0) {
+        int victim = 0;
+        uint32_t oldest = app->img_cache[0].last_tick;
+        for (int i = 1; i < AW_IMG_CACHE_SLOTS; i++) {
+            if (app->img_cache[i].last_tick < oldest) {
+                oldest = app->img_cache[i].last_tick;
+                victim = i;
+            }
+        }
+        aw_img_free_slot(app, victim);
+        app->img_cache_evictions++;
+        slot = victim;
+    }
+    app->img_cache[slot].key = strdup(key);
+    if (!app->img_cache[slot].key) {
+        for (int i = 0; i < count; i++) free(frames[i].argb);
+        free(frames);
+        return -1;
+    }
+    app->img_cache[slot].argb = frames[0].argb;
+    app->img_cache[slot].w = (int)frames[0].w;
+    app->img_cache[slot].h = (int)frames[0].h;
+    app->img_cache[slot].bytes = total_bytes;
+    app->img_cache[slot].last_tick = ++app->img_cache_tick;
+    app->img_cache[slot].opaque = false;
+    app->img_cache[slot].anim_count = count;
+    app->img_cache[slot].anim_cur = 0;
+    app->img_cache[slot].anim_next_ms = aw_ren_now_ms() + (uint32_t)(frames[0].delay_ms ? frames[0].delay_ms : 100);
+    app->img_cache[slot].anim_frames = frames;
+    app->img_cache_bytes += total_bytes;
+    return slot;
 }
 
 int aw_img_cache_get(aw_app_t *app, const char *key) {
@@ -443,10 +536,11 @@ static void aw_blit_img(uint32_t *fb, int fw, int fh, int dx, int dy,
     }
 }
 
-static void aw_blit_img_scaled(uint32_t *fb, int fw, int fh, int dx, int dy, int dw, int dh,
-                               const uint32_t *src, int sw, int sh, bool opaque, int clip_y0, int clip_y1) {
+static void aw_blit_img_scaled_clip(uint32_t *fb, int fw, int fh, int dx, int dy, int dw, int dh,
+                                    const uint32_t *src, int sw, int sh, bool opaque,
+                                    int clip_x0, int clip_y0, int clip_x1, int clip_y1) {
     if (!src || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
-    if (dw == sw && dh == sh) {
+    if (dw == sw && dh == sh && clip_x0 <= 0 && clip_x1 >= fw) {
         aw_blit_img(fb, fw, fh, dx, dy, src, sw, sh, opaque, clip_y0, clip_y1);
         return;
     }
@@ -455,8 +549,10 @@ static void aw_blit_img_scaled(uint32_t *fb, int fw, int fh, int dx, int dy, int
     int y1 = dy + dh;
     if (y1 > clip_y1) y1 = clip_y1;
     if (y1 > fh) y1 = fh;
-    int x0 = dx < 0 ? 0 : dx;
+    int x0 = dx < clip_x0 ? clip_x0 : dx;
+    if (x0 < 0) x0 = 0;
     int x1 = dx + dw;
+    if (x1 > clip_x1) x1 = clip_x1;
     if (x1 > fw) x1 = fw;
     if (x0 >= x1 || y0 >= y1) return;
     uint32_t step_x = (uint32_t)(((uint64_t)(uint32_t)sw << 16) / (uint32_t)dw);
@@ -488,6 +584,7 @@ static void aw_blit_img_scaled(uint32_t *fb, int fw, int fh, int dx, int dy, int
         }
     }
 }
+
 
 static const aw_glyph_entry_t *aw_glyph_get(int face_idx, int px, uint32_t ch) {
     if (face_idx < 0 || face_idx >= AW_FACE_COUNT) face_idx = AW_FACE_SANS_REG;
@@ -634,21 +731,29 @@ int aw_measure_text(const char *s, size_t len, int px, uint16_t font_flags) {
     return total;
 }
 
-static int aw_draw_text_styled(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
-                               int px_size, uint32_t color, uint16_t font_flags,
-                               int max_w, int clip_y0, int clip_y1) {
+static int aw_draw_text_ex(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
+                           int px_size, uint32_t color, uint16_t font_flags,
+                           int max_w, int clip_x0, int clip_y0, int clip_x1, int clip_y1,
+                           int letter_spacing) {
     if (!s || !s[0]) return 0;
+    uint32_t alpha_mul = color >> 24;
+    if (alpha_mul == 0U) alpha_mul = 255U;
     int px = px_size > 8 ? px_size : 12;
     if (px > 48) px = 48;
+    int cx0 = clip_x0 < 0 ? 0 : clip_x0;
+    int cx1 = clip_x1 > fw ? fw : clip_x1;
     int cy0 = clip_y0 < 0 ? 0 : clip_y0;
     int cy1 = clip_y1 > fh ? fh : clip_y1;
+    if (cx0 >= cx1 || cy0 >= cy1) return 0;
     if (y - px - 4 > cy1 || y + (px / 2) + 4 < cy0) return 0;
     int fidx = aw_pick_face_idx(font_flags);
     if (!g_faces[fidx]) {
         int cx = x;
         for (const char *p = s; *p && (max_w <= 0 || cx - x + 7 <= max_w); p++) {
-            if (*p != ' ') aw_fill_rect(fb, fw, fh, cx + 1, y - 6, 4, 6, color);
-            cx += 6;
+            if (*p != ' ' && cx + 5 > cx0 && cx + 1 < cx1) {
+                aw_fill_rect(fb, fw, fh, cx + 1, y - 6, 4, 6, (alpha_mul << 24) | (color & 0x00FFFFFFU));
+            }
+            cx += 6 + letter_spacing;
         }
         return cx - x;
     }
@@ -662,23 +767,25 @@ static int aw_draw_text_styled(uint32_t *fb, int fw, int fh, int x, int y, const
         uint32_t ch = aw_utf8_next(&p);
         if (ch < 32U) continue;
         if (max_w > 0 && cx - x + px / 2 > max_w) break;
+        if (cx >= cx1) break;
         const aw_glyph_entry_t *ge = aw_glyph_get(fidx, px, ch);
         if (!ge) {
-            if (g_glyph_slab) { cx += px / 2; continue; }
+            if (g_glyph_slab) { cx += px / 2 + letter_spacing; continue; }
             continue;
         }
         int gx = cx + ge->bmp_left;
         int gy = y - ge->bmp_top;
         int ry0 = gy < cy0 ? cy0 - gy : 0;
         int ry1 = gy + (int)ge->h > cy1 ? cy1 - gy : (int)ge->h;
-        int rx0 = gx < 0 ? -gx : 0;
-        int rx1 = gx + (int)ge->w > fw ? fw - gx : (int)ge->w;
+        int rx0 = gx < cx0 ? cx0 - gx : 0;
+        int rx1 = gx + (int)ge->w > cx1 ? cx1 - gx : (int)ge->w;
         const uint8_t *bmp = g_glyph_slab + ge->slab_off;
         for (int r = ry0; r < ry1; r++) {
             uint32_t *drow = fb + (size_t)(gy + r) * (size_t)fw + (size_t)gx;
             const uint8_t *srow = bmp + (size_t)r * (size_t)ge->w;
             for (int c = rx0; c < rx1; c++) {
                 uint32_t a = srow[c];
+                if (alpha_mul < 255U) a = aw_div255(a * alpha_mul);
                 if (a > 8U) {
                     if (a == 255U) {
                         drow[c] = opaque_c;
@@ -692,20 +799,23 @@ static int aw_draw_text_styled(uint32_t *fb, int fw, int fh, int x, int y, const
                 }
             }
         }
-        cx += ge->adv_x;
+        cx += ge->adv_x + letter_spacing;
+        if (cx < x) cx = x;
     }
     return cx - x;
 }
 
+
 static int aw_draw_text(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
                         int px_size, uint32_t color, bool mono, int max_w, int clip_y0, int clip_y1) {
-    return aw_draw_text_styled(fb, fw, fh, x, y, s, px_size, color,
-                               mono ? AW_FONT_MONO : 0U, max_w, clip_y0, clip_y1);
+    return aw_draw_text_ex(fb, fw, fh, x, y, s, px_size, color,
+                           mono ? AW_FONT_MONO : 0U, max_w, 0, clip_y0, fw, clip_y1, 0);
 }
 
-static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
-                             int px_size, uint32_t color, uint16_t font_flags,
-                             int max_w, int clip_y0, int clip_y1) {
+static int aw_draw_text_wrap_clip(uint32_t *fb, int fw, int fh, int x, int y, const char *s,
+                                  int px_size, uint32_t color, uint16_t font_flags,
+                                  int max_w, int clip_x0, int clip_y0, int clip_x1, int clip_y1,
+                                  int letter_spacing, uint32_t text_shadow_color, int ts_x, int ts_y) {
     if (!s || !s[0]) return 0;
     int lh = px_size + 5;
     if (max_w < 24) max_w = 24;
@@ -727,7 +837,8 @@ static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const c
             uint32_t cp = aw_utf8_next(&scan);
             if (scan > seg_end) scan = seg_end;
             if (scan == prev) break;
-            int cw = aw_measure_char(cp, px_size, font_flags);
+            int cw = aw_measure_char(cp, px_size, font_flags) + letter_spacing;
+            if (cw < 1) cw = 1;
             if (wsum + cw > max_w && take > 0) break;
             wsum += cw;
             take = (size_t)(scan - p);
@@ -740,7 +851,13 @@ static int aw_draw_text_wrap(uint32_t *fb, int fw, int fh, int x, int y, const c
             size_t cp = take < sizeof(line) - 1 ? take : sizeof(line) - 1;
             memcpy(line, p, cp);
             line[cp] = 0;
-            aw_draw_text_styled(fb, fw, fh, x, ly + px_size, line, px_size, color, font_flags, max_w + 8, clip_y0, clip_y1);
+            if (text_shadow_color >> 24) {
+                aw_draw_text_ex(fb, fw, fh, x + ts_x, ly + px_size + ts_y, line, px_size,
+                                text_shadow_color, font_flags, max_w + 8,
+                                clip_x0, clip_y0, clip_x1, clip_y1, letter_spacing);
+            }
+            aw_draw_text_ex(fb, fw, fh, x, ly + px_size, line, px_size, color, font_flags,
+                            max_w + 8, clip_x0, clip_y0, clip_x1, clip_y1, letter_spacing);
         }
         p += take;
         if (take == seg_len && nl) p = nl + 1;
@@ -868,19 +985,6 @@ static int aw_dec_jpeg(const uint8_t *d, size_t len, uint32_t **out, int *ow, in
     return 0;
 }
 
-static int aw_dec_webp(const uint8_t *d, size_t len, uint32_t **out, int *ow, int *oh) {
-    int w = 0, h = 0;
-    if (!WebPGetInfo(d, len, &w, &h) || w <= 0 || h <= 0 || w > 4096 || h > 4096) return -1;
-    size_t sz = (size_t)w * (size_t)h * 4U;
-    uint8_t *buf = (uint8_t *)malloc(sz);
-    if (!buf) return -1;
-    if (!WebPDecodeRGBAInto(d, len, buf, sz, w * 4)) { free(buf); return -1; }
-    aw_swizzle_rgba_to_argb_inplace(buf, (size_t)w * (size_t)h);
-    uint32_t *argb = (uint32_t *)buf;
-    aw_downscale_argb_inplace(&argb, &w, &h, AW_IMG_MAX_W, AW_IMG_MAX_H);
-    *out = argb; *ow = w; *oh = h;
-    return 0;
-}
 
 int aw_decode_svg_bytes(const char *svg_text, uint32_t **out_argb, int *out_w, int *out_h) {
     if (!svg_text) return -1;
@@ -1191,24 +1295,37 @@ int aw_decode_data_uri_image(aw_app_t *app, const char *uri, int *out_w, int *ou
 
 int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
                           uint32_t **out_argb, int *out_w, int *out_h) {
-    (void)hint;
     if (!data || len < 8) return -1;
+    /* Auto-gunzip SVGZ (or any gzipped SVG) before checking headers */
+    if (len >= 18 && data[0] == 0x1FU && data[1] == 0x8BU) {
+        uint8_t *raw = NULL; size_t rlen = 0;
+        if (aw_gunzip_bytes(data, len, &raw, &rlen) == 0 && raw) {
+            int rc = -1;
+            if (aw_buf_contains_svg(raw, rlen)) {
+                rc = aw_decode_svg_bytes((const char *)raw, out_argb, out_w, out_h);
+            } else {
+                rc = aw_decode_image_bytes(raw, rlen, hint, out_argb, out_w, out_h);
+            }
+            free(raw);
+            if (rc == 0) return 0;
+        }
+    }
     if (memcmp(data, "\x89PNG\r\n\x1a\n", 8) == 0) return aw_dec_png(data, len, out_argb, out_w, out_h);
     if (data[0] == 0xFF && data[1] == 0xD8) return aw_dec_jpeg(data, len, out_argb, out_w, out_h);
     if (len >= 12 && memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WEBP", 4) == 0)
-        return aw_dec_webp(data, len, out_argb, out_w, out_h);
+        return aw_dec_webp_fast(data, len, out_argb, out_w, out_h);
     if (memcmp(data, "GIF87a", 6) == 0 || memcmp(data, "GIF89a", 6) == 0)
         return aw_dec_gif(data, len, out_argb, out_w, out_h);
     if (data[0] == 'B' && data[1] == 'M')
         return aw_dec_bmp(data, len, out_argb, out_w, out_h);
-    /* ICO container with embedded PNG or DIB */
+    /* TIFF (little-endian II* or big-endian MM*) */
+    if ((data[0] == 'I' && data[1] == 'I' && data[2] == 0x2A && data[3] == 0x00) ||
+        (data[0] == 'M' && data[1] == 'M' && data[2] == 0x00 && data[3] == 0x2A)) {
+        if (aw_dec_tiff(data, len, out_argb, out_w, out_h) == 0) return 0;
+    }
+    /* ICO container with embedded PNG or BMP/DIB + AND mask */
     if (len >= 22 && data[0] == 0 && data[1] == 0 && data[2] == 1 && data[3] == 0) {
-        uint32_t ioff = (uint32_t)data[18] | ((uint32_t)data[19] << 8) | ((uint32_t)data[20] << 16) | ((uint32_t)data[21] << 24);
-        uint32_t isz  = (uint32_t)data[14] | ((uint32_t)data[15] << 8) | ((uint32_t)data[16] << 16) | ((uint32_t)data[17] << 24);
-        if (ioff < len && isz >= 8 && ioff + isz <= len) {
-            if (memcmp(data + ioff, "\x89PNG\r\n\x1a\n", 8) == 0)
-                return aw_dec_png(data + ioff, isz, out_argb, out_w, out_h);
-        }
+        if (aw_dec_ico(data, len, out_argb, out_w, out_h) == 0) return 0;
     }
     if (aw_buf_contains_svg(data, len)) {
         char *tmp = (char *)malloc(len + 1U);
@@ -1219,7 +1336,8 @@ int aw_decode_image_bytes(const uint8_t *data, size_t len, const char *hint,
         free(tmp);
         return rc;
     }
-    return -1;
+    /* Fallback: delegate to Kickstart datatypes.library v47.4 (ILBM, QOI, TGA, PNM, PCX, PICT, ICNS, KOALA, XPM, etc.) */
+    return aw_dt_decode_picture_mem(hint, data, len, out_argb, out_w, out_h);
 }
 
 int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
@@ -1234,7 +1352,7 @@ int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
             if (i1 > tab->box_count) i1 = tab->box_count;
             for (int i = i1 - 1; i >= i0; i--) {
                 aw_layout_box_t *b = &tab->boxes[i];
-                if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK)) &&
+                if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK | AW_BOX_IS_MEDIA)) &&
                     vx >= b->x && vx < b->x + b->w && sy >= b->y && sy < b->y + b->h) {
                     return i;
                 }
@@ -1244,7 +1362,7 @@ int aw_hit_test_box(aw_tab_t *tab, int vx, int vy) {
     }
     for (int i = tab->box_count - 1; i >= 0; i--) {
         aw_layout_box_t *b = &tab->boxes[i];
-        if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK)) &&
+        if ((b->flags & (AW_BOX_IS_INPUT | AW_BOX_IS_BUTTON | AW_BOX_IS_LINK | AW_BOX_IS_MEDIA)) &&
             vx >= b->x && vx < b->x + b->w && sy >= b->y && sy < b->y + b->h) {
             return i;
         }
@@ -1276,6 +1394,275 @@ static void aw_draw_rrect(uint32_t *fb, int W, int H, int x, int y, int w, int h
     aw_fill_rect(fb, W, H, x + 1, y + h - 1, w - 2, 1, col);
     aw_fill_rect(fb, W, H, x, y + 1, 1, h - 2, col);
     aw_fill_rect(fb, W, H, x + w - 1, y + 1, 1, h - 2, col);
+}
+
+static inline int aw_clamp_radius(int w, int h, int r) {
+    if (r <= 0 || w <= 0 || h <= 0) return 0;
+    int max_r = (w < h ? w : h) / 2;
+    if (r == 255 || r > max_r) return max_r;
+    return r;
+}
+
+static inline uint32_t aw_mod_alpha(uint32_t c, uint32_t op) {
+    if (op >= 255U) return c;
+    uint32_t a = aw_div255(((c >> 24) & 255U) * op);
+    return (a << 24) | (c & 0x00FFFFFFU);
+}
+
+static inline uint32_t aw_lerp_argb(uint32_t c1, uint32_t c2, uint32_t t255) {
+    uint32_t it = 255U - t255;
+    uint32_t a = aw_div255(((c1 >> 24) & 255U) * it + ((c2 >> 24) & 255U) * t255);
+    uint32_t r = aw_div255(((c1 >> 16) & 255U) * it + ((c2 >> 16) & 255U) * t255);
+    uint32_t g = aw_div255(((c1 >> 8) & 255U) * it + ((c2 >> 8) & 255U) * t255);
+    uint32_t b = aw_div255((c1 & 255U) * it + (c2 & 255U) * t255);
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+
+static void aw_fill_rect_clip(uint32_t *fb, int W, int H, int x, int y, int w, int h,
+                              uint32_t col, int cx0, int cy0, int cx1, int cy1) {
+    if ((col >> 24) == 0U || w <= 0 || h <= 0) return;
+    int x0 = x < cx0 ? cx0 : x;
+    int y0 = y < cy0 ? cy0 : y;
+    int x1 = x + w; if (x1 > cx1) x1 = cx1;
+    int y1 = y + h; if (y1 > cy1) y1 = cy1;
+    if (x0 >= x1 || y0 >= y1) return;
+    aw_fill_rect(fb, W, H, x0, y0, x1 - x0, y1 - y0, col);
+}
+
+/* Compute horizontal inset at row dy (0..h-1) for a rounded rect of radius r */
+static int aw_rrect_inset(int h, int r, int row) {
+    int dr = -1;
+    if (row < r) dr = r - 1 - row;
+    else if (row >= h - r) dr = row - (h - r);
+    if (dr < 0) return 0;
+    int r2 = r * r;
+    /* Find smallest inset >= 0 where (r - 1 - ins)^2 + dr^2 <= r2 (half-pixel feel: (r-ins)^2 + dr^2 <= r2+r) */
+    int target = r2 + r / 2;
+    int d2 = dr * dr;
+    int ins = 0;
+    while (ins < r) {
+        int dx = r - ins;
+        if (dx * dx + d2 <= target) break;
+        ins++;
+    }
+    return ins;
+}
+
+static void aw_fill_rrect_rad(uint32_t *fb, int W, int H, int x, int y, int w, int h,
+                              int rad, uint32_t col, int cx0, int cy0, int cx1, int cy1) {
+    if ((col >> 24) == 0U || w <= 0 || h <= 0) return;
+    int r = aw_clamp_radius(w, h, rad);
+    if (r < 2) { aw_fill_rect_clip(fb, W, H, x, y, w, h, col, cx0, cy0, cx1, cy1); return; }
+    int ry0 = y < cy0 ? cy0 - y : 0;
+    int ry1 = y + h > cy1 ? cy1 - y : h;
+    if (ry0 >= ry1) return;
+    for (int row = ry0; row < ry1; row++) {
+        if (row >= r && row < h - r) {
+            int mid_end = (h - r < ry1) ? (h - r) : ry1;
+            aw_fill_rect_clip(fb, W, H, x, y + row, w, mid_end - row, col, cx0, cy0, cx1, cy1);
+            row = mid_end - 1;
+            continue;
+        }
+        int ins = aw_rrect_inset(h, r, row);
+        int span = w - ins * 2;
+        if (span > 0) aw_fill_rect_clip(fb, W, H, x + ins, y + row, span, 1, col, cx0, cy0, cx1, cy1);
+    }
+}
+
+static void aw_draw_dashed_h(uint32_t *fb, int W, int H, int x, int y, int w, int thick,
+                             uint32_t col, int style, int cx0, int cy0, int cx1, int cy1) {
+    if (thick <= 0 || w <= 0 || y + thick <= cy0 || y >= cy1) return;
+    if (style == AW_BSTYLE_NONE) return;
+    if (style == AW_BSTYLE_SOLID) {
+        aw_fill_rect_clip(fb, W, H, x, y, w, thick, col, cx0, cy0, cx1, cy1);
+        return;
+    }
+    if (style == AW_BSTYLE_DOUBLE) {
+        int lw = thick >= 3 ? (thick / 3) : 1;
+        aw_fill_rect_clip(fb, W, H, x, y, w, lw, col, cx0, cy0, cx1, cy1);
+        if (thick >= 3) aw_fill_rect_clip(fb, W, H, x, y + thick - lw, w, lw, col, cx0, cy0, cx1, cy1);
+        return;
+    }
+    int on_len = (style == AW_BSTYLE_DOTTED) ? (thick > 1 ? thick : 1) : (thick * 4 < 4 ? 4 : thick * 3);
+    int off_len = (style == AW_BSTYLE_DOTTED) ? (thick > 1 ? thick : 2) : 3;
+    int step = on_len + off_len;
+    for (int dx = 0; dx < w; dx += step) {
+        int dw = (dx + on_len > w) ? (w - dx) : on_len;
+        aw_fill_rect_clip(fb, W, H, x + dx, y, dw, thick, col, cx0, cy0, cx1, cy1);
+    }
+}
+
+static void aw_draw_dashed_v(uint32_t *fb, int W, int H, int x, int y, int h, int thick,
+                             uint32_t col, int style, int cx0, int cy0, int cx1, int cy1) {
+    if (thick <= 0 || h <= 0 || x + thick <= cx0 || x >= cx1) return;
+    if (style == AW_BSTYLE_NONE) return;
+    if (style == AW_BSTYLE_SOLID) {
+        aw_fill_rect_clip(fb, W, H, x, y, thick, h, col, cx0, cy0, cx1, cy1);
+        return;
+    }
+    if (style == AW_BSTYLE_DOUBLE) {
+        int lw = thick >= 3 ? (thick / 3) : 1;
+        aw_fill_rect_clip(fb, W, H, x, y, lw, h, col, cx0, cy0, cx1, cy1);
+        if (thick >= 3) aw_fill_rect_clip(fb, W, H, x + thick - lw, y, lw, h, col, cx0, cy0, cx1, cy1);
+        return;
+    }
+    int on_len = (style == AW_BSTYLE_DOTTED) ? (thick > 1 ? thick : 1) : (thick * 4 < 4 ? 4 : thick * 3);
+    int off_len = (style == AW_BSTYLE_DOTTED) ? (thick > 1 ? thick : 2) : 3;
+    int step = on_len + off_len;
+    for (int dy = 0; dy < h; dy += step) {
+        int dh = (dy + on_len > h) ? (h - dy) : on_len;
+        aw_fill_rect_clip(fb, W, H, x, y + dy, thick, dh, col, cx0, cy0, cx1, cy1);
+    }
+}
+
+static void aw_draw_rrect_rad(uint32_t *fb, int W, int H, int x, int y, int w, int h,
+                              int rad, int thick, uint32_t col, int style,
+                              int cx0, int cy0, int cx1, int cy1) {
+    if ((col >> 24) == 0U || w <= 0 || h <= 0 || thick <= 0 || style == AW_BSTYLE_NONE) return;
+    int r = aw_clamp_radius(w, h, rad);
+    if (r < 2) {
+        aw_draw_dashed_h(fb, W, H, x, y, w, thick, col, style, cx0, cy0, cx1, cy1);
+        aw_draw_dashed_h(fb, W, H, x, y + h - thick, w, thick, col, style, cx0, cy0, cx1, cy1);
+        aw_draw_dashed_v(fb, W, H, x, y + thick, h - thick * 2, thick, col, style, cx0, cy0, cx1, cy1);
+        aw_draw_dashed_v(fb, W, H, x + w - thick, y + thick, h - thick * 2, thick, col, style, cx0, cy0, cx1, cy1);
+        return;
+    }
+    int ry0 = y < cy0 ? cy0 - y : 0;
+    int ry1 = y + h > cy1 ? cy1 - y : h;
+    int inner_r = r - thick;
+    if (inner_r < 0) inner_r = 0;
+    int prev_ins = r;
+    for (int row = ry0; row < ry1; row++) {
+        if (row < thick || row >= h - thick) {
+            int ins = aw_rrect_inset(h, r, row);
+            int span = w - ins * 2;
+            if (span > 0) aw_draw_dashed_h(fb, W, H, x + ins, y + row, span, 1, col, style, cx0, cy0, cx1, cy1);
+            prev_ins = ins;
+            continue;
+        }
+        if (row >= r && row < h - r) {
+            int mid_end = (h - r < ry1) ? (h - r) : ry1;
+            aw_draw_dashed_v(fb, W, H, x, y + row, mid_end - row, thick, col, style, cx0, cy0, cx1, cy1);
+            aw_draw_dashed_v(fb, W, H, x + w - thick, y + row, mid_end - row, thick, col, style, cx0, cy0, cx1, cy1);
+            row = mid_end - 1;
+            prev_ins = 0;
+            continue;
+        }
+        int ins_out = aw_rrect_inset(h, r, row);
+        int ins_in = (inner_r >= 1 && row >= thick && row < h - thick)
+                     ? (thick + aw_rrect_inset(h - thick * 2, inner_r, row - thick))
+                     : (ins_out + thick);
+        if (ins_in < ins_out + thick) ins_in = ins_out + thick;
+        int sw = ins_in - ins_out;
+        if (sw < 1) sw = 1;
+        /* Connect steep corner rows without gaps */
+        if (row > ry0 && row < r && ins_out < prev_ins - 1) sw = prev_ins - ins_out;
+        if (sw > w / 2) sw = w / 2;
+        if (style == AW_BSTYLE_SOLID || ((row + ins_out) & 3) < 2 || style == AW_BSTYLE_DOUBLE) {
+            aw_fill_rect_clip(fb, W, H, x + ins_out, y + row, sw, 1, col, cx0, cy0, cx1, cy1);
+            aw_fill_rect_clip(fb, W, H, x + w - ins_out - sw, y + row, sw, 1, col, cx0, cy0, cx1, cy1);
+        }
+        prev_ins = ins_out;
+    }
+}
+
+static void aw_fill_gradient_rect(uint32_t *fb, int W, int H, int x, int y, int w, int h,
+                                  int rad, uint32_t c1, uint32_t c2, uint8_t dir, uint32_t op,
+                                  int cx0, int cy0, int cx1, int cy1) {
+    if (w <= 0 || h <= 0) return;
+    if (dir == AW_GRAD_TO_TOP)   { uint32_t t = c1; c1 = c2; c2 = t; dir = AW_GRAD_TO_BOTTOM; }
+    if (dir == AW_GRAD_TO_LEFT)  { uint32_t t = c1; c1 = c2; c2 = t; dir = AW_GRAD_TO_RIGHT; }
+    int r = aw_clamp_radius(w, h, rad);
+    int ry0 = y < cy0 ? cy0 - y : 0;
+    int ry1 = y + h > cy1 ? cy1 - y : h;
+    if (ry0 >= ry1) return;
+    uint32_t lut[256];
+    bool all_opaque = true;
+    for (int k = 0; k < 256; k++) {
+        uint32_t c = aw_mod_alpha(aw_lerp_argb(c1, c2, (uint32_t)k), op);
+        lut[k] = c;
+        if ((c >> 24) != 255U) all_opaque = false;
+    }
+    if (dir == AW_GRAD_TO_BOTTOM) {
+        int denom = h > 1 ? (h - 1) : 1;
+        for (int row = ry0; row < ry1; row++) {
+            uint32_t col = lut[(row * 255) / denom];
+            if ((col >> 24) == 0U) continue;
+            int ins = (r >= 2 && (row < r || row >= h - r)) ? aw_rrect_inset(h, r, row) : 0;
+            int span = w - ins * 2;
+            if (span > 0) aw_fill_rect_clip(fb, W, H, x + ins, y + row, span, 1, col, cx0, cy0, cx1, cy1);
+        }
+        return;
+    }
+    int rx0_base = x < cx0 ? cx0 - x : 0;
+    int rx1_base = x + w > cx1 ? cx1 - x : w;
+    if (rx0_base >= rx1_base) return;
+    if (dir == AW_GRAD_TO_RIGHT) {
+        uint32_t step = (w > 1) ? (uint32_t)((255U << 16) / (uint32_t)(w - 1)) : 0U;
+        for (int row = ry0; row < ry1; row++) {
+            int ins = (r >= 2 && (row < r || row >= h - r)) ? aw_rrect_inset(h, r, row) : 0;
+            int c0 = ins > rx0_base ? ins : rx0_base;
+            int c1e = (w - ins) < rx1_base ? (w - ins) : rx1_base;
+            if (c0 >= c1e) continue;
+            uint32_t *drow = fb + (size_t)(y + row) * (size_t)W + (size_t)x;
+            uint32_t fp = (uint32_t)c0 * step;
+            if (all_opaque) {
+                for (int colx = c0; colx < c1e; colx++, fp += step) {
+                    drow[colx] = lut[fp >> 16];
+                }
+            } else {
+                for (int colx = c0; colx < c1e; colx++, fp += step) {
+                    uint32_t col = lut[fp >> 16];
+                    if ((col >> 24) == 255U) drow[colx] = col;
+                    else if (col >> 24) aw_put_px_fast(&drow[colx], col);
+                }
+            }
+        }
+        return;
+    }
+    /* Diagonal AW_GRAD_TO_BR with 16.16 fixed-point stepping */
+    uint32_t step = (w + h > 2) ? (uint32_t)((255U << 16) / (uint32_t)(w + h - 2)) : 0U;
+    for (int row = ry0; row < ry1; row++) {
+        int ins = (r >= 2 && (row < r || row >= h - r)) ? aw_rrect_inset(h, r, row) : 0;
+        int c0 = ins > rx0_base ? ins : rx0_base;
+        int c1e = (w - ins) < rx1_base ? (w - ins) : rx1_base;
+        if (c0 >= c1e) continue;
+        uint32_t *drow = fb + (size_t)(y + row) * (size_t)W + (size_t)x;
+        uint32_t fp = (uint32_t)(c0 + row) * step;
+        if (all_opaque) {
+            for (int colx = c0; colx < c1e; colx++, fp += step) {
+                drow[colx] = lut[fp >> 16];
+            }
+        } else {
+            for (int colx = c0; colx < c1e; colx++, fp += step) {
+                uint32_t col = lut[fp >> 16];
+                if ((col >> 24) == 255U) drow[colx] = col;
+                else if (col >> 24) aw_put_px_fast(&drow[colx], col);
+            }
+        }
+    }
+}
+
+static void aw_draw_box_shadow(uint32_t *fb, int W, int H, int x, int y, int w, int h,
+                               int rad, uint32_t scol, int sx, int sy, int blur, uint32_t op,
+                               int cx0, int cy0, int cx1, int cy1) {
+    uint32_t sa = aw_div255(((scol >> 24) & 255U) * op);
+    if (sa == 0U || w <= 0 || h <= 0) return;
+    if (sa > 120U) sa = 120U;
+    uint32_t rgb = scol & 0x00FFFFFFU;
+    int spread = blur / 4;
+    if (spread > 3) spread = 3;
+    if (spread >= 1) {
+        uint32_t ha = sa / 3;
+        if (ha > 0U) {
+            aw_fill_rrect_rad(fb, W, H, x + sx - spread, y + sy - spread,
+                              w + spread * 2, h + spread * 2, rad == 255 ? 255 : (rad + spread),
+                              (ha << 24) | rgb, cx0, cy0, cx1, cy1);
+        }
+    }
+    aw_fill_rrect_rad(fb, W, H, x + sx, y + sy, w, h, rad,
+                      (sa << 24) | rgb, cx0, cy0, cx1, cy1);
 }
 
 static void aw_draw_line_px(uint32_t *fb, int W, int H, int x0, int y0, int x1, int y1, uint32_t col) {
@@ -1345,6 +1732,105 @@ static void aw_icon_downloads(uint32_t *fb, int W, int H, int x, int y, uint32_t
 static void aw_draw_shadow(uint32_t *fb, int W, int H, int x, int y, int w, int h) {
     aw_fill_rect(fb, W, H, x + 4, y + h, w, 4, 0xFF0A0E14U);
     aw_fill_rect(fb, W, H, x + w, y + 4, 4, h, 0xFF0A0E14U);
+}
+
+void aw_render_status_bar(aw_app_t *app, uint32_t render_ms) {
+    if (!app || !app->fb) return;
+    int W = app->win_w, H = app->win_h;
+    uint32_t *fb = app->fb;
+    int sh_h = (app->download_count > 0) ? AW_SHELF_H : 0;
+    int vy1 = H - AW_STATUS_H - sh_h;
+    if (vy1 < 0) vy1 = 0;
+    int sty = vy1;
+    aw_tab_t *tab = &app->tabs[app->active_tab];
+
+    aw_fill_rect(fb, W, H, 0, sty, W, AW_STATUS_H, 0xFF161C28U);
+    aw_fill_rect(fb, W, H, 0, sty, W, 1, 0xFF2D3748U);
+
+    if (app->load_active) {
+        int bar_w = (W >= 720) ? 180 : 120;
+        int bar_h = 12;
+        int bar_x = W - 210 - bar_w;
+        if (bar_x < 180) bar_x = 180;
+        int bar_y = sty + (AW_STATUS_H - bar_h) / 2;
+
+        /* Left status message (clipped before progress bar) */
+        const char *lmsg = app->load_stage[0] ? app->load_stage : "Loading...";
+        char lbuf[160];
+        if (tab->url[0]) {
+            snprintf(lbuf, sizeof(lbuf), "%s: %s", lmsg, tab->url);
+            lmsg = lbuf;
+        }
+        aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10, 0xFF38BDF8U, false,
+                     bar_x - 18, sty, sty + AW_STATUS_H);
+
+        /* Progress bar track + border */
+        aw_fill_rect(fb, W, H, bar_x, bar_y, bar_w, bar_h, 0xFF0F172AU);
+        aw_draw_rrect(fb, W, H, bar_x, bar_y, bar_w, bar_h, 0xFF334155U);
+
+        int inner_w = bar_w - 2;
+        int inner_h = bar_h - 2;
+        if (app->load_pct > 0) {
+            int p = app->load_pct > 100 ? 100 : app->load_pct;
+            int fw = (inner_w * p) / 100;
+            if (fw < 6) fw = 6;
+            if (fw > inner_w) fw = inner_w;
+            aw_fill_rect(fb, W, H, bar_x + 1, bar_y + 1, fw, inner_h, 0xFF0284C7U);
+            aw_fill_rect(fb, W, H, bar_x + 1, bar_y + 1, fw, 3, 0xFF38BDF8U);
+        } else {
+            /* Smooth indeterminate sliding pill while DNS/TLS connects */
+            int seg_w = inner_w / 3;
+            int travel = inner_w - seg_w;
+            if (travel < 1) travel = 1;
+            int pos = (int)((app->load_phase * 12U) % (uint32_t)(travel * 2));
+            if (pos > travel) pos = travel * 2 - pos;
+            aw_fill_rect(fb, W, H, bar_x + 1 + pos, bar_y + 1, seg_w, inner_h, 0xFF0EA5E9U);
+            aw_fill_rect(fb, W, H, bar_x + 1 + pos, bar_y + 1, seg_w, 3, 0xFF7DD3FCU);
+        }
+
+        /* Right percentage / bytes telemetry */
+        char rmsg[112];
+        if (app->load_dl_total > 0) {
+            snprintf(rmsg, sizeof(rmsg), "%d%%  %lu/%lu KB  (Esc=Stop)",
+                     app->load_pct > 0 ? app->load_pct : 0,
+                     app->load_dl_now / 1024UL,
+                     app->load_dl_total / 1024UL);
+        } else if (app->load_dl_now > 0) {
+            snprintf(rmsg, sizeof(rmsg), "%d%%  %lu KB  (Esc=Stop)",
+                     app->load_pct > 0 ? app->load_pct : 0,
+                     app->load_dl_now / 1024UL);
+        } else {
+            snprintf(rmsg, sizeof(rmsg), "%d%%  Connecting... (Esc=Stop)",
+                     app->load_pct > 0 ? app->load_pct : 0);
+        }
+        aw_draw_text(fb, W, H, bar_x + bar_w + 10, sty + 15, rmsg, 10, 0xFFCBD5E1U,
+                     true, W - (bar_x + bar_w + 16), sty, sty + AW_STATUS_H);
+        return;
+    }
+
+    bool show_toast = (app->toast_msg[0] && aw_ren_now_ms() < app->toast_until_ms);
+    char hbuf[200];
+    const char *lmsg;
+    uint32_t lcol;
+    if (show_toast) {
+        lmsg = app->toast_msg;
+        lcol = 0xFF4ADE80U;
+    } else if (app->hover_url[0]) {
+        snprintf(hbuf, sizeof(hbuf), "-> %s", app->hover_url);
+        lmsg = hbuf;
+        lcol = 0xFF38BDF8U;
+    } else {
+        lmsg = tab->url[0] ? tab->url : "Ready";
+        lcol = 0xFF94A3B8U;
+    }
+    aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10, lcol, false, W - 332, sty, sty + AW_STATUS_H);
+    char rmsg[144];
+    snprintf(rmsg, sizeof(rmsg), "Zoom: %d%% | %s | %s | %ums",
+             app->zoom_pct ? app->zoom_pct : 100,
+             aw_search_engine_name(app->search_engine),
+             app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"),
+             (unsigned)render_ms);
+    aw_draw_text(fb, W, H, W - 314, sty + 15, rmsg, 10, 0xFF94A3B8U, true, 306, sty, sty + AW_STATUS_H);
 }
 
 void aw_render_frame(aw_app_t *app) {
@@ -1488,32 +1974,44 @@ void aw_render_frame(aw_app_t *app) {
             aw_layout_box_t *b = &tab->boxes[i];
             int dy = vy0 + b->y - tab->scroll_y;
             if (dy + b->h < vy0 || dy >= vy1) continue;
+            int cx0 = 0, cy0 = vy0, cx1 = W, cy1 = vy1;
+            if (b->clip_y1 > b->clip_y0) {
+                int scy0 = vy0 + b->clip_y0 - tab->scroll_y;
+                int scy1 = vy0 + b->clip_y1 - tab->scroll_y;
+                if (b->clip_x0 > cx0) cx0 = b->clip_x0;
+                if (b->clip_x1 > b->clip_x0 && b->clip_x1 < cx1) cx1 = b->clip_x1;
+                if (scy0 > cy0) cy0 = scy0;
+                if (scy1 < cy1) cy1 = scy1;
+                if (cx0 >= cx1 || cy0 >= cy1) continue;
+            }
             uint32_t op = b->opacity ? b->opacity : 255U;
+            if (b->shadow_color >> 24) {
+                aw_draw_box_shadow(fb, W, H, b->x, dy, b->w, b->h, b->border_radius,
+                                   b->shadow_color, b->shadow_x, b->shadow_y,
+                                   b->shadow_blur, op, cx0, cy0, cx1, cy1);
+            }
             if (b->flags & AW_BOX_HAS_BG) {
-                uint32_t bg = b->bg;
-                if (op < 255U) {
-                    uint32_t a = (((bg >> 24) & 255U) * op) / 255U;
-                    bg = (a << 24) | (bg & 0x00FFFFFFU);
-                }
-                if (b->border_radius >= 2 && dy >= vy0 && dy + b->h <= vy1) {
-                    aw_fill_rrect(fb, W, H, b->x, dy, b->w, b->h, bg);
+                if ((b->flags & AW_BOX_HAS_GRADIENT) && (b->bg2 >> 24) > 0) {
+                    aw_fill_gradient_rect(fb, W, H, b->x, dy, b->w, b->h, b->border_radius,
+                                          b->bg, b->bg2, b->grad_dir, op, cx0, cy0, cx1, cy1);
                 } else {
-                    int y_top = dy < vy0 ? vy0 : dy;
-                    int y_bot = dy + b->h > vy1 ? vy1 : dy + b->h;
-                    aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, bg);
+                    uint32_t bg = aw_mod_alpha(b->bg, op);
+                    if (b->border_radius >= 2) {
+                        aw_fill_rrect_rad(fb, W, H, b->x, dy, b->w, b->h, b->border_radius,
+                                          bg, cx0, cy0, cx1, cy1);
+                    } else {
+                        aw_fill_rect_clip(fb, W, H, b->x, dy, b->w, b->h, bg, cx0, cy0, cx1, cy1);
+                    }
                 }
             }
             if (find_active && b->text && b->text[0] && strcasestr(b->text, app->find_query) != NULL) {
-                int y_top = dy < vy0 ? vy0 : dy;
-                int y_bot = dy + b->h > vy1 ? vy1 : dy + b->h;
-                if (y_bot > y_top) {
-                    uint32_t hcol = (i == app->find_box_idx) ? 0x99F59E0BU : 0x55FACC15U;
-                    aw_fill_rect(fb, W, H, b->x, y_top, b->w, y_bot - y_top, hcol);
-                }
+                uint32_t hcol = (i == app->find_box_idx) ? 0x99F59E0BU : 0x55FACC15U;
+                aw_fill_rect_clip(fb, W, H, b->x, dy, b->w, b->h, hcol, cx0, cy0, cx1, cy1);
             }
-            if (b->flags & AW_BOX_HAS_BORDER) {
+            if ((b->flags & AW_BOX_HAS_BORDER) && b->border_style != AW_BSTYLE_NONE) {
                 uint32_t bc = b->border_color;
                 if ((b->flags & AW_BOX_IS_INPUT) && tab->focused_field == b->img_idx) bc = 0xFF38BDF8U;
+                bc = aw_mod_alpha(bc, op);
                 int bt = b->border_top ? b->border_top : b->border_w;
                 int br = b->border_right ? b->border_right : b->border_w;
                 int bb = b->border_bottom ? b->border_bottom : b->border_w;
@@ -1522,20 +2020,14 @@ void aw_render_frame(aw_app_t *app) {
                 if (b->border_top || b->border_right || b->border_bottom || b->border_left) {
                     bt = b->border_top; br = b->border_right; bb = b->border_bottom; bl = b->border_left;
                 }
-                if (b->border_radius >= 2 && bt == 1 && br == 1 && bb == 1 && bl == 1 && dy >= vy0 && dy + b->h <= vy1) {
-                    aw_draw_rrect(fb, W, H, b->x, dy, b->w, b->h, bc);
+                if (b->border_radius >= 2 && bt > 0 && bt == br && bt == bb && bt == bl) {
+                    aw_draw_rrect_rad(fb, W, H, b->x, dy, b->w, b->h, b->border_radius,
+                                      bt, bc, b->border_style, cx0, cy0, cx1, cy1);
                 } else {
-                    if (bt > 0 && dy >= vy0 && dy < vy1) aw_fill_rect(fb, W, H, b->x, dy, b->w, bt, bc);
-                    if (bb > 0 && dy + b->h - bb >= vy0 && dy + b->h - bb < vy1)
-                        aw_fill_rect(fb, W, H, b->x, dy + b->h - bb, b->w, bb, bc);
-                    if (bl > 0) {
-                        int yt = dy < vy0 ? vy0 : dy, yb = dy + b->h > vy1 ? vy1 : dy + b->h;
-                        if (yb > yt) aw_fill_rect(fb, W, H, b->x, yt, bl, yb - yt, bc);
-                    }
-                    if (br > 0) {
-                        int yt = dy < vy0 ? vy0 : dy, yb = dy + b->h > vy1 ? vy1 : dy + b->h;
-                        if (yb > yt) aw_fill_rect(fb, W, H, b->x + b->w - br, yt, br, yb - yt, bc);
-                    }
+                    if (bt > 0) aw_draw_dashed_h(fb, W, H, b->x, dy, b->w, bt, bc, b->border_style, cx0, cy0, cx1, cy1);
+                    if (bb > 0) aw_draw_dashed_h(fb, W, H, b->x, dy + b->h - bb, b->w, bb, bc, b->border_style, cx0, cy0, cx1, cy1);
+                    if (bl > 0) aw_draw_dashed_v(fb, W, H, b->x, dy, b->h, bl, bc, b->border_style, cx0, cy0, cx1, cy1);
+                    if (br > 0) aw_draw_dashed_v(fb, W, H, b->x + b->w - br, dy, b->h, br, bc, b->border_style, cx0, cy0, cx1, cy1);
                 }
             }
             if (b->flags & AW_BOX_IS_INPUT) {
@@ -1555,21 +2047,143 @@ void aw_render_frame(aw_app_t *app) {
                 int by = dy + (b->h + fs) / 2 - 2;
                 uint32_t tc = b->fg;
                 if (!val[0] && b->text && b->text[0]) { val = b->text; tc = 0xFF94A3B8U; }
-                int tw_px = aw_draw_text_styled(fb, W, H, b->x + 8, by, val, fs, tc, b->font_flags, b->w - 16, vy0, vy1);
-                if (tab->focused_field == b->img_idx && dy + 5 >= vy0 && dy + b->h - 4 < vy1) {
-                    aw_fill_rect(fb, W, H, b->x + 9 + tw_px, dy + 5, 2, b->h - 10, 0xFF0F172AU);
+                int tw_px = aw_draw_text_ex(fb, W, H, b->x + 8, by, val, fs, tc, b->font_flags,
+                                            b->w - 16, cx0, cy0, cx1, cy1, 0);
+                if (tab->focused_field == b->img_idx) {
+                    aw_fill_rect_clip(fb, W, H, b->x + 9 + tw_px, dy + 5, 2, b->h - 10,
+                                      0xFF0F172AU, cx0, cy0, cx1, cy1);
                 }
             } else if (b->flags & AW_BOX_IS_BUTTON) {
                 const char *lbl = b->text ? b->text : "Submit";
                 int fs = b->font_size ? b->font_size : 13;
                 int tw = aw_measure_text(lbl, strlen(lbl), fs, b->font_flags);
+                if (b->letter_spacing != 0 && lbl[0]) {
+                    tw += (int)strlen(lbl) * (int)b->letter_spacing;
+                    if (tw < 0) tw = 0;
+                }
                 int lx = b->x + (b->w > tw ? (b->w - tw) / 2 : 6);
                 int by = dy + (b->h + fs) / 2 - 2;
-                aw_draw_text_styled(fb, W, H, lx, by, lbl, fs, b->fg, b->font_flags, b->w - 6, vy0, vy1);
+                if (b->text_shadow_color >> 24) {
+                    aw_draw_text_ex(fb, W, H, lx + b->text_shadow_x, by + b->text_shadow_y, lbl,
+                                    fs, b->text_shadow_color, b->font_flags, b->w - 6,
+                                    cx0, cy0, cx1, cy1, b->letter_spacing);
+                }
+                aw_draw_text_ex(fb, W, H, lx, by, lbl, fs, b->fg, b->font_flags,
+                                b->w - 6, cx0, cy0, cx1, cy1, b->letter_spacing);
+            } else if ((b->flags & AW_BOX_IS_MEDIA) && b->img_idx >= 0 && b->img_idx < tab->media_count) {
+                aw_media_slot_t *ms = &tab->media[b->img_idx];
+                int bx = b->x, bw = b->w, bh = b->h;
+                int ctrl_h = 28;
+                aw_fill_rrect_rad(fb, W, H, bx, dy, bw, bh, 8, 0xFF0F172AU, cx0, cy0, cx1, cy1);
+                aw_draw_rrect_rad(fb, W, H, bx, dy, bw, bh, 8, 1, 0xFF334155U, AW_BSTYLE_SOLID, cx0, cy0, cx1, cy1);
+                if (ms->kind == AW_MEDIA_VIDEO) {
+                    int vh = bh - ctrl_h;
+                    if (vh < 24) vh = 24;
+                    if (ms->frames && ms->frame_count > 0 && ms->frame_cur >= 0 && ms->frame_cur < ms->frame_count &&
+                        ms->frames[ms->frame_cur].argb) {
+                        aw_anim_frame_t *fr = &ms->frames[ms->frame_cur];
+                        aw_blit_img_scaled_clip(fb, W, H, bx + 2, dy + 2, bw - 4, vh - 2,
+                                                fr->argb, (int)fr->w, (int)fr->h, true,
+                                                cx0, cy0, cx1, cy1);
+                    } else if (ms->poster_idx >= 0 && ms->poster_idx < AW_IMG_CACHE_SLOTS && app->img_cache[ms->poster_idx].argb) {
+                        aw_img_entry_t *pm = &app->img_cache[ms->poster_idx];
+                        aw_blit_img_scaled_clip(fb, W, H, bx + 2, dy + 2, bw - 4, vh - 2,
+                                                pm->argb, pm->w, pm->h, pm->opaque,
+                                                cx0, cy0, cx1, cy1);
+                    } else {
+                        char vinfo[96];
+                        snprintf(vinfo, sizeof(vinfo), "%s  %dx%d",
+                                 ms->vcodec[0] ? ms->vcodec : "Video", ms->orig_w, ms->orig_h);
+                        aw_draw_text_ex(fb, W, H, bx + 16, dy + vh / 2 + 4, vinfo, 13, 0xFF94A3B8U,
+                                        AW_FONT_BOLD, bw - 32, cx0, cy0, cx1, cy1, 0);
+                    }
+                    /* Codec pill badge top-right */
+                    char cbadge[48];
+                    snprintf(cbadge, sizeof(cbadge), "%s/%s",
+                             ms->vcodec[0] ? ms->vcodec : "VID", ms->dt_name[0] ? ms->dt_name : "media");
+                    int cbw = aw_measure_text(cbadge, strlen(cbadge), 9, AW_FONT_BOLD) + 12;
+                    if (cbw < bw - 16) {
+                        aw_fill_rrect_rad(fb, W, H, bx + bw - cbw - 6, dy + 6, cbw, 16, 8, 0xCC0284C7U, cx0, cy0, cx1, cy1);
+                        aw_draw_text_ex(fb, W, H, bx + bw - cbw, dy + 17, cbadge, 9, 0xFFFFFFFFU,
+                                        AW_FONT_BOLD, cbw - 6, cx0, cy0, cx1, cy1, 0);
+                    }
+                } else {
+                    /* Audio player top metadata + waveform bar */
+                    char atitle[140];
+                    if (ms->title[0] && ms->artist[0])
+                        snprintf(atitle, sizeof(atitle), "%s - %s", ms->artist, ms->title);
+                    else if (ms->title[0])
+                        snprintf(atitle, sizeof(atitle), "%s", ms->title);
+                    else {
+                        const char *sl = strrchr(ms->src, '/');
+                        snprintf(atitle, sizeof(atitle), "%s", sl ? sl + 1 : (ms->src[0] ? ms->src : "Audio"));
+                    }
+                    aw_draw_text_ex(fb, W, H, bx + 12, dy + 18, atitle, 11, 0xFFE2E8F0U,
+                                    AW_FONT_BOLD, bw - 120, cx0, cy0, cx1, cy1, 0);
+                    char cbadge[48];
+                    snprintf(cbadge, sizeof(cbadge), "%s %luHz",
+                             ms->acodec[0] ? ms->acodec : (ms->dt_name[0] ? ms->dt_name : "AUD"),
+                             (unsigned long)(ms->pcm_rate ? ms->pcm_rate : 0));
+                    int cbw = aw_measure_text(cbadge, strlen(cbadge), 9, AW_FONT_BOLD) + 10;
+                    aw_fill_rrect_rad(fb, W, H, bx + bw - cbw - 8, dy + 6, cbw, 15, 7, 0xFF1E3A5FU, cx0, cy0, cx1, cy1);
+                    aw_draw_text_ex(fb, W, H, bx + bw - cbw - 3, dy + 16, cbadge, 9, 0xFF7DD3FCU,
+                                    AW_FONT_BOLD, cbw - 4, cx0, cy0, cx1, cy1, 0);
+                    /* Compact PCM waveform preview */
+                    int wy = dy + 24, wh = bh - ctrl_h - 26;
+                    if (wh >= 8) {
+                        int nbars = (bw - 24) / 4;
+                        if (nbars > 64) nbars = 64;
+                        if (nbars < 8) nbars = 8;
+                        for (int bi = 0; bi < nbars; bi++) {
+                            int amp = 2 + ((bi * 7 + (ms->playing ? (int)(ms->pos_ms / 80U) : 0)) % (wh > 4 ? wh - 3 : 2));
+                            if (ms->pcm16 && ms->pcm16_frames > 0) {
+                                uint32_t idx = (uint32_t)(((uint64_t)bi * ms->pcm16_frames) / (uint32_t)nbars) * (uint32_t)(ms->pcm_ch ? ms->pcm_ch : 1);
+                                int s = (int)ms->pcm16[idx];
+                                if (s < 0) s = -s;
+                                amp = 2 + (s * (wh - 2)) / 32768;
+                                if (amp > wh) amp = wh;
+                            }
+                            uint32_t bcol = (ms->duration_ms > 0 && (uint32_t)(bi * 100 / nbars) <= (uint32_t)((uint64_t)ms->pos_ms * 100ULL / ms->duration_ms))
+                                            ? 0xFF38BDF8U : 0xFF334155U;
+                            aw_fill_rect_clip(fb, W, H, bx + 12 + bi * 4, wy + wh - amp, 2, amp, bcol, cx0, cy0, cx1, cy1);
+                        }
+                    }
+                }
+                /* Bottom transport control bar */
+                int cby = dy + bh - ctrl_h;
+                aw_fill_rect_clip(fb, W, H, bx + 1, cby, bw - 2, ctrl_h - 1, 0xFF1E293BU, cx0, cy0, cx1, cy1);
+                aw_fill_rect_clip(fb, W, H, bx + 1, cby, bw - 2, 1, 0xFF334155U, cx0, cy0, cx1, cy1);
+                /* Play/Pause button */
+                aw_fill_rrect_rad(fb, W, H, bx + 6, cby + 4, 26, 20, 5, ms->playing ? 0xFF0284C7U : 0xFF2563EBU, cx0, cy0, cx1, cy1);
+                aw_draw_text_ex(fb, W, H, bx + (ms->playing ? 12 : 15), cby + 18,
+                                ms->playing ? "||" : ">", 11, 0xFFFFFFFFU, AW_FONT_BOLD, 20, cx0, cy0, cx1, cy1, 0);
+                /* Seek track */
+                int sx0 = bx + 40, sw_bar = bw - 148;
+                if (sw_bar < 32) sw_bar = 32;
+                int sy_bar = cby + 11;
+                aw_fill_rrect_rad(fb, W, H, sx0, sy_bar, sw_bar, 6, 3, 0xFF0F172AU, cx0, cy0, cx1, cy1);
+                int prog_w = (ms->duration_ms > 0)
+                             ? (int)(((uint64_t)ms->pos_ms * (uint64_t)sw_bar) / ms->duration_ms) : 0;
+                if (prog_w > sw_bar) prog_w = sw_bar;
+                if (prog_w > 0) aw_fill_rrect_rad(fb, W, H, sx0, sy_bar, prog_w, 6, 3, 0xFF38BDF8U, cx0, cy0, cx1, cy1);
+                /* Time readout */
+                char tstr[32];
+                uint32_t ps = ms->pos_ms / 1000U;
+                uint32_t ds = ms->duration_ms ? ((ms->duration_ms + 500U) / 1000U) : 0U;
+                if (ms->duration_ms > 0 && ds == 0U) ds = 1U;
+                snprintf(tstr, sizeof(tstr), "%u:%02u/%u:%02u", ps / 60U, ps % 60U, ds / 60U, ds % 60U);
+                aw_draw_text_ex(fb, W, H, sx0 + sw_bar + 8, cby + 17, tstr, 9, 0xFFCBD5E1U,
+                                AW_FONT_MONO, 64, cx0, cy0, cx1, cy1, 0);
+                /* Mute button */
+                aw_fill_rrect_rad(fb, W, H, bx + bw - 34, cby + 4, 28, 20, 5,
+                                  ms->muted ? 0xFF991B1BU : 0xFF334155U, cx0, cy0, cx1, cy1);
+                aw_draw_text_ex(fb, W, H, bx + bw - 30, cby + 17,
+                                ms->muted ? "OFF" : "SND", 9, 0xFFFFFFFFU, AW_FONT_BOLD, 24, cx0, cy0, cx1, cy1, 0);
             } else if ((b->flags & AW_BOX_IS_IMAGE) && b->img_idx >= 0 && b->img_idx < AW_IMG_CACHE_SLOTS) {
                 aw_img_entry_t *im = &app->img_cache[b->img_idx];
                 if (im->argb) {
-                    aw_blit_img_scaled(fb, W, H, b->x, dy, b->w, b->h, im->argb, im->w, im->h, im->opaque, vy0, vy1);
+                    aw_blit_img_scaled_clip(fb, W, H, b->x, dy, b->w, b->h,
+                                            im->argb, im->w, im->h, im->opaque, cx0, cy0, cx1, cy1);
                 }
             } else if ((b->flags & AW_BOX_INLINE_RUN) && b->text && b->text[0]) {
                 int fs = b->font_size ? b->font_size : 14;
@@ -1577,14 +2191,23 @@ void aw_render_frame(aw_app_t *app) {
                 if (b->flags & AW_BOX_BOLD) ff |= AW_FONT_BOLD;
                 if (b->flags & AW_BOX_MONO) ff |= AW_FONT_MONO;
                 int base_y = dy + (b->h + fs) / 2 - 2;
-                int adv = aw_draw_text_styled(fb, W, H, b->x, base_y, b->text, fs, b->fg, ff, b->w + 6, vy0, vy1);
+                if (b->text_shadow_color >> 24) {
+                    aw_draw_text_ex(fb, W, H, b->x + b->text_shadow_x, base_y + b->text_shadow_y,
+                                    b->text, fs, b->text_shadow_color, ff, b->w + 16,
+                                    cx0, cy0, cx1, cy1, b->letter_spacing);
+                }
+                int adv = aw_draw_text_ex(fb, W, H, b->x, base_y, b->text, fs, b->fg, ff,
+                                          b->w + 16, cx0, cy0, cx1, cy1, b->letter_spacing);
                 bool want_ul = ((b->flags & AW_BOX_UNDERLINE) != 0) ||
                                (((b->flags & AW_BOX_IS_LINK) != 0) && ((b->flags & AW_BOX_NO_UNDERLINE) == 0));
-                if (want_ul && adv > 1 && base_y + 2 >= vy0 && base_y + 2 < vy1) {
-                    aw_fill_rect(fb, W, H, b->x, base_y + 2, adv, 1, b->fg);
+                if (want_ul && adv > 1) {
+                    aw_fill_rect_clip(fb, W, H, b->x, base_y + 2, adv, 1, b->fg, cx0, cy0, cx1, cy1);
                 }
-                if ((b->flags & AW_BOX_STRIKE) && adv > 1 && base_y - fs / 3 >= vy0 && base_y - fs / 3 < vy1) {
-                    aw_fill_rect(fb, W, H, b->x, base_y - fs / 3, adv, 1, b->fg);
+                if ((b->flags & AW_BOX_STRIKE) && adv > 1) {
+                    aw_fill_rect_clip(fb, W, H, b->x, base_y - fs / 3, adv, 1, b->fg, cx0, cy0, cx1, cy1);
+                }
+                if ((ff & AW_FONT_OVERLINE) && adv > 1) {
+                    aw_fill_rect_clip(fb, W, H, b->x, base_y - fs + 1, adv, 1, b->fg, cx0, cy0, cx1, cy1);
                 }
             } else if (b->text && b->text[0]) {
                 int fs = b->font_size ? b->font_size : 13;
@@ -1594,13 +2217,16 @@ void aw_render_frame(aw_app_t *app) {
                 int tx_draw = b->x;
                 if (b->flags & (AW_BOX_CENTER | AW_BOX_RIGHT)) {
                     int est = aw_measure_text(b->text, strlen(b->text), fs, ff);
+                    if (b->letter_spacing != 0) est += (int)strlen(b->text) * (int)b->letter_spacing;
                     if (est < b->w) {
                         if (b->flags & AW_BOX_CENTER) tx_draw = b->x + (b->w - est) / 2;
                         else tx_draw = b->x + b->w - est - 2;
                     }
                 }
-                aw_draw_text_wrap(fb, W, H, tx_draw, dy, b->text, fs,
-                                  b->fg, ff, b->w - (tx_draw - b->x), vy0, vy1);
+                aw_draw_text_wrap_clip(fb, W, H, tx_draw, dy, b->text, fs,
+                                       b->fg, ff, b->w - (tx_draw - b->x),
+                                       cx0, cy0, cx1, cy1, b->letter_spacing,
+                                       b->text_shadow_color, b->text_shadow_x, b->text_shadow_y);
             }
         }
     }
@@ -1623,36 +2249,9 @@ void aw_render_frame(aw_app_t *app) {
         }
     }
 
-    /* 3b. Bottom Status Bar (toast | hover URL | current URL + perf) */
+    /* 3b. Bottom Status Bar (toast | hover URL | progress bar | current URL + perf) */
     uint32_t render_ms = aw_ren_now_ms() - t_r0;
-    {
-        int sty = vy1;
-        aw_fill_rect(fb, W, H, 0, sty, W, AW_STATUS_H, 0xFF161C28U);
-        aw_fill_rect(fb, W, H, 0, sty, W, 1, 0xFF2D3748U);
-        bool show_toast = (app->toast_msg[0] && aw_ren_now_ms() < app->toast_until_ms);
-        char hbuf[200];
-        const char *lmsg;
-        uint32_t lcol;
-        if (show_toast) {
-            lmsg = app->toast_msg;
-            lcol = 0xFF4ADE80U;
-        } else if (app->hover_url[0]) {
-            snprintf(hbuf, sizeof(hbuf), "-> %s", app->hover_url);
-            lmsg = hbuf;
-            lcol = 0xFF38BDF8U;
-        } else {
-            lmsg = tab->url[0] ? tab->url : "Ready";
-            lcol = 0xFF94A3B8U;
-        }
-        aw_draw_text(fb, W, H, 10, sty + 15, lmsg, 10, lcol, false, W - 332, sty, sty + AW_STATUS_H);
-        char rmsg[144];
-        snprintf(rmsg, sizeof(rmsg), "Zoom: %d%% | %s | %s | %ums",
-                 app->zoom_pct ? app->zoom_pct : 100,
-                 aw_search_engine_name(app->search_engine),
-                 app->low_mem ? "LOW" : (app->high_mem ? "HIGH" : "STD"),
-                 (unsigned)render_ms);
-        aw_draw_text(fb, W, H, W - 314, sty + 15, rmsg, 10, 0xFF94A3B8U, true, 306, sty, sty + AW_STATUS_H);
-    }
+    aw_render_status_bar(app, render_ms);
 
     /* 4. Downloads Shelf */
     if (sh_h > 0) {

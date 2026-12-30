@@ -1,4 +1,4 @@
-; AiXAsm 1.0 Example 1: Hello World via dos.library (Fixed/Relocatable Hunk)
+; AmI x64 Asm 1.0 Example 1: Hello World via dos.library (Fixed/Relocatable Hunk)
         INCLUDE "exec/exec_lib.i"
         INCLUDE "dos/dos_lib.i"
 
@@ -30,6 +30,6 @@ start:
 dos_name:
         dc.b    "dos.library",0
 hello_msg:
-        dc.b    "Hello from AiXAsm 1.0 MC68060 Assembler!",10,0
+        dc.b    "Hello from AmI x64 Asm 1.0 MC68060 Assembler!",10,0
         even
         END

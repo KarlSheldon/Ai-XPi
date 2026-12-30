@@ -448,5 +448,22 @@ void ShowWindow_v46(struct Window *win, struct Window *other) {
 
 ULONG IntuitionControlA(APTR object, const struct TagItem *tags) {
     extern ULONG win_tb_ictrl_dispatch(APTR obj, const struct TagItem *tg);
+    extern ULONG win_rb_ictrl_dispatch(APTR obj, const struct TagItem *tg);
+    if (tags) {
+        const struct TagItem *t = tags;
+        int guard = 0;
+        while (guard++ < 32 && t->ti_Tag != TAG_DONE) {
+            if (t->ti_Tag == TAG_MORE) {
+                t = (const struct TagItem *)(uintptr_t)t->ti_Data;
+                if (!t) break;
+                continue;
+            }
+            if (t->ti_Tag == TAG_SKIP) { t += (1 + (int)t->ti_Data); continue; }
+            if (t->ti_Tag == (0x8007C000UL + 1UL)) {
+                return win_rb_ictrl_dispatch(object, tags);
+            }
+            t++;
+        }
+    }
     return win_tb_ictrl_dispatch(object, tags);
 }

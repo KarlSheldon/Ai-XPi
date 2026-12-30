@@ -1,4 +1,4 @@
-/* Clean-room 13-Theme Preset Engine for Ai XBench 64 v0.7.
+/* Clean-room 13-Theme Preset Engine for AmI x64 v0.7.
  * Strictly portable C11 (zero __attribute__, zero VLAs, zero 64-bit div/mod).
  * Links into .text on m68k (0 B .extrom cost) and into host tests.
  */

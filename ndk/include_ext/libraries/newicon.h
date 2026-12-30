@@ -1,4 +1,4 @@
-/* Clean-room newicon.h for Ai XBench 64 v0.7 (newicon.library v40.1) */
+/* Clean-room newicon.h for AmI x64 v0.7 (newicon.library v40.1) */
 #ifndef LIBRARIES_NEWICON_H
 #define LIBRARIES_NEWICON_H
 #include <exec/types.h>

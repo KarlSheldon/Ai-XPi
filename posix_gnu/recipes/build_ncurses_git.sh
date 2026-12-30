@@ -176,7 +176,7 @@ build_ncurses() {
     # Compile custom amiga/aixterm terminfo entry using host tic if available
     if command -v tic >/dev/null 2>&1; then
         cat > /tmp/amiga_ti.src <<'EOF'
-amiga-aix|Ai XBench 64 Amiga Console (VT100/ANSI + 8 colors),
+amiga-aix|AmI x64 Amiga Console (VT100/ANSI + 8 colors),
 	am, bce, msgr, xenl,
 	colors#8, cols#80, it#8, lines#24, pairs#64,
 	acsc=``aaffggiijjkkllmmnnooppqqrrssttuuvvwwxxyyzz{{||}}~~,
@@ -298,7 +298,7 @@ build_git() {
         fi
     done
 
-    # Default system gitconfig tuned for Ai XBench 64 / AmigaOS68k
+    # Default system gitconfig tuned for AmI x64 / AmigaOS68k
     cat > "${SYSROOT}/etc/gitconfig" <<'EOF'
 [core]
 	editor = memacs

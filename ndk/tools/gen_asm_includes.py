@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Generate clean-room AmigaOS 3.1/3.2 & Ai XBench 64 v0.7 68060 assembly .i includes.
+"""Generate clean-room AmigaOS 3.1/3.2 & AmI x64 v0.7 68060 assembly .i includes.
 All LVO offsets match standard Kickstart 3.1/3.2 and m68k_kernel/sched/exec_core.c.
 """
 import os
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "include_asm"))
 
-HDR = """; ** Clean-room Ai XBench 64 v0.7 / AmigaOS 3.1/3.2 compatible include
+HDR = """; ** Clean-room AmI x64 v0.7 / AmigaOS 3.1/3.2 compatible include
 ; ** File: {path}
-; ** For AiXAsm 1.0 (MC68000-MC68060 + FPU + MMU)
+; ** For AmI x64 Asm 1.0 (MC68000-MC68060 + FPU + MMU)
 """
 
 FILES = {}

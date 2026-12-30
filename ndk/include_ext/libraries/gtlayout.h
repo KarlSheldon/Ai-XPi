@@ -1,4 +1,4 @@
-/* Clean-room gtlayout.h reference header for Ai XBench 64 v0.7 */
+/* Clean-room gtlayout.h reference header for AmI x64 v0.7 */
 #ifndef LIBRARIES_GTLAYOUT_H
 #define LIBRARIES_GTLAYOUT_H
 #include <exec/types.h>

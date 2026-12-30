@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Host verification suite for AiXDev Legacy Amiga C/C++ Converter (amigaconv).
+# Host verification suite for AmI x64 Dev Legacy Amiga C/C++ Converter (amigaconv).
 # Tests all 7 legacy toolchains: lattice, sasc, hisoft, stormc, vbcc, maxon, oldgcc.
 # Verifies generated artifacts AND cross-compiles every converted C/C++ output
 # with m68k-linux-gnu-gcc / m68k-linux-gnu-g++ against NDK headers.

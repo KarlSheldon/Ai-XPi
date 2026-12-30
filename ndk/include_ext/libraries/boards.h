@@ -1,4 +1,4 @@
-/* Clean-room boards.h for Ai XBench 64 v0.7 (boards.library v3.1) */
+/* Clean-room boards.h for AmI x64 v0.7 (boards.library v3.1) */
 #ifndef LIBRARIES_BOARDS_H
 #define LIBRARIES_BOARDS_H
 #include <exec/types.h>

@@ -370,58 +370,382 @@ LONG c_xadGetFilenameA(ULONG bsz, STRPTR buf, CONST_STRPTR path, CONST_STRPTR na
     }
     return XADERR_OK;
 }
-LONG c_xad_notsup(void) { return XADERR_NOTSUPPORTED; }
-LONG c_xad_ok(void) { return XADERR_OK; }
+/* XAD hook commands */
+#define XADAC_READ          1UL
+#define XADAC_WRITE         2UL
+#define XADAC_COPY          3UL
+#define XADAC_INPUTSEEK     4UL
+#define XADAC_OUTPUTSEEK    5UL
+#define XADAC_GETSIZE       6UL
+#define XADAC_CRC16         7UL
+#define XADAC_CRC32         8UL
+
+/* XAD date/protection/name tags */
+#define XAD_DATECURRENTTIME (TAG_USER + 100U)
+#define XAD_DATEAMIGA       (TAG_USER + 101U)
+#define XAD_DATEUNIX        (TAG_USER + 102U)
+#define XAD_DATEXADDATE     (TAG_USER + 103U)
+#define XAD_GETDATEAMIGA    (TAG_USER + 110U)
+#define XAD_GETDATEUNIX     (TAG_USER + 111U)
+#define XAD_GETDATEXADDATE  (TAG_USER + 112U)
+
+#define XAD_PROTAMIGA       (TAG_USER + 200U)
+#define XAD_PROTUNIX        (TAG_USER + 201U)
+#define XAD_PROTMSDOS       (TAG_USER + 202U)
+#define XAD_GETPROTAMIGA    (TAG_USER + 210U)
+#define XAD_GETPROTUNIX     (TAG_USER + 211U)
+#define XAD_GETPROTMSDOS    (TAG_USER + 212U)
+
+#define XAD_CHARACTERSET    (TAG_USER + 300U)
+#define XAD_STRINGSIZE      (TAG_USER + 301U)
+#define XAD_CSTRING         (TAG_USER + 302U)
+#define XAD_PSTRING         (TAG_USER + 303U)
+#define XAD_DEFAULTNAME     (TAG_USER + 310U)
+#define XAD_INFILENAME_DEF  (TAG_USER + 2U)
+
+struct xadSystemInfo {
+    UWORD xsi_Version;
+    UWORD xsi_Revision;
+    ULONG xsi_RecogSize;
+    ULONG xsi_ClientCount;
+    ULONG xsi_CPUFlags;
+    const char *xsi_Name;
+};
+
+struct xadDiskInfo {
+    struct xadDiskInfo *xdi_Next;
+    ULONG xdi_EntryNumber;
+    ULONG xdi_LowCyl;
+    ULONG xdi_HighCyl;
+    ULONG xdi_SectorSize;
+    ULONG xdi_TrackSectors;
+    ULONG xdi_CylSectors;
+    ULONG xdi_Heads;
+    ULONG xdi_TotalSectors;
+    ULONG xdi_DataPos;
+    ULONG xdi_Size;
+};
+
+static struct xadSystemInfo g_xad_sysinfo = {
+    13, 1, 512, 4, 0x000FUL /* 68020/30/40/60 */, "xadmaster.library 13.1 (Clean-Room)"
+};
+
+static struct xadDiskInfo g_xad_diskinfo;
+
+LONG c_xadDiskUnArcA(struct xadArchiveInfo *ai, const struct TagItem *tags) {
+    if (!ai) return XADERR_BADPARAMS;
+    return c_xadFileUnArcA(ai, tags);
+}
+
+LONG c_xadHookAccess(ULONG cmd, LONG data, APTR buf, struct xadArchiveInfo *ai) {
+    if (!ai || !ai->xai_PrivateClient) return XADERR_BADPARAMS;
+    xad_priv_t *pv = (xad_priv_t *)ai->xai_PrivateClient;
+    if (cmd == XADAC_READ) {
+        if (!buf || data < 0) return XADERR_BADPARAMS;
+        if (ai->xai_InPos >= pv->len) return XADERR_ILLEGALDATA;
+        ULONG rem = pv->len - ai->xai_InPos;
+        ULONG cp = (ULONG)data < rem ? (ULONG)data : rem;
+        memcpy(buf, pv->mem + ai->xai_InPos, cp);
+        ai->xai_InPos += cp;
+        return (cp == (ULONG)data) ? XADERR_OK : XADERR_ILLEGALDATA;
+    } else if (cmd == XADAC_INPUTSEEK) {
+        LONG np = (LONG)ai->xai_InPos + data;
+        if (np < 0 || (ULONG)np > pv->len) return XADERR_BADPARAMS;
+        ai->xai_InPos = (ULONG)np;
+        return XADERR_OK;
+    } else if (cmd == XADAC_GETSIZE) {
+        if (buf) *(ULONG *)buf = pv->len;
+        return (LONG)pv->len;
+    } else if (cmd == XADAC_CRC16) {
+        if (buf) *(UWORD *)buf = zc_crc16(0xA001U, 0, pv->mem, pv->len);
+        return XADERR_OK;
+    } else if (cmd == XADAC_CRC32) {
+        if (buf) *(ULONG *)buf = zc_crc32(0, pv->mem, pv->len);
+        return XADERR_OK;
+    } else if (cmd == XADAC_WRITE || cmd == XADAC_COPY) {
+        if (data > 0) ai->xai_OutPos += (ULONG)data;
+        return XADERR_OK;
+    } else if (cmd == XADAC_OUTPUTSEEK) {
+        LONG np = (LONG)ai->xai_OutPos + data;
+        if (np < 0) np = 0;
+        ai->xai_OutPos = (ULONG)np;
+        return XADERR_OK;
+    }
+    return XADERR_OK;
+}
+
+LONG c_xadHookTagAccessA(ULONG cmd, LONG data, APTR buf, struct xadArchiveInfo *ai, const struct TagItem *tags) {
+    (void)tags;
+    return c_xadHookAccess(cmd, data, buf, ai);
+}
+
+static int xad_is_leap(LONG y) {
+    return ((y % 4 == 0) && (y % 100 != 0)) || (y % 400 == 0);
+}
+
+static void xad_unix_to_date(ULONG secs, struct xadDate *xd) {
+    static const UBYTE mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    ULONG days = secs / 86400UL;
+    ULONG rem  = secs % 86400UL;
+    xd->xd_Micros = 0;
+    xd->xd_Hour   = (UBYTE)(rem / 3600UL); rem %= 3600UL;
+    xd->xd_Minute = (UBYTE)(rem / 60UL);
+    xd->xd_Second = (UBYTE)(rem % 60UL);
+    xd->xd_WeekDay = (UBYTE)((days + 4UL) % 7UL);
+    LONG y = 1970;
+    for (;;) {
+        ULONG dy = xad_is_leap(y) ? 366UL : 365UL;
+        if (days < dy) break;
+        days -= dy; y++;
+    }
+    xd->xd_Year = y;
+    int m = 0;
+    for (; m < 12; m++) {
+        ULONG dm = mdays[m];
+        if (m == 1 && xad_is_leap(y)) dm++;
+        if (days < dm) break;
+        days -= dm;
+    }
+    xd->xd_Month = (UBYTE)(m + 1);
+    xd->xd_Day   = (UBYTE)(days + 1);
+}
+
+static ULONG xad_date_to_unix(const struct xadDate *xd) {
+    static const UBYTE mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    ULONG days = 0;
+    for (LONG y = 1970; y < xd->xd_Year; y++) days += xad_is_leap(y) ? 366UL : 365UL;
+    for (int m = 1; m < (int)xd->xd_Month && m <= 12; m++) {
+        days += mdays[m - 1];
+        if (m == 2 && xad_is_leap(xd->xd_Year)) days++;
+    }
+    if (xd->xd_Day > 0) days += (ULONG)(xd->xd_Day - 1);
+    return days * 86400UL + (ULONG)xd->xd_Hour * 3600UL + (ULONG)xd->xd_Minute * 60UL + (ULONG)xd->xd_Second;
+}
+
+LONG c_xadConvertDatesA(const struct TagItem *tags) {
+    if (!tags) return XADERR_BADPARAMS;
+    const ULONG AMIGA_EPOCH_DIFF = 252460800UL; /* 1970-01-01 to 1978-01-01 */
+    ULONG unix_sec = 0;
+    int have = 0;
+    const ULONG *in_am = (const ULONG *)(uintptr_t)am_tag_get(tags, XAD_DATEAMIGA, 0);
+    const ULONG *in_ux = (const ULONG *)(uintptr_t)am_tag_get(tags, XAD_DATEUNIX, 0);
+    const struct xadDate *in_xd = (const struct xadDate *)(uintptr_t)am_tag_get(tags, XAD_DATEXADDATE, 0);
+    if (in_ux) {
+        unix_sec = *in_ux; have = 1;
+    } else if (in_am) {
+        unix_sec = AMIGA_EPOCH_DIFF + in_am[0] * 86400UL + in_am[1] * 60UL + in_am[2] / 50UL;
+        have = 1;
+    } else if (in_xd) {
+        unix_sec = xad_date_to_unix(in_xd); have = 1;
+    } else if (am_tag_get(tags, XAD_DATECURRENTTIME, 0)) {
+        if (g_dos) {
+            ULONG ds[3] = { 0, 0, 0 };
+            am_dos_DateStamp(g_dos, ds);
+            unix_sec = AMIGA_EPOCH_DIFF + ds[0] * 86400UL + ds[1] * 60UL + ds[2] / 50UL;
+        }
+        have = 1;
+    }
+    if (!have) return XADERR_BADPARAMS;
+    ULONG *out_ux = (ULONG *)(uintptr_t)am_tag_get(tags, XAD_GETDATEUNIX, 0);
+    ULONG *out_am = (ULONG *)(uintptr_t)am_tag_get(tags, XAD_GETDATEAMIGA, 0);
+    struct xadDate *out_xd = (struct xadDate *)(uintptr_t)am_tag_get(tags, XAD_GETDATEXADDATE, 0);
+    if (out_ux) *out_ux = unix_sec;
+    if (out_am) {
+        ULONG a = (unix_sec >= AMIGA_EPOCH_DIFF) ? (unix_sec - AMIGA_EPOCH_DIFF) : 0;
+        out_am[0] = a / 86400UL; a %= 86400UL;
+        out_am[1] = a / 60UL;    a %= 60UL;
+        out_am[2] = a * 50UL;
+    }
+    if (out_xd) xad_unix_to_date(unix_sec, out_xd);
+    return XADERR_OK;
+}
+
+LONG c_xadConvertProtectionA(const struct TagItem *tags) {
+    if (!tags) return XADERR_BADPARAMS;
+    ULONG amiga_p = 0;
+    ULONG unix_p = 0;
+    ULONG dos_p = 0;
+    ULONG has_am = am_tag_get(tags, XAD_PROTAMIGA, 0xFFFFFFFFUL);
+    ULONG has_ux = am_tag_get(tags, XAD_PROTUNIX, 0xFFFFFFFFUL);
+    ULONG has_ms = am_tag_get(tags, XAD_PROTMSDOS, 0xFFFFFFFFUL);
+    if (has_ux != 0xFFFFFFFFUL) {
+        unix_p = has_ux;
+        /* Amiga low 4 bits rwed are active-low! */
+        amiga_p = 0;
+        if (!(unix_p & 0400U)) amiga_p |= 0x08U; /* R */
+        if (!(unix_p & 0200U)) amiga_p |= 0x04U | 0x01U; /* W & D */
+        if (!(unix_p & 0100U)) amiga_p |= 0x02U; /* E */
+        if (unix_p & 0040U) amiga_p |= (1UL << 10);
+        if (unix_p & 0020U) amiga_p |= (1UL << 9);
+        if (unix_p & 0010U) amiga_p |= (1UL << 8);
+        if (!(unix_p & 0200U)) dos_p |= 0x01U; /* MS-DOS read-only */
+    } else if (has_am != 0xFFFFFFFFUL) {
+        amiga_p = has_am;
+        if (!(amiga_p & 0x08U)) unix_p |= 0444U;
+        if (!(amiga_p & 0x04U)) unix_p |= 0200U;
+        if (!(amiga_p & 0x02U)) unix_p |= 0111U;
+        if (amiga_p & 0x04U) dos_p |= 0x01U;
+        if (amiga_p & 0x10U) dos_p |= 0x20U; /* Archive */
+    } else if (has_ms != 0xFFFFFFFFUL) {
+        dos_p = has_ms;
+        amiga_p = (dos_p & 0x01U) ? 0x05U : 0x00U; /* R/E allowed, W/D cleared if RO */
+        if (dos_p & 0x20U) amiga_p |= 0x10U;
+        unix_p = (dos_p & 0x01U) ? 0444U : 0644U;
+    } else {
+        return XADERR_BADPARAMS;
+    }
+    ULONG *o_am = (ULONG *)(uintptr_t)am_tag_get(tags, XAD_GETPROTAMIGA, 0);
+    ULONG *o_ux = (ULONG *)(uintptr_t)am_tag_get(tags, XAD_GETPROTUNIX, 0);
+    ULONG *o_ms = (ULONG *)(uintptr_t)am_tag_get(tags, XAD_GETPROTMSDOS, 0);
+    if (o_am) *o_am = amiga_p;
+    if (o_ux) *o_ux = unix_p;
+    if (o_ms) *o_ms = dos_p;
+    return XADERR_OK;
+}
+
+LONG c_xadGetDiskInfoA(struct xadArchiveInfo *ai, const struct TagItem *tags) {
+    if (!ai) return XADERR_BADPARAMS;
+    (void)tags;
+    if (!ai->xai_PrivateClient) return XADERR_BADPARAMS;
+    xad_priv_t *pv = (xad_priv_t *)ai->xai_PrivateClient;
+    memset(&g_xad_diskinfo, 0, sizeof(g_xad_diskinfo));
+    g_xad_diskinfo.xdi_EntryNumber = 1;
+    g_xad_diskinfo.xdi_SectorSize = 512;
+    if (pv->len == 901120UL) {
+        /* Standard Amiga DD ADF */
+        g_xad_diskinfo.xdi_LowCyl = 0;
+        g_xad_diskinfo.xdi_HighCyl = 79;
+        g_xad_diskinfo.xdi_Heads = 2;
+        g_xad_diskinfo.xdi_TrackSectors = 11;
+        g_xad_diskinfo.xdi_CylSectors = 22;
+        g_xad_diskinfo.xdi_TotalSectors = 1760;
+    } else {
+        ULONG secs = (pv->len + 511UL) >> 9;
+        g_xad_diskinfo.xdi_LowCyl = 0;
+        g_xad_diskinfo.xdi_HighCyl = secs ? (secs - 1UL) : 0;
+        g_xad_diskinfo.xdi_Heads = 1;
+        g_xad_diskinfo.xdi_TrackSectors = 1;
+        g_xad_diskinfo.xdi_CylSectors = 1;
+        g_xad_diskinfo.xdi_TotalSectors = secs;
+    }
+    g_xad_diskinfo.xdi_Size = pv->len;
+    ai->xai_DiskInfo = &g_xad_diskinfo;
+    return XADERR_OK;
+}
+
+struct xadSystemInfo *c_xadGetSystemInfo(void) {
+    return &g_xad_sysinfo;
+}
+
+STRPTR c_xadConvertNameA(ULONG charset, const struct TagItem *tags) {
+    (void)charset;
+    if (!tags) return NULL;
+    CONST_STRPTR src = (CONST_STRPTR)(uintptr_t)am_tag_get(tags, XAD_CSTRING, 0);
+    if (!src) src = (CONST_STRPTR)(uintptr_t)am_tag_get(tags, XAD_PSTRING, 0);
+    if (!src) return NULL;
+    ULONG slen = am_tag_get(tags, XAD_STRINGSIZE, am_strlen(src));
+    if (slen > 512) slen = 512;
+    char *out = (char *)am_AllocMem(slen + 1, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!out) return NULL;
+    ULONG o = 0;
+    for (ULONG i = 0; i < slen && src[i]; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '\\') c = '/';
+        else if (c < 0x20 || c == 0x7F) continue;
+        else if (c == ':' && o == 0) continue;
+        out[o++] = (char)c;
+    }
+    out[o] = '\0';
+    return out;
+}
+
+STRPTR c_xadGetDefaultNameA(const struct TagItem *tags) {
+    CONST_STRPTR src = (CONST_STRPTR)(uintptr_t)am_tag_get(tags, XAD_INFILENAME_DEF, 0);
+    if (!src) src = (CONST_STRPTR)(uintptr_t)am_tag_get(tags, XAD_DEFAULTNAME, 0);
+    if (!src || !src[0]) src = "output";
+    /* Find basename */
+    const char *base = src;
+    for (const char *p = src; *p; p++) {
+        if (*p == '/' || *p == ':' || *p == '\\') base = p + 1;
+    }
+    ULONG blen = am_strlen(base);
+    /* Strip trailing archive extension if present */
+    ULONG cut = blen;
+    for (ULONG i = blen; i > 0; i--) {
+        if (base[i - 1] == '.') { cut = i - 1; break; }
+    }
+    if (cut == 0) cut = blen;
+    char *out = (char *)am_AllocMem(cut + 1, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!out) return NULL;
+    memcpy(out, base, cut);
+    out[cut] = '\0';
+    return out;
+}
+
+LONG c_xadGetFileInfoA(struct xadArchiveInfo *ai, const struct TagItem *tags) {
+    return c_xadGetInfoA(ai, tags);
+}
+
+LONG c_xadGetDiskFileInfoA(struct xadArchiveInfo *ai, const struct TagItem *tags) {
+    return c_xadGetDiskInfoA(ai, tags);
+}
 
 AMINET_LIB_BASE_STUBS(xad, xad_init)
-LVO_FN2(lvo_xad_aobj,   c_xadAllocObjectA, "%d0", "%a0")
-LVO_FN2(lvo_xad_fobj,   c_xadFreeObjectA,  "%a0", "%a1")
-LVO_FN3(lvo_xad_recog,  c_xadRecogFileA,   "%d0", "%a0", "%a1")
-LVO_FN2(lvo_xad_info,   c_xadGetInfoA,     "%a0", "%a1")
-LVO_FN1(lvo_xad_finfo,  c_xadFreeInfo,     "%a0")
-LVO_FN2(lvo_xad_unarc,  c_xadFileUnArcA,   "%a0", "%a1")
-LVO_FN0(lvo_xad_dunarc, c_xad_notsup)
-LVO_FN1(lvo_xad_err,    c_xadGetErrorText, "%d0")
-LVO_FN0(lvo_xad_clinfo, c_xadGetClientInfo)
-LVO_FN0(lvo_xad_hook,   c_xad_notsup)
-LVO_FN0(lvo_xad_cdates, c_xad_ok)
-LVO_FN4(lvo_xad_crc16,  c_xadCalcCRC16,    "%d0", "%d1", "%d2", "%a0")
-LVO_FN4(lvo_xad_crc32,  c_xadCalcCRC32,    "%d0", "%d1", "%d2", "%a0")
-LVO_FN2(lvo_xad_avec,   c_xadAllocVec,     "%d0", "%d1")
-LVO_FN3(lvo_xad_cpy,    c_xadCopyMem,      "%a0", "%a1", "%d0")
-LVO_FN0(lvo_xad_okfn,   c_xad_ok)
-LVO_FN5(lvo_xad_getfn,  c_xadGetFilenameA, "%d0", "%a0", "%a1", "%a2", "%a3")
+LVO_FN2(lvo_xad_aobj,    c_xadAllocObjectA,       "%d0", "%a0")
+LVO_FN2(lvo_xad_fobj,    c_xadFreeObjectA,        "%a0", "%a1")
+LVO_FN3(lvo_xad_recog,   c_xadRecogFileA,         "%d0", "%a0", "%a1")
+LVO_FN2(lvo_xad_info,    c_xadGetInfoA,           "%a0", "%a1")
+LVO_FN1(lvo_xad_finfo,   c_xadFreeInfo,           "%a0")
+LVO_FN2(lvo_xad_unarc,   c_xadFileUnArcA,         "%a0", "%a1")
+LVO_FN2(lvo_xad_dunarc,  c_xadDiskUnArcA,         "%a0", "%a1")
+LVO_FN1(lvo_xad_err,     c_xadGetErrorText,       "%d0")
+LVO_FN0(lvo_xad_clinfo,  c_xadGetClientInfo)
+LVO_FN4(lvo_xad_hook,    c_xadHookAccess,         "%d0", "%d1", "%a0", "%a1")
+LVO_FN1(lvo_xad_cdates,  c_xadConvertDatesA,      "%a0")
+LVO_FN4(lvo_xad_crc16,   c_xadCalcCRC16,          "%d0", "%d1", "%d2", "%a0")
+LVO_FN4(lvo_xad_crc32,   c_xadCalcCRC32,          "%d0", "%d1", "%d2", "%a0")
+LVO_FN2(lvo_xad_avec,    c_xadAllocVec,           "%d0", "%d1")
+LVO_FN3(lvo_xad_cpy,     c_xadCopyMem,            "%a0", "%a1", "%d0")
+LVO_FN5(lvo_xad_htag,    c_xadHookTagAccessA,     "%d0", "%d1", "%a0", "%a1", "%a2")
+LVO_FN1(lvo_xad_cprot,   c_xadConvertProtectionA, "%a0")
+LVO_FN2(lvo_xad_dinfo,   c_xadGetDiskInfoA,       "%a0", "%a1")
+LVO_FN0(lvo_xad_sysinfo, c_xadGetSystemInfo)
+LVO_FN2(lvo_xad_cname,   c_xadConvertNameA,       "%d0", "%a0")
+LVO_FN1(lvo_xad_defname, c_xadGetDefaultNameA,    "%a0")
+LVO_FN2(lvo_xad_gfinfo,  c_xadGetFileInfoA,       "%a0", "%a1")
+LVO_FN2(lvo_xad_gdfinfo, c_xadGetDiskFileInfoA,   "%a0", "%a1")
+LVO_FN5(lvo_xad_getfn,   c_xadGetFilenameA,       "%d0", "%a0", "%a1", "%a2", "%a3")
 
 static const APTR g_xad_functable[] = {
     (APTR)_xad_open_entry,
     (APTR)_xad_close_entry,
     (APTR)_xad_expunge_entry,
     (APTR)_xad_extfunc_entry,
-    (APTR)lvo_xad_aobj,   /* -30 */
-    (APTR)lvo_xad_fobj,   /* -36 */
-    (APTR)lvo_xad_recog,  /* -42 */
-    (APTR)lvo_xad_info,   /* -48 */
-    (APTR)lvo_xad_finfo,  /* -54 */
-    (APTR)lvo_xad_unarc,  /* -60 */
-    (APTR)lvo_xad_dunarc, /* -66 */
-    (APTR)lvo_xad_err,    /* -72 */
-    (APTR)lvo_xad_clinfo, /* -78 */
-    (APTR)lvo_xad_hook,   /* -84 */
-    (APTR)lvo_xad_cdates, /* -90 */
-    (APTR)lvo_xad_crc16,  /* -96 */
-    (APTR)lvo_xad_crc32,  /* -102 */
-    (APTR)lvo_xad_avec,   /* -108 */
-    (APTR)lvo_xad_cpy,    /* -114 */
-    (APTR)lvo_xad_hook,   /* -120 */
-    (APTR)lvo_xad_okfn,   /* -126 */
-    (APTR)lvo_xad_dunarc, /* -132 */
-    (APTR)lvo_xad_dunarc, /* -138 */
-    (APTR)lvo_xad_dunarc, /* -144 */
-    (APTR)lvo_xad_dunarc, /* -150 */
-    (APTR)lvo_xad_dunarc, /* -156 */
-    (APTR)lvo_xad_dunarc, /* -162 */
-    (APTR)lvo_xad_getfn,  /* -168 */
-    (APTR)lvo_xad_dunarc, /* -174 */
+    (APTR)lvo_xad_aobj,    /* -30 xadAllocObjectA */
+    (APTR)lvo_xad_fobj,    /* -36 xadFreeObjectA */
+    (APTR)lvo_xad_recog,   /* -42 xadRecogFileA */
+    (APTR)lvo_xad_info,    /* -48 xadGetInfoA */
+    (APTR)lvo_xad_finfo,   /* -54 xadFreeInfo */
+    (APTR)lvo_xad_unarc,   /* -60 xadFileUnArcA */
+    (APTR)lvo_xad_dunarc,  /* -66 xadDiskUnArcA */
+    (APTR)lvo_xad_err,     /* -72 xadGetErrorText */
+    (APTR)lvo_xad_clinfo,  /* -78 xadGetClientInfo */
+    (APTR)lvo_xad_hook,    /* -84 xadHookAccess */
+    (APTR)lvo_xad_cdates,  /* -90 xadConvertDatesA */
+    (APTR)lvo_xad_crc16,   /* -96 xadCalcCRC16 */
+    (APTR)lvo_xad_crc32,   /* -102 xadCalcCRC32 */
+    (APTR)lvo_xad_avec,    /* -108 xadAllocVec */
+    (APTR)lvo_xad_cpy,     /* -114 xadCopyMem */
+    (APTR)lvo_xad_htag,    /* -120 xadHookTagAccessA */
+    (APTR)lvo_xad_cprot,   /* -126 xadConvertProtectionA */
+    (APTR)lvo_xad_dinfo,   /* -132 xadGetDiskInfoA */
+    (APTR)lvo_xad_sysinfo, /* -138 xadGetSystemInfo */
+    (APTR)lvo_xad_cname,   /* -144 xadConvertNameA */
+    (APTR)lvo_xad_defname, /* -150 xadGetDefaultNameA */
+    (APTR)lvo_xad_gfinfo,  /* -156 xadGetFileInfoA */
+    (APTR)lvo_xad_gdfinfo, /* -162 xadGetDiskFileInfoA */
+    (APTR)lvo_xad_getfn,   /* -168 xadGetFilenameA */
+    (APTR)lvo_xad_cname,   /* -174 xadConvertName */
     (APTR)-1
 };
 

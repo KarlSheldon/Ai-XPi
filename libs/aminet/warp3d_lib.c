@@ -65,7 +65,18 @@ typedef struct {
     LONG   w, h;
     ULONG  clear_col;
     ULONG  flags;  /* bit 0 = ztest, bit 1 = zwrite, bit 2 = gouraud */
+    LONG   lock_cnt;
+    ULONG  blend_src, blend_dst;
+    ULONG  alpha_mode, alpha_ref;
+    LONG   sc_x, sc_y, sc_w, sc_h;
+    int    sc_on;
 } w3d_ctx_t;
+
+typedef struct {
+    ULONG w, h;
+    ULONG *data;
+    ULONG bytes;
+} w3d_tex_t;
 
 struct Library *w3d_init(struct Library *lib, APTR seg, struct Library *sysbase) {
     (void)seg;
@@ -223,6 +234,97 @@ ULONG c_W3DQueryDriver(void) {
     return w3d_mesa_accel_active() ? 0x0000001FUL : 0x0000000FUL;
 }
 
+ULONG c_W3DGetState(w3d_ctx_t *c, ULONG state) {
+    if (!c) return 0UL;
+    return (c->flags & state) ? 1UL : 0UL;
+}
+LONG c_W3DLockHardware(w3d_ctx_t *c) {
+    if (!c) return -1;
+    c->lock_cnt++;
+    return 0;
+}
+void c_W3DUnLockHardware(w3d_ctx_t *c) {
+    if (c && c->lock_cnt > 0) c->lock_cnt--;
+}
+LONG c_W3DWaitIdle(w3d_ctx_t *c) { (void)c; return 0; }
+LONG c_W3DCheckIdle(w3d_ctx_t *c) { (void)c; return 0; }
+
+void c_W3DDrawPoint(w3d_ctx_t *c, LONG x, LONG y, ULONG col) {
+    if (!c || !c->argb) return;
+    if (c->sc_on) {
+        if (x < c->sc_x || y < c->sc_y || x >= c->sc_x + c->sc_w || y >= c->sc_y + c->sc_h) return;
+    }
+    if (x >= 0 && x < c->w && y >= 0 && y < c->h) {
+        c->argb[(ULONG)y * (ULONG)c->w + (ULONG)x] = col;
+    }
+}
+
+void c_W3DDrawTriFan(w3d_ctx_t *c, const w3d_vtx_t *verts, LONG count) {
+    if (!c || !verts || count < 3) return;
+    for (LONG i = 1; i + 1 < count; i++) {
+        c_W3DDrawTriangle(c, &verts[0], &verts[i], &verts[i + 1]);
+    }
+}
+
+void c_W3DDrawTriStrip(w3d_ctx_t *c, const w3d_vtx_t *verts, LONG count) {
+    if (!c || !verts || count < 3) return;
+    for (LONG i = 0; i + 2 < count; i++) {
+        if (i & 1) c_W3DDrawTriangle(c, &verts[i + 1], &verts[i], &verts[i + 2]);
+        else       c_W3DDrawTriangle(c, &verts[i], &verts[i + 1], &verts[i + 2]);
+    }
+}
+
+APTR c_W3DAllocTexObj(w3d_ctx_t *c, ULONG w, ULONG h, const ULONG *data) {
+    (void)c;
+    if (!w || !h || w > 512 || h > 512) return NULL;
+    w3d_tex_t *t = (w3d_tex_t *)am_AllocMem(sizeof(*t), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!t) return NULL;
+    t->w = w; t->h = h; t->bytes = w * h * 4U;
+    t->data = (ULONG *)am_AllocMem(t->bytes, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!t->data) { am_FreeMem(t, sizeof(*t)); return NULL; }
+    if (data) memcpy(t->data, data, t->bytes);
+    return t;
+}
+
+void c_W3DFreeTexObj(w3d_ctx_t *c, w3d_tex_t *t) {
+    (void)c;
+    if (!t) return;
+    if (t->data && t->bytes) am_FreeMem(t->data, t->bytes);
+    am_FreeMem(t, sizeof(*t));
+}
+
+LONG c_W3DSetBlendMode(w3d_ctx_t *c, ULONG src, ULONG dst) {
+    if (!c) return -1;
+    c->blend_src = src; c->blend_dst = dst;
+    return 0;
+}
+
+LONG c_W3DSetAlphaMode(w3d_ctx_t *c, ULONG mode, ULONG ref) {
+    if (!c) return -1;
+    c->alpha_mode = mode; c->alpha_ref = ref;
+    return 0;
+}
+
+LONG c_W3DSetScissor(w3d_ctx_t *c, LONG x, LONG y, LONG w, LONG h) {
+    if (!c) return -1;
+    c->sc_x = x; c->sc_y = y; c->sc_w = w; c->sc_h = h;
+    c->sc_on = (w > 0 && h > 0) ? 1 : 0;
+    return 0;
+}
+
+void c_W3DClearZBuffer(w3d_ctx_t *c, LONG zval) {
+    if (!c || !c->zbuf) return;
+    ULONG n = (ULONG)c->w * (ULONG)c->h;
+    for (ULONG i = 0; i < n; i++) c->zbuf[i] = zval;
+}
+
+LONG c_W3DReadZPixel(w3d_ctx_t *c, LONG x, LONG y) {
+    if (!c || !c->zbuf || x < 0 || y < 0 || x >= c->w || y >= c->h) return 0;
+    return c->zbuf[(ULONG)y * (ULONG)c->w + (ULONG)x];
+}
+
+LONG c_W3DFlushFrame(w3d_ctx_t *c) { (void)c; return 0; }
+
 AMINET_LIB_BASE_STUBS(w3d, w3d_init)
 LVO_FN4(_w3d_create,  c_W3DCreateContext,  "%a0", "%d0", "%d1", "%d2")
 LVO_FN1(_w3d_destroy, c_W3DDestroyContext, "%a0")
@@ -231,6 +333,22 @@ LVO_FN2(_w3d_state,   c_W3DSetState,       "%a0", "%d0")
 LVO_FN4(_w3d_tri,     c_W3DDrawTriangle,   "%a0", "%a1", "%a2", "%a3")
 LVO_FN6(_w3d_line,    c_W3DDrawLine,       "%a0", "%d0", "%d1", "%d2", "%d3", "%d4")
 LVO_FN0(_w3d_query,   c_W3DQueryDriver)
+LVO_FN2(_w3d_gstate,  c_W3DGetState,       "%a0", "%d0")
+LVO_FN1(_w3d_lock,    c_W3DLockHardware,   "%a0")
+LVO_FN1(_w3d_unlock,  c_W3DUnLockHardware, "%a0")
+LVO_FN1(_w3d_wait,    c_W3DWaitIdle,       "%a0")
+LVO_FN1(_w3d_check,   c_W3DCheckIdle,      "%a0")
+LVO_FN4(_w3d_pt,      c_W3DDrawPoint,      "%a0", "%d0", "%d1", "%d2")
+LVO_FN3(_w3d_fan,     c_W3DDrawTriFan,     "%a0", "%a1", "%d0")
+LVO_FN3(_w3d_strip,   c_W3DDrawTriStrip,   "%a0", "%a1", "%d0")
+LVO_FN4(_w3d_atex,    c_W3DAllocTexObj,    "%a0", "%d0", "%d1", "%a1")
+LVO_FN2(_w3d_ftex,    c_W3DFreeTexObj,     "%a0", "%a1")
+LVO_FN3(_w3d_blend,   c_W3DSetBlendMode,   "%a0", "%d0", "%d1")
+LVO_FN3(_w3d_alpha,   c_W3DSetAlphaMode,   "%a0", "%d0", "%d1")
+LVO_FN5(_w3d_scis,    c_W3DSetScissor,     "%a0", "%d0", "%d1", "%d2", "%d3")
+LVO_FN2(_w3d_clrz,    c_W3DClearZBuffer,   "%a0", "%d0")
+LVO_FN3(_w3d_rdz,     c_W3DReadZPixel,     "%a0", "%d0", "%d1")
+LVO_FN1(_w3d_flush,   c_W3DFlushFrame,     "%a0")
 
 static const ULONG g_w3d_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_w3d_open_entry, (ULONG)_w3d_close_entry, (ULONG)_w3d_expunge_entry, (ULONG)_w3d_extfunc_entry,
@@ -241,6 +359,22 @@ static const ULONG g_w3d_functable[] __attribute__((used, section(".text.romtag"
     (ULONG)_w3d_tri,     /* -54 */
     (ULONG)_w3d_line,    /* -60 */
     (ULONG)_w3d_query,   /* -66 */
+    (ULONG)_w3d_gstate,  /* -72 W3D_GetState */
+    (ULONG)_w3d_lock,    /* -78 W3D_LockHardware */
+    (ULONG)_w3d_unlock,  /* -84 W3D_UnLockHardware */
+    (ULONG)_w3d_wait,    /* -90 W3D_WaitIdle */
+    (ULONG)_w3d_check,   /* -96 W3D_CheckIdle */
+    (ULONG)_w3d_pt,      /* -102 W3D_DrawPoint */
+    (ULONG)_w3d_fan,     /* -108 W3D_DrawTriFan */
+    (ULONG)_w3d_strip,   /* -114 W3D_DrawTriStrip */
+    (ULONG)_w3d_atex,    /* -120 W3D_AllocTexObj */
+    (ULONG)_w3d_ftex,    /* -126 W3D_FreeTexObj */
+    (ULONG)_w3d_blend,   /* -132 W3D_SetBlendMode */
+    (ULONG)_w3d_alpha,   /* -138 W3D_SetAlphaMode */
+    (ULONG)_w3d_scis,    /* -144 W3D_SetScissor */
+    (ULONG)_w3d_clrz,    /* -150 W3D_ClearZBuffer */
+    (ULONG)_w3d_rdz,     /* -156 W3D_ReadZPixel */
+    (ULONG)_w3d_flush,   /* -162 W3D_FlushFrame */
     0xFFFFFFFFUL
 };
 AMINET_LIB_ROMTAG(w3d, "warp3d.library", "warp3d 4.3 (Mesa/x64 + SW)", 4)

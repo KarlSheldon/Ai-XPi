@@ -23,8 +23,8 @@ int aixasm_gemini_cfg_load(aixasm_gemini_cfg_t *cfg, const char *path) {
     if (!cfg) return -1;
     const char *paths[3] = {
         path,
-        "/sys/Prefs/Env-Archive/AiXAsm_Gemini.cfg",
-        "SYS:Prefs/Env-Archive/AiXAsm_Gemini.cfg"
+        "/sys/Prefs/Env-Archive/AmI x64 Asm_Gemini.cfg",
+        "SYS:Prefs/Env-Archive/AmI x64 Asm_Gemini.cfg"
     };
     FILE *f = NULL;
     for (int i = 0; i < 3; i++) {
@@ -51,7 +51,7 @@ int aixasm_gemini_cfg_load(aixasm_gemini_cfg_t *cfg, const char *path) {
 
 int aixasm_gemini_cfg_save(const aixasm_gemini_cfg_t *cfg, const char *path) {
     if (!cfg) return -1;
-    const char *dst = (path && path[0]) ? path : "/sys/Prefs/Env-Archive/AiXAsm_Gemini.cfg";
+    const char *dst = (path && path[0]) ? path : "/sys/Prefs/Env-Archive/AmI x64 Asm_Gemini.cfg";
     FILE *f = fopen(dst, "w");
     if (!f) return -1;
     fprintf(f, "api_key=%s\nmodel=%s\nendpoint=%s\n", cfg->api_key, cfg->model, cfg->endpoint);
@@ -223,10 +223,10 @@ int aixasm_local_ref_search(aixasm_ai_mode_t mode, const char *query,
             "MC68060 FPU Notes (FP0-FP7, FPCR/FPSR/FPIAR):\n"
             "- Native hardware: FMOVE, FADD, FSUB, FMUL, FDIV, FSQRT, FABS, FNEG, FCMP.\n"
             "- Transcendentals (FSIN/FCOS/FATAN) trap to FPSP on real 68060.\n"
-            "- Note: sizes .B/.W/.L/.S/.D/.X supported in AiXAsm & debugger.\n");
+            "- Note: sizes .B/.W/.L/.S/.D/.X supported in AmI x64 Asm & debugger.\n");
     } else {
         p += (size_t)snprintf(out + p, cap - p,
-            "AiXAsm 1.0 Quick Reference Topics (try searching these):\n"
+            "AmI x64 Asm 1.0 Quick Reference Topics (try searching these):\n"
             "- '68060 pOEP pairing'   (superscalar pipeline & timing rules)\n"
             "- 'PCR CACR MMU'         (68060 control registers & hardware/mc68060.i)\n"
             "- 'OpenLibrary PutStr'   (Exec/DOS LVOs & register conventions)\n"

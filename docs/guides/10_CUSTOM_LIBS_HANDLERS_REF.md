@@ -1,6 +1,6 @@
 # Manual 10: Custom Libraries, Handlers & Extensions Reference
 
-> **Ai XBench 64 v0.7 Documentation Suite** | **Manual 10 of 10** | **Scope:** Every new, custom, non-standard, and Aminet extension library, DOS mount handler, paravirtual register interface, POSIX bridge op, and `.kmod` driver.
+> **AmI x64 v0.7 Documentation Suite** | **Manual 10 of 10** | **Scope:** Every new, custom, non-standard, and Aminet extension library, DOS mount handler, paravirtual register interface, POSIX bridge op, and `.kmod` driver.
 
 ## 1. New Clean-Room OS Extension Libraries
 

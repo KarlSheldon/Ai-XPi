@@ -1,7 +1,7 @@
 /* Clean-room ISO 32000-1 PDF 1.4 parser, Flate/RLE/Hex/ASCII85 decoder,
  * outline/link navigator, full-text search engine, TrueType + area-filtered
  * anti-aliased proportional typography renderer, and ARGB32 page compositor.
- * Shared by AmigaPDF 2.0 and AiXHelp 1.0 (strict C11, zero -lm, links -lz).
+ * Shared by AmigaPDF 2.0 and AmI x64 Help 1.0 (strict C11, zero -lm, links -lz).
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pdf_core.h"

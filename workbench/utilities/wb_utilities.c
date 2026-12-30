@@ -533,7 +533,7 @@ void wb_app_clock(void) {
 
 /* ==================== Say / Format / DiskCopy / Find / Help / NoFastMem / UnArc / Installer ==================== */
 static ULONG say_speak_voice(const char *phrase, int pitch_pct, int speed_pct, BOOL female, char *out_ph, int out_ph_sz) {
-    if (!phrase || !phrase[0]) phrase = "Ai XBench 64 v0.7 ready";
+    if (!phrase || !phrase[0]) phrase = "AmI x64 v0.7 ready";
     if (pitch_pct < 50) pitch_pct = 50;
     if (pitch_pct > 200) pitch_pct = 200;
     if (speed_pct < 50) speed_pct = 50;
@@ -604,7 +604,7 @@ static void say_ui_ev(struct Window *w, struct IntuiMessage *m) {
         else if (g->GadgetID == 6) { st->female = (int)(gt_get_val(g) % 2U); intuition_redraw_window(w); }
         else if (g->GadgetID == 4) {
             struct StringInfo *si = st->g_txt ? (struct StringInfo *)st->g_txt->SpecialInfo : NULL;
-            const char *ph = (si && si->Buffer && si->Buffer[0]) ? si->Buffer : "Ai XBench 64 v0.7 ready";
+            const char *ph = (si && si->Buffer && si->Buffer[0]) ? si->Buffer : "AmI x64 v0.7 ready";
             ULONG n = say_speak_voice(ph, st->pitch, st->speed, st->female ? TRUE : FALSE, st->phonemes, (int)sizeof(st->phonemes));
             wb_snprintf(st->status, sizeof(st->status), "Spoke %u samples (%u ms) @ 16kHz -> HDA DMA.",
                         (unsigned)n, (unsigned)(n * 1000U / NARRATOR_SAMPLE_RATE));
@@ -626,11 +626,11 @@ void wb_app_say(const char *text) {
     say_ui_st_t *st = (say_ui_st_t *)wb_zalloc(sizeof(say_ui_st_t));
     if (!st) return;
     st->pitch = 100; st->speed = 100; st->female = 0;
-    narrator_translate_english("Ai XBench 64 v0.7 ready", 0, st->phonemes, (LONG)sizeof(st->phonemes));
+    narrator_translate_english("AmI x64 v0.7 ready", 0, st->phonemes, (LONG)sizeof(st->phonemes));
     wb_strcpy(st->status, "Klatt 5-formant narrator.device ready (16 kHz).");
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
     struct NewGadget n1 = { 76, 26, 332, 22, (STRPTR)"Text:", NULL, 1, 0, NULL, NULL };
-    struct TagItem t1[] = { { GTST_String, (IPTR)"Ai XBench 64 v0.7 ready" }, { GTST_MaxChars, 96 }, { TAG_DONE, 0 } };
+    struct TagItem t1[] = { { GTST_String, (IPTR)"AmI x64 v0.7 ready" }, { GTST_MaxChars, 96 }, { TAG_DONE, 0 } };
     st->g_txt = g = CreateGadgetA(STRING_KIND, g, &n1, t1);
     struct NewGadget n2 = { 76, 54, 168, 18, (STRPTR)"Pitch:", NULL, 2, 0, NULL, NULL };
     struct TagItem t2[] = { { GTSL_Min, 60 }, { GTSL_Max, 180 }, { GTSL_Level, 100 }, { TAG_DONE, 0 } };
@@ -1040,7 +1040,7 @@ static void ug_ev(struct Window *w, struct IntuiMessage *m) {
                     wb_strcpy(st->status, "Cannot install onto active boot disk.");
                 } else {
                     char msg[128];
-                    wb_snprintf(msg, sizeof(msg), "Erase '%s' and install Ai XBench 64 v0.7?", dk->name);
+                    wb_snprintf(msg, sizeof(msg), "Erase '%s' and install AmI x64 v0.7?", dk->name);
                     struct EasyStruct es = { sizeof(es), 0, (STRPTR)"Confirm HDInstall", (STRPTR)msg, (STRPTR)"Install|Cancel" };
                     if (EasyRequestArgs(w, &es, NULL, NULL) == 1) {
                         char cmd[64];

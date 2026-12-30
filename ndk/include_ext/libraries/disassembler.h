@@ -1,4 +1,4 @@
-/* Clean-room disassembler.h for Ai XBench 64 v0.7 (disassembler.library v40.5) */
+/* Clean-room disassembler.h for AmI x64 v0.7 (disassembler.library v40.5) */
 #ifndef LIBRARIES_DISASSEMBLER_H
 #define LIBRARIES_DISASSEMBLER_H
 #include <exec/types.h>

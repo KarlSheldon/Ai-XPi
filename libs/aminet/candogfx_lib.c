@@ -651,5 +651,5 @@ static const ULONG g_cgfx_functable[] __attribute__((used, section(".text.romtag
 };
 
 AMINET_LIB_ROMTAG_EX(cgfx, "candogfx.library",
-                     "candogfx 1.0 (28.12.2026) Ai-X Clean-Room\r\n",
+                     "candogfx 1.0 (28.12.2026) AmI x64 Clean-Room\r\n",
                      1, sizeof(struct CanDoGfxBase))

@@ -83,6 +83,62 @@ typedef struct amiga_wb_tb_strip_spec {
     amiga_wb_tb_tile_spec_t tiles[24];
 } amiga_wb_tb_strip_spec_t;
 
+#define AMIGA_WB_CHROME_SET_RIBBON    8
+#define AMIGA_WB_CHROME_RIBBON_TAB    9
+#define AMIGA_WB_CHROME_RIBBON_ITEM   10
+#define AMIGA_WB_CHROME_RIBBON_TRIG   11
+#define AMIGA_WB_CHROME_RIBBON_GETTAB 12
+
+typedef struct amiga_wb_rb_tab_spec {
+    uint16_t tab_id;
+    uint16_t flags;        /* RBTF_* (include RBTF_NOTIFY=0x0008 for click events) */
+    uint32_t accent_argb;
+    char     label[24];
+    char     tooltip[48];
+} amiga_wb_rb_tab_spec_t;
+
+typedef struct amiga_wb_rb_group_spec {
+    uint16_t tab_id;
+    uint16_t group_id;
+    uint16_t flags;
+    uint16_t pad;
+    char     label[24];
+} amiga_wb_rb_group_spec_t;
+
+typedef struct amiga_wb_rb_item_spec {
+    uint16_t tab_id;
+    uint16_t group_id;
+    uint16_t item_id;
+    uint16_t menu_code;    /* 0xFFFF = emit AMIGA_WB_EV_TOOLBAR(item_id) */
+    uint16_t layout;       /* RBL_* */
+    uint16_t flags;        /* RBF_* */
+    uint16_t gfx_type;     /* RBG_BUILTIN=3, RBG_ARGB32=1, RBG_NONE=0 */
+    uint16_t pad;
+    uint32_t gfx_ptr;      /* RBI_* id or user ARGB32 ptr */
+    uint16_t gfx_w;
+    uint16_t gfx_h;
+    uint16_t min_w;
+    uint16_t radio_group;
+    uint32_t accent_argb;
+    char     label[24];
+    char     tooltip[48];
+} amiga_wb_rb_item_spec_t;
+
+typedef struct amiga_wb_ribbon_spec {
+    uint32_t dock_edge;     /* 0=TOP, 1=BOTTOM */
+    uint32_t mode;          /* 0=RBM_RIBBON, 1=RBM_TABBED */
+    uint32_t display_style; /* 0=ICON_TEXT_BELOW, 1=ICON_TEXT_RIGHT, 2=ICON_ONLY, 3=TEXT_ONLY */
+    uint32_t bg_argb;
+    uint32_t accent_argb;
+    uint32_t flags;         /* RBAF_* */
+    uint32_t tab_count;
+    amiga_wb_rb_tab_spec_t   tabs[8];
+    uint32_t group_count;
+    amiga_wb_rb_group_spec_t groups[16];
+    uint32_t item_count;
+    amiga_wb_rb_item_spec_t  items[48];
+} amiga_wb_ribbon_spec_t;
+
 #ifdef __AMIGAOS68K_POSIX__
 void *amiga_sysbase(void);
 void *amiga_open_library(const char *name, unsigned long version);
@@ -93,6 +149,10 @@ int   amiga_dt_probe(const char *path, amiga_dt_info_t *out_info);
 #define AMIGA_WB_WIN_BORDERLESS 0x0001UL
 #define AMIGA_WB_WIN_POS        0x0002UL
 #define AMIGA_WB_WIN_MENU       0x0004UL
+#define AMIGA_WB_WIN_FIXED      0x0008UL
+#define AMIGA_WB_WIN_SCALED     0x0010UL
+#define AMIGA_WB_WIN_RAW_RMB    0x0020UL
+#define AMIGA_LVO_WB_WIN_RESIZE 43
 
 typedef struct amiga_cpu_info {
     uint32_t profile;
@@ -111,6 +171,7 @@ int   amiga_wb_win_open_at(const char *title, long x, long y, unsigned long w, u
 int   amiga_wb_win_blit(int handle, const uint32_t *argb, unsigned long w, unsigned long h);
 int   amiga_wb_win_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms);
 int   amiga_wb_win_set_title(int handle, const char *title);
+int   amiga_wb_win_set_size(int handle, unsigned long w, unsigned long h);
 int   amiga_wb_win_close(int handle);
 int   amiga_wb_win_chrome(int handle, int subop, void *arg1, unsigned long arg2);
 int   amiga_wb_open_file(const char *path);
@@ -211,6 +272,8 @@ int   amiga_mem_write(long pid, unsigned long addr, const void *src, unsigned lo
 #define AMIGA_GFX_SCR_SET_PALETTE   4
 #define AMIGA_GFX_SCR_BLIT_RECT     5
 #define AMIGA_GFX_SCR_QUERY_STACK   6
+#define AMIGA_GFX_SCR_POLL_EVENT    7
+#define AMIGA_GFX_SCR_IS_FRONT      8
 
 #define AMIGA_GFX_SPR_ALLOC         10
 #define AMIGA_GFX_SPR_FREE          11
@@ -318,6 +381,8 @@ int   amiga_gfx_scr_move(int handle, int x, int y, unsigned long spos_flags);
 int   amiga_gfx_scr_set_palette(int handle, unsigned long start_pen, unsigned long count, const uint32_t *argb);
 int   amiga_gfx_scr_blit(int handle, int x, int y, unsigned long w, unsigned long h, int fmt, const void *src);
 int   amiga_gfx_scr_query_stack(amiga_gfx_scr_info_t *out, unsigned long max_screens);
+int   amiga_gfx_scr_poll_event(int handle, amiga_wb_event_t *out_ev, unsigned long wait_ms);
+int   amiga_gfx_scr_is_front(int handle);
 int   amiga_gfx_spr_alloc(const amiga_gfx_spr_alloc_t *req);
 int   amiga_gfx_spr_free(int slot);
 int   amiga_gfx_spr_set_pixels(int slot, int fmt, const void *src, const uint32_t *pal16);
@@ -391,6 +456,124 @@ static inline int amiga_mesa_submit(const amiga_mesa_req_t *req) {
 static inline int amiga_mesa_set_auth(int auth, unsigned int caps) {
     return __amiga_mesa_trap(3, auth ? 1 : 0, (int)caps);
 }
+static inline int amiga_x11wl_set_auth(int auth, unsigned int caps) {
+    return __amiga_mesa_trap(4, auth ? 1 : 0, (int)caps);
+}
+
+/* Enhanced System-Wide Clipboard Bridge (SYS_AMIGA_LVO op 53) */
+#define AMIGA_LVO_CLIP_CTL          53
+#define AMIGA_CLIP_MAX_UNITS        16
+#define AMIGA_CLIP_HIST_MAX         64
+#define AMIGA_CLIP_HARD_MAX_BYTES   (4U * 1024U * 1024U)
+
+#define AMIGA_CLIP_FMT_EMPTY        0U
+#define AMIGA_CLIP_FMT_TEXT         1U
+#define AMIGA_CLIP_FMT_FTXT         2U
+#define AMIGA_CLIP_FMT_HTML         3U
+#define AMIGA_CLIP_FMT_ILBM         4U
+#define AMIGA_CLIP_FMT_PNG          5U
+#define AMIGA_CLIP_FMT_JPEG         6U
+#define AMIGA_CLIP_FMT_AUDIO        7U
+#define AMIGA_CLIP_FMT_PDF          8U
+#define AMIGA_CLIP_FMT_FILES        9U
+#define AMIGA_CLIP_FMT_BINARY       10U
+
+#define AMIGA_CLIPF_PINNED          0x0001U
+#define AMIGA_CLIPF_SENSITIVE       0x0002U
+#define AMIGA_CLIPF_IFF             0x0004U
+#define AMIGA_CLIPF_UNWRAP_FTXT     0x0008U
+#define AMIGA_CLIPF_WRAP_FTXT       0x0010U
+#define AMIGA_CLIPF_NO_HISTORY      0x0020U
+
+#define AMIGA_CLIP_OP_WRITE         0
+#define AMIGA_CLIP_OP_READ          1
+#define AMIGA_CLIP_OP_CLEAR         2
+#define AMIGA_CLIP_OP_GET_INFO      3
+#define AMIGA_CLIP_OP_HIST_COUNT    4
+#define AMIGA_CLIP_OP_HIST_META     5
+#define AMIGA_CLIP_OP_HIST_READ     6
+#define AMIGA_CLIP_OP_HIST_ACTIVATE 7
+#define AMIGA_CLIP_OP_HIST_PIN      8
+#define AMIGA_CLIP_OP_HIST_DELETE   9
+#define AMIGA_CLIP_OP_GET_PREFS     10
+#define AMIGA_CLIP_OP_SET_PREFS     11
+#define AMIGA_CLIP_OP_INJECT_TEXT   12
+#define AMIGA_CLIP_OP_SYNC_DISK     13
+
+typedef struct amiga_clip_prefs {
+    uint32_t enabled;
+    uint32_t max_history;
+    uint32_t max_item_kb;
+    uint32_t default_unit;
+    uint32_t monitor_all_units;
+    uint32_t persist_history;
+    uint32_t dedupe;
+    uint32_t auto_ftxt_wrap;
+    uint32_t auto_ftxt_unwrap;
+    uint32_t strip_formatting;
+    uint32_t trim_whitespace;
+    uint32_t sync_posix_x11;
+    uint32_t paused;
+    uint32_t clear_sensitive_sec;
+    uint32_t theme;
+    char     hotkey[32];
+    char     ignored_apps[128];
+} amiga_clip_prefs_t;
+
+typedef struct amiga_clip_info {
+    uint32_t unit;
+    int32_t  clip_id;
+    uint32_t len;
+    uint32_t format;
+    uint32_t flags;
+    uint32_t timestamp;
+    uint32_t hist_count;
+    uint32_t paused;
+    uint32_t total_mem_bytes;
+    char     mime[32];
+    char     source_app[32];
+    char     preview[96];
+} amiga_clip_info_t;
+
+typedef struct amiga_clip_hist_entry {
+    uint32_t entry_id;
+    uint32_t unit;
+    uint32_t len;
+    uint32_t format;
+    uint32_t flags;
+    uint32_t timestamp;
+    uint32_t expires_sec;
+    char     mime[32];
+    char     source_app[32];
+    char     preview[96];
+} amiga_clip_hist_entry_t;
+
+typedef struct amiga_clip_rw {
+    int32_t  unit;
+    uint32_t offset;
+    uint32_t len;
+    uint32_t flags;
+    uint32_t buf_va;
+    uint32_t info_va;
+    char     source_app[32];
+} amiga_clip_rw_t;
+
+int  amiga_clip_write_ex(int unit, const void *data, unsigned long len, unsigned long flags, const char *source_app);
+int  amiga_clip_write(int unit, const void *data, unsigned long len);
+int  amiga_clip_read_ex(int unit, unsigned long offset, void *data, unsigned long len, unsigned long flags, amiga_clip_info_t *out_info);
+int  amiga_clip_read(int unit, void *data, unsigned long len);
+int  amiga_clip_clear(int unit);
+int  amiga_clip_get_info(int unit, amiga_clip_info_t *out);
+int  amiga_clip_hist_count(void);
+int  amiga_clip_hist_get_meta(int idx, amiga_clip_hist_entry_t *out);
+int  amiga_clip_hist_read_data(uint32_t entry_id, void *dst, unsigned long cap);
+int  amiga_clip_hist_activate(uint32_t entry_id, int target_unit);
+int  amiga_clip_hist_set_pin(uint32_t entry_id, int pinned);
+int  amiga_clip_hist_delete(int32_t entry_id);
+int  amiga_clip_get_prefs(amiga_clip_prefs_t *out);
+int  amiga_clip_set_prefs(const amiga_clip_prefs_t *in, int save_envarc);
+int  amiga_clip_inject_text(const char *txt, unsigned long len);
+int  amiga_clip_sync_disk(int save);
 
 #ifdef __cplusplus
 }

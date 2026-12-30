@@ -159,7 +159,7 @@ def main():
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf)
     log = ""
     try:
-        log, ok = read_until(proc, "Ai XBench 64 v0.7 active!", 140, acc=log)
+        log, ok = read_until(proc, "AmI x64 v0.7 active!", 140, acc=log)
         if not ok:
             errf.flush()
             with open(ERR_LOG) as ef:

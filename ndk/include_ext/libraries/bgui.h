@@ -1,4 +1,4 @@
-/* Clean-room bgui.h for Ai XBench 64 v0.7 (bgui.library v41.11) */
+/* Clean-room bgui.h for AmI x64 v0.7 (bgui.library v41.11) */
 #ifndef LIBRARIES_BGUI_H
 #define LIBRARIES_BGUI_H
 #include <exec/types.h>

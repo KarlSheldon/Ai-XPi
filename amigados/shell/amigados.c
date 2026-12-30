@@ -1453,7 +1453,7 @@ static int c_screenmode(const char *args) {
 
 static int c_libs(const char *args) {
     (void)args;
-    kcon_puts("=== Ai X Rom v.07 Libraries (KS 3.1/3.2 compat v40-v47) ===\n");
+    kcon_puts("=== AmI x64 Rom v.07 Libraries (KS 3.1/3.2 compat v40-v47) ===\n");
     for (struct Node *n = g_sysbase->LibList.lh_Head; n && n->ln_Succ; n = n->ln_Succ) {
         struct Library *lib = (struct Library *)n;
         kcon_printf("  %-26s v%u.%u\n", n->ln_Name, lib->lib_Version, lib->lib_Revision);
@@ -1463,10 +1463,10 @@ static int c_libs(const char *args) {
 
 static int c_devs(const char *args) {
     (void)args;
-    kcon_puts("=== Ai X Rom v.07 Devices (KS 3.1/3.2 compat v40-v47) ===\n");
+    kcon_puts("=== AmI x64 Rom v.07 Devices (KS 3.1/3.2 compat v40-v47) ===\n");
     for (struct Node *n = g_sysbase->DeviceList.lh_Head; n && n->ln_Succ; n = n->ln_Succ)
         kcon_printf("  %s\n", n->ln_Name);
-    kcon_puts("=== Ai X Rom v.07 Resources (KS 3.1/3.2 compat v40-v47) ===\n");
+    kcon_puts("=== AmI x64 Rom v.07 Resources (KS 3.1/3.2 compat v40-v47) ===\n");
     for (struct Node *n = g_sysbase->ResourceList.lh_Head; n && n->ln_Succ; n = n->ln_Succ)
         kcon_printf("  %s\n", n->ln_Name);
     return 0;
@@ -1772,6 +1772,28 @@ extern int cmd_memprefs(const char *);
 extern int cmd_wbmenuprefs(const char *);
 extern int cmd_github(const char *);
 extern int cmd_mesa3ddemo(const char *);
+extern int cmd_aixopus(const char *);
+extern int cmd_aerion(const char *);
+extern int cmd_clipman(const char *);
+extern int cmd_clipprefs(const char *);
+extern int cmd_aiwriter(const char *);
+extern int cmd_amigabasic(const char *);
+extern int cmd_aisheet(const char *);
+extern int cmd_aipage(const char *);
+extern int cmd_abasic(const char *);
+extern int cmd_amigimp(const char *);
+extern int cmd_aixpacker(const char *);
+extern int cmd_lha_cli(const char *);
+extern int cmd_lhz_cli(const char *);
+extern int cmd_lzh_cli(const char *);
+extern int cmd_zip_cli(const char *);
+extern int cmd_unzip_cli(const char *);
+extern int cmd_7zip_cli(const char *);
+extern int cmd_rar_cli(const char *);
+extern int cmd_unrar_cli(const char *);
+extern int cmd_dms_cli(const char *);
+extern int cmd_powerpacker_cli(const char *);
+extern int cmd_xpk_cli(const char *);
 extern int wb_prefs_cli(const char *, const char *);
 
 static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] = {
@@ -1815,9 +1837,14 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "DACONTROL", dcmd_dacontrol }, { "FIND", dcmd_find }, { "HELP", dcmd_help },
     { "DISKCOPY", dcmd_diskcopy }, { "NOFASTMEM", dcmd_nofastmem },
     { "FASTMEMFIRST", dcmd_fastmemfirst }, { "DISKDOCTOR", dcmd_diskdoctor },
-    { "REXXMAST", dcmd_rexxmast }, { "UNZIP", dcmd_unzip }, { "ZIP", dcmd_zip },
-    { "7Z", dcmd_7z }, { "UN7Z", dcmd_7z }, { "LHA", dcmd_lha }, { "RAR", dcmd_rar },
-    { "UNRAR", dcmd_unrar }, { "GZIP", dcmd_gzip }, { "GUNZIP", dcmd_gunzip },
+    { "REXXMAST", dcmd_rexxmast },
+    { "AIXPACKER", cmd_aixpacker }, { "UNZIP", cmd_unzip_cli }, { "ZIP", cmd_zip_cli },
+    { "7ZIP", cmd_7zip_cli }, { "7Z", cmd_7zip_cli }, { "UN7Z", cmd_7zip_cli },
+    { "LHA", cmd_lha_cli }, { "LHZ", cmd_lhz_cli }, { "LZH", cmd_lzh_cli },
+    { "RAR", cmd_rar_cli }, { "UNRAR", cmd_unrar_cli },
+    { "DMS", cmd_dms_cli }, { "POWERPACKER", cmd_powerpacker_cli },
+    { "PP", cmd_powerpacker_cli }, { "PP20", cmd_powerpacker_cli }, { "XPK", cmd_xpk_cli },
+    { "GZIP", dcmd_gzip }, { "GUNZIP", dcmd_gunzip },
     { "BZIP2", dcmd_bzip2 }, { "BUNZIP2", dcmd_bunzip2 }, { "XZ", dcmd_xz },
     { "UNXZ", dcmd_unxz }, { "TAR", dcmd_tar }, { "MOUNTIMAGE", dcmd_mountimage },
     { "UNMOUNT", dcmd_unmount }, { "DISMOUNT", dcmd_unmount }, { "DTINFO", dcmd_dtinfo },
@@ -1857,6 +1884,16 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "WAITFORPORT", rx_cli_waitforport },
     { "WBMENUPREFS", cmd_wbmenuprefs }, { "MENUEDITOR", cmd_wbmenuprefs }, { "WBMENUEDIT", cmd_wbmenuprefs },
     { "GITHUB", cmd_github }, { "AIXGITHUB", cmd_github }, { "AMIGITHUB", cmd_github },
+    { "AIXOPUS", cmd_aixopus }, { "DOPUS", cmd_aixopus }, { "OPUS", cmd_aixopus }, { "FILEMANAGER", cmd_aixopus },
+    { "AERION", cmd_aerion }, { "MAIL", cmd_aerion }, { "EMAIL", cmd_aerion },
+    { "CLIPMAN", cmd_clipman }, { "CLIPMANAGER", cmd_clipman }, { "CLIP", cmd_clipman },
+    { "CLIPPREFS", cmd_clipprefs }, { "CLIPBOARDPREFS", cmd_clipprefs }, { "CLIPBOARD", cmd_clipprefs },
+    { "AIWRITER", cmd_aiwriter }, { "AIWITER", cmd_aiwriter },
+    { "AMIGABASIC", cmd_amigabasic },
+    { "AISHEET", cmd_aisheet },
+    { "AIPAGE", cmd_aipage },
+    { "ABASIC", cmd_abasic }, { "AIBASIC", cmd_abasic },
+    { "AMIGIMP", cmd_amigimp },
     { "MESA3DDEMO", cmd_mesa3ddemo }, { "GLDEMO", cmd_mesa3ddemo },
     { "SHUTDOWN", c_shutdown }, { "REBOOT", c_reboot },
     { NULL, NULL }
@@ -1869,7 +1906,7 @@ static const char g_prefs_cmds[] =
     "WIFI WIFIPREFS TASKMANAGER TASKMAN BLUETOOTH BTPREFS "
     "JOYPAD CONTROLLER JOYPADPREFS SHARES SHAREPREFS NETANNOUNCE "
     "DEVICESETUP SETUPDEVICES X86APPS X64APPS "
-    "MESA3D MESA3DPREFS OPENGL VULKAN WARP3D";
+    "MESA3D MESA3DPREFS OPENGL VULKAN WARP3D X11 XORG XAIX WAYLAND X11WAYLAND DISPLAYGFX GLES WEBGL INTERNET INTERNETPREFS BROWSER USERAGENT";
 
 static const char g_wb_apps[] =
     "MULTIVIEW CLOCK CALCULATOR FONTVIEWER EXCHANGE KEYSHOW "
@@ -1959,7 +1996,7 @@ static int run_disk_cmd(const char *path, const char *cmd, const char *args, int
             if (wb_desktop_is_running()) { wb_launch_named_app(aname, args); return 0; }
             int drc = dos_dispatch_builtin_cmd(aname, args);
             if (drc != -999 || strict_msg) {
-                if (drc == -999) { kcon_printf("%s requires Ai XBench 64 v0.7\n", cmd); return 10; }
+                if (drc == -999) { kcon_printf("%s requires AmI x64 v0.7\n", cmd); return 10; }
                 return drc;
             }
         }

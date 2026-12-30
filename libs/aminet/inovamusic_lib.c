@@ -630,5 +630,5 @@ static const ULONG g_inova_functable[] __attribute__((used, section(".text.romta
 };
 
 AMINET_LIB_ROMTAG_EX(inova, "inovamusic.library",
-                     "inovamusic 3.1 (28.12.2026) Ai-X Clean-Room\r\n",
+                     "inovamusic 3.1 (28.12.2026) AmI x64 Clean-Room\r\n",
                      3, sizeof(struct MusicBase))

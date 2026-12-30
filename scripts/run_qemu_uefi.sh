@@ -97,7 +97,7 @@ def main():
     print("\n================ PHASE A: USB BOOT -> WORKBENCH 3.2 + GLIBC + GCC ================")
     p = launch_qemu(USB_IMG, NVME_IMG, os.path.join(BUILD_DIR, "OVMF_VARS_USB.fd"))
     try:
-        log, ok = read_until(p, "Ai XBench 64 v0.7 active!", 120)
+        log, ok = read_until(p, "AmI x64 v0.7 active!", 120)
         if not ok:
             print("\nERROR: Did not see Workbench 3.2 startup message!")
             sys.exit(1)
@@ -204,7 +204,7 @@ def main():
     print("\n================ PHASE C: INDEPENDENT NVMe HDD REBOOT (NO USB!) ================")
     p2 = launch_qemu(None, NVME_IMG, os.path.join(BUILD_DIR, "OVMF_VARS_HDD.fd"), with_mon=False)
     try:
-        log2, ok2 = read_until(p2, "Ai XBench 64 v0.7 active!", 120)
+        log2, ok2 = read_until(p2, "AmI x64 v0.7 active!", 120)
         if not ok2:
             print("\nERROR: Independent NVMe HDD boot did not reach Workbench 3.2!")
             sys.exit(1)

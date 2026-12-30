@@ -1,6 +1,6 @@
 # Manual 07: System Tools, Utilities & DataTypes v47.4 Guide
 
-> **Ai XBench 64 v0.7 Documentation Suite** | **Manual 07 of 10** | **Coverage:** All `SYS:System/`, `SYS:Utilities/`, `SYS:Tools/` apps + **120** DataTypes.
+> **AmI x64 v0.7 Documentation Suite** | **Manual 07 of 10** | **Coverage:** All `SYS:System/`, `SYS:Utilities/`, `SYS:Tools/` apps + **120** DataTypes.
 
 ## 1. System & Diagnostic Tools (`SYS:System/` & `SYS:Tools/`)
 
@@ -12,14 +12,14 @@
 | **`NoFastMem` / `FastMemFirst`** | `SYS:System/` | Memory allocation priority GUIs & CLI commands reporting Exec & POSIX pools |
 | **`RexxMast`** | `SYS:System/` | ARexx server control GUI displaying live status & registered message ports |
 | **`Find`** | `SYS:System/` | Scrollable file/text finder (up to 64 hits) |
-| **`CLI` / `Shell`** | `SYS:System/` | Launches **Ai X Shell** console window |
+| **`CLI` / `Shell`** | `SYS:System/` | Launches **AmI x64 Shell** console window |
 
 ## 2. Disk, Partition & Archive Tools
 
 | Application | Drawer | Function |
 |---|---|---|
 | **`HDToolBox`** | `SYS:System/` | Partition & RDB manager for AHCI/NVMe/USB/SCSI disks |
-| **`HDInstall`** | `SYS:System/` | Persistent GUI installer to clone/install Ai XBench onto an internal hard drive |
+| **`HDInstall`** | `SYS:System/` | Persistent GUI installer to clone/install AmI x64 onto an internal hard drive |
 | **`HDBackup`** | `SYS:Tools/` | GUI archive backup/verify utility (`Tar cf` / `Tar tf`) |
 | **`DiskDoctor`** | `SYS:System/` | Volume consistency & `.info` icon header validator/repairer (GUI + CLI) |
 | **`DiskCopy`** | `SYS:System/` | Track-by-track volume/image copier |

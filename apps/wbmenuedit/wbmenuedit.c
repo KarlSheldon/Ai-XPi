@@ -334,7 +334,7 @@ static void st_populate_defaults(app_st_t *st) {
     st_add_ent(st, 3, 0, "Bluetooth Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_bluetooth");
     st_add_ent(st, 3, 0, "Joypad Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_joypad");
     st_add_ent(st, 3, 0, "x86Apps Control...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_x86apps");
-    st_add_ent(st, 3, 0, "AiXAsm 68060 IDE...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixasm");
+    st_add_ent(st, 3, 0, "AmI x64 Asm 68060 IDE...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixasm");
 
     /* 4: Internet */
     st_add_menu(st, "Internet");
@@ -363,7 +363,7 @@ static void st_populate_defaults(app_st_t *st) {
 
     /* 6: Help */
     st_add_menu(st, "Help");
-    st_add_ent(st, 6, 0, "AiXHelp Documentation Center...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixhelp");
+    st_add_ent(st, 6, 0, "AmI x64 Help Documentation Center...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixhelp");
     st_add_ent(st, 6, 0, "---", 0, WBM_KIND_SEP, 0, WBM_ACT_NONE, "");
     st_add_ent(st, 6, 0, "ROM & Shell Guide", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "help_rom");
     st_add_ent(st, 6, 0, "Desktop & Themes Guide", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "help_desktop");
@@ -371,7 +371,7 @@ static void st_populate_defaults(app_st_t *st) {
     st_add_ent(st, 6, 0, "Libraries & Handlers Ref", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "help_libs");
     st_add_ent(st, 6, 0, "---", 0, WBM_KIND_SEP, 0, WBM_ACT_NONE, "");
     st_add_ent(st, 6, 0, "AmigaPDF Viewer...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "amigapdf");
-    st_add_ent(st, 6, 0, "About Ai XBench 64 v0.7", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "about");
+    st_add_ent(st, 6, 0, "About AmI x64 v0.7", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "about");
 
     /* 7: Demos */
     st_add_menu(st, "Demos");
@@ -504,7 +504,7 @@ static int save_cfg_file(const app_st_t *st, const char *dir, const char *path) 
     if (dir && dir[0]) mkdir_p(dir);
     FILE *fp = fopen(path, "w");
     if (!fp) return -1;
-    fprintf(fp, "# Ai XBench 64 Workbench Menus\n");
+    fprintf(fp, "# AmI x64 Workbench Menus\n");
     for (int m = 0; m < st->menu_cnt; m++) {
         char mt[32];
         clean_field(mt, sizeof(mt), st->menus[m].title);

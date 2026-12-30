@@ -1,4 +1,4 @@
-/* Clean-room AiXAsm 1.0 — 68060 Assembly IDE, Assembler, Linker, Disassembler,
+/* Clean-room AmI x64 Asm 1.0 — 68060 Assembly IDE, Assembler, Linker, Disassembler,
  * Debugger, Profiler, Monitor, Hunk/Hex/ASCII Viewers, ARexx & Google Gemini AI.
  * Window Chrome: 960x640, window-attached menus + 10-tile icon toolbar.
  */
@@ -78,7 +78,7 @@ static size_t   g_view_sz = 0;
 static uint32_t g_view_base = 0x00010000U;
 static int      g_hex_row = 0;
 
-static char g_console_log[4096] = "AiXAsm 1.0 Ready — MC68060 Assembler/Linker/Debugger/Profiler/Monitor | ARexx: AIXASM\n";
+static char g_console_log[4096] = "AmI x64 Asm 1.0 Ready — MC68060 Assembler/Linker/Debugger/Profiler/Monitor | ARexx: AIXASM\n";
 static char g_disasm_text[16384] = "";
 static char g_hunk_text[8192] = "";
 static char g_hex_text[8192] = "";
@@ -197,7 +197,7 @@ static void ax_draw_text_block(int x, int y, int w, int h, const char *text, uin
 /* ==================== Core Actions ==================== */
 static void load_default_sample(void) {
     const char *smp =
-        "; AiXAsm 1.0 - MC68060 Assembly IDE (Ai XBench 64 v0.7)\n"
+        "; AmI x64 Asm 1.0 - MC68060 Assembly IDE (AmI x64 v0.7)\n"
         "        INCLUDE \"exec/exec_lib.i\"\n"
         "        INCLUDE \"dos/dos_lib.i\"\n"
         "        INCLUDE \"hardware/mc68060.i\"\n"
@@ -233,7 +233,7 @@ static void load_default_sample(void) {
         "        ENDP\n"
         "\n"
         "dos_name:  dc.b \"dos.library\",0\n"
-        "hello_msg: dc.b \"Hello from AiXAsm 1.0 MC68060!\",10,0\n"
+        "hello_msg: dc.b \"Hello from AmI x64 Asm 1.0 MC68060!\",10,0\n"
         "        even\n"
         "        END\n";
     strncpy(g_src, smp, sizeof(g_src) - 1);
@@ -897,7 +897,7 @@ int main(int argc, char **argv) {
         aixasm_mon_exec(&g_mon, "R", tmp, sizeof(tmp));
     }
 
-    int win = amiga_wb_win_open("AiXAsm 1.0 - 68060 Assembly IDE", AX_W, AX_H, AMIGA_WB_WIN_MENU);
+    int win = amiga_wb_win_open("AmI x64 Asm 1.0 - 68060 Assembly IDE", AX_W, AX_H, AMIGA_WB_WIN_MENU);
     if (win < 0) { aixasm_dbg_free(&g_dbg); return 1; }
 
     amiga_wb_menu_spec_t ms;
@@ -932,7 +932,7 @@ int main(int argc, char **argv) {
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Explain Code Block");
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Optimize for 68060");
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Gemini Settings...");
-    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "About AiXAsm 1.0");
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "About AmI x64 Asm 1.0");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
@@ -1016,7 +1016,7 @@ int main(int argc, char **argv) {
                 else if (mn == 5 && it == 1) { g_tab = TAB_GEMINI; start_gemini_async(AIXASM_AI_EXPLAIN); }
                 else if (mn == 5 && it == 2) { g_tab = TAB_GEMINI; start_gemini_async(AIXASM_AI_OPTIMIZE); }
                 else if (mn == 5 && it == 3) { g_modal = MOD_GEMINI_CFG; }
-                else if (mn == 6 && it == 0) strcpy(g_status, "AiXAsm 1.0 — Ai XBench 64 v0.7 68060 IDE (ASM/LINK/DBG/PROF/MON/AI)");
+                else if (mn == 6 && it == 0) strcpy(g_status, "AmI x64 Asm 1.0 — AmI x64 v0.7 68060 IDE (ASM/LINK/DBG/PROF/MON/AI)");
                 render_ui(win);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 if (g_modal == MOD_IMPORT_MEM) {

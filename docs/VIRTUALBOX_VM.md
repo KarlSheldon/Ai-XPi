@@ -1,6 +1,6 @@
 # Running AmigaOS68k Workbench 3.2 in VirtualBox
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 Pre-built **VirtualBox 6.1 / 7.0 / 7.1** images are available for Windows 11, macOS, and Linux — **zero VirtualBox Extension Pack required**.
 
@@ -31,12 +31,12 @@ Pre-built **VirtualBox 6.1 / 7.0 / 7.1** images are available for Windows 11, ma
 - **Seamless Zero-Capture Pointer (USB Tablet):** Enable **Settings → USB → USB 3.0 (xHCI)** (requires Extension Pack on VirtualBox 6.x; built in on VirtualBox 7.x) and set **System → Motherboard → Pointing Device** to **USB Tablet**. AmigaOS68k binds the HID Report Descriptor automatically (`UK_HID_MOUSE_ABS`) with no pointer capture needed.
 - **Sticky Menus:** **Right-click** anywhere to open the Workbench pull-down menu bar (click outside to dismiss).
 - **Amiga Shortcut Keys:** **Left Alt** or **Right Windows / Command** triggers menu shortcuts (e.g., `E` = Execute Command, `Q` = Quit to AmigaDOS CLI).
-- **Live Intel HDA Audio:** Play sound files with `MultiView SYS:Samples/chime.8svx` or `MultiView SYS:Samples/tone.wav` (click inside MultiView to replay), or run `Say Hello Amiga` from `Ai X Shell` for formant speech synthesis over Intel HDA DMA.
+- **Live Intel HDA Audio:** Play sound files with `MultiView SYS:Samples/chime.8svx` or `MultiView SYS:Samples/tone.wav` (click inside MultiView to replay), or run `Say Hello Amiga` from `AmI x64 Shell` for formant speech synthesis over Intel HDA DMA.
 
 ## Testing `HDPart`, `Format`, and `HDInstall` Inside VirtualBox
 1. Open the VM's **Settings → Storage → Controller: SATA**.
 2. Click **Add Hard Disk** → **Create** a second dynamic VDI (e.g., `1 GiB`).
-3. Boot AmigaOS68k Workbench 3.2 and run inside `Ai X Shell`:
+3. Boot AmigaOS68k Workbench 3.2 and run inside `AmI x64 Shell`:
    ```
    HDPart LIST
    HDInstall TARGET sdb AUTO
@@ -54,4 +54,9 @@ If the VM window opens and closes immediately, or shows a black screen:
 2. **Graphics controller:** Try switching **Settings → Display → Graphics Controller** from `VMSVGA` to `VBoxVGA` (or `VBoxSVGA`) with `64 MB` VRAM and **3D Acceleration** disabled.
 3. **Windows 11 Hyper-V / Memory Integrity (NEM):** If VirtualBox shows the green turtle icon in the status bar, Windows Hyper-V/Core Isolation is active and running VirtualBox through the slower NEM fallback. Keep **Nested Paging** enabled, or test with `1` vCPU.
 4. **Audio backend:** If host audio initialization crashes VirtualBoxVM, temporarily uncheck **Settings → Audio → Enable Audio** to isolate the issue.
+5. **VDI UUID mismatch after updating:** If VirtualBox reports `UUID {...} of the medium ... does not match the value {...} stored in the media registry (VirtualBox.xml)`, remove the old VM (**Remove → Keep files** or **File → Tools → Virtual Media Manager → Remove**, keeping the file on disk) and then re-add `AmigaOS68k-Workbench32.vbox`, or run:
+   ```bat
+   "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" closemedium disk "<path-to>\AmigaOS68k-Workbench32.vdi"
+   ```
+   (Add `VBoxManage` to your path or use the full path above; do not delete the `.vdi` file.)
 

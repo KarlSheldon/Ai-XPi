@@ -202,6 +202,26 @@ typedef struct aw_download_entry {
 #define AW_CSS_SET_GRID_COLS     (1ULL << 41)
 #define AW_CSS_SET_WHITE_SPACE   (1ULL << 42)
 #define AW_CSS_SET_TEXT_XFORM    (1ULL << 43)
+#define AW_CSS_SET_GRADIENT      (1ULL << 44)
+#define AW_CSS_SET_BOX_SHADOW    (1ULL << 45)
+#define AW_CSS_SET_TEXT_SHADOW   (1ULL << 46)
+#define AW_CSS_SET_BORDER_STYLE  (1ULL << 47)
+#define AW_CSS_SET_POSITION      (1ULL << 48)
+#define AW_CSS_SET_POS_TOP       (1ULL << 49)
+#define AW_CSS_SET_POS_RIGHT     (1ULL << 50)
+#define AW_CSS_SET_POS_BOTTOM    (1ULL << 51)
+#define AW_CSS_SET_POS_LEFT      (1ULL << 52)
+#define AW_CSS_SET_ZINDEX        (1ULL << 53)
+#define AW_CSS_SET_OVERFLOW      (1ULL << 54)
+#define AW_CSS_SET_BOX_SIZING    (1ULL << 55)
+#define AW_CSS_SET_FLEX_BASIS    (1ULL << 56)
+#define AW_CSS_SET_ALIGN_SELF    (1ULL << 57)
+#define AW_CSS_SET_LETTER_SP     (1ULL << 58)
+#define AW_CSS_SET_TEXT_INDENT   (1ULL << 59)
+#define AW_CSS_SET_GRID_SPAN     (1ULL << 60)
+#define AW_CSS_SET_ROW_GAP       (1ULL << 61)
+#define AW_CSS_SET_BDR_CURRENT   (1ULL << 62)
+#define AW_CSS_SET_MIN_HEIGHT    (1ULL << 63)
 
 /* Font flags shared between CSS style and layout boxes */
 #define AW_FONT_BOLD         (1U << 0)
@@ -214,6 +234,9 @@ typedef struct aw_download_entry {
 #define AW_FONT_NOWRAP       (1U << 7)
 #define AW_FONT_PRE          (1U << 8)
 #define AW_FONT_UPPERCASE    (1U << 9)
+#define AW_FONT_LOWERCASE    (1U << 10)
+#define AW_FONT_CAPITALIZE   (1U << 11)
+#define AW_FONT_OVERLINE     (1U << 12)
 
 /* CSS display values */
 #define AW_DISP_AUTO         0
@@ -229,6 +252,35 @@ typedef struct aw_download_entry {
 #define AW_DISP_LIST_ITEM    10
 #define AW_DISP_NONE         11
 
+/* CSS list-style-type values */
+#define AW_LIST_DISC         0
+#define AW_LIST_NONE         1
+#define AW_LIST_CIRCLE       2
+#define AW_LIST_SQUARE       3
+#define AW_LIST_DECIMAL      4
+#define AW_LIST_LOWER_ALPHA  5
+#define AW_LIST_UPPER_ALPHA  6
+
+/* CSS border-style values */
+#define AW_BSTYLE_SOLID      0
+#define AW_BSTYLE_DASHED     1
+#define AW_BSTYLE_DOTTED     2
+#define AW_BSTYLE_DOUBLE     3
+#define AW_BSTYLE_NONE       4
+
+/* CSS position values */
+#define AW_POS_STATIC        0
+#define AW_POS_RELATIVE      1
+#define AW_POS_ABSOLUTE      2
+#define AW_POS_FIXED         3
+
+/* CSS gradient direction */
+#define AW_GRAD_TO_BOTTOM    0
+#define AW_GRAD_TO_RIGHT     1
+#define AW_GRAD_TO_TOP       2
+#define AW_GRAD_TO_LEFT      3
+#define AW_GRAD_TO_BR        4
+
 /* Margin auto mask */
 #define AW_MAR_AUTO_LEFT     (1U << 0)
 #define AW_MAR_AUTO_RIGHT    (1U << 1)
@@ -242,12 +294,13 @@ typedef struct aw_download_entry {
 #define AW_CLEAR_RIGHT       2
 #define AW_CLEAR_BOTH        3
 
-/* Flex justify-content / align-items */
+/* Flex justify-content / align-items / align-self */
 #define AW_JUSTIFY_START     0
 #define AW_JUSTIFY_CENTER    1
 #define AW_JUSTIFY_END       2
 #define AW_JUSTIFY_BETWEEN   3
 #define AW_JUSTIFY_AROUND    4
+#define AW_JUSTIFY_EVENLY    5
 #define AW_ALIGN_STRETCH     0
 #define AW_ALIGN_START       1
 #define AW_ALIGN_CENTER      2
@@ -258,14 +311,39 @@ typedef struct aw_download_entry {
 #define AW_PSEUDO_ROOT        1
 #define AW_PSEUDO_FIRST_CHILD 2
 #define AW_PSEUDO_LAST_CHILD  3
+#define AW_PSEUDO_ONLY_CHILD  4
+#define AW_PSEUDO_EMPTY       5
+#define AW_PSEUDO_NTH_CHILD   6
+#define AW_PSEUDO_NTH_LAST    7
+#define AW_PSEUDO_NOT_TAG     8
+#define AW_PSEUDO_NOT_CLS     9
+#define AW_PSEUDO_NOT_ID      10
+
+/* Selector attribute operators */
+#define AW_ATTROP_EXISTS      0
+#define AW_ATTROP_EQ          1
+#define AW_ATTROP_WORD        2
+#define AW_ATTROP_PREFIX      3
+#define AW_ATTROP_SUFFIX      4
+#define AW_ATTROP_SUBSTR      5
+#define AW_ATTROP_DASH        6
 
 /* Selector combinators */
 #define AW_COMB_DESCENDANT   0
 #define AW_COMB_CHILD        1
+#define AW_COMB_ADJ_SIBLING  2
+#define AW_COMB_GEN_SIBLING  3
+
+/* Boolean DOM attrs for [disabled], [checked], etc. */
+#define AW_ATTR_DISABLED     (1U << 0)
+#define AW_ATTR_CHECKED      (1U << 1)
+#define AW_ATTR_SELECTED     (1U << 2)
+#define AW_ATTR_READONLY     (1U << 3)
+#define AW_ATTR_REQUIRED     (1U << 4)
 
 #define AW_CSS_BUCKETS       64
-#define AW_CSS_MAX_VARS      96
-#define AW_SEL_MAX_PARTS     4
+#define AW_CSS_MAX_VARS      192
+#define AW_SEL_MAX_PARTS     6
 
 /* Legacy convenience flag compatibility (mapped to expanded fields) */
 #define AW_CSS_HAS_BG       AW_CSS_SET_BG
@@ -273,33 +351,59 @@ typedef struct aw_download_entry {
 
 typedef struct aw_css_style {
     uint64_t set_mask;
+    uint64_t important_mask;
     uint32_t bg;
+    uint32_t bg2;            /* gradient end stop */
     uint32_t fg;
     uint32_t border_color;
+    uint32_t shadow_color;
+    uint32_t text_shadow_color;
     uint16_t font_px;
     uint16_t line_height_px;
     uint16_t font_flags;
-    uint8_t  align; /* 0=left, 1=center, 2=right */
+    uint8_t  align;          /* 0=left, 1=center, 2=right */
     uint8_t  display;
     int16_t  pad_top, pad_right, pad_bottom, pad_left;
     int16_t  mar_top, mar_right, mar_bottom, mar_left;
     uint8_t  mar_auto_mask;
     uint8_t  border_top, border_right, border_bottom, border_left;
     uint8_t  border_radius;
+    uint8_t  border_style;   /* AW_BSTYLE_* */
     uint8_t  visibility_hidden;
     uint8_t  float_mode;
     uint8_t  clear_mode;
     uint8_t  list_style_none;
-    uint8_t  opacity; /* 0..255, default 255 */
-    int16_t  width_px, max_width_px, min_width_px, height_px;
+    uint8_t  list_style_type;/* AW_LIST_* */
+    uint8_t  opacity;        /* 0..255, default 255 */
+    uint8_t  grad_dir;       /* AW_GRAD_* */
+    uint8_t  position;       /* AW_POS_* */
+    uint8_t  overflow_hidden;
+    uint8_t  box_sizing;     /* 0=content-box, 1=border-box */
+    int8_t   shadow_x, shadow_y;
+    uint8_t  shadow_blur;
+    int8_t   text_shadow_x, text_shadow_y;
+    int8_t   letter_spacing;
+    int16_t  text_indent;
+    int16_t  pos_top, pos_right, pos_bottom, pos_left;
+    int16_t  z_index;
+    int16_t  width_px, max_width_px, min_width_px, height_px, min_height_px;
     uint8_t  width_pct, max_width_pct; /* 0=unset, 1..100 */
-    uint8_t  flex_dir;   /* 0=row, 1=column */
-    uint8_t  flex_wrap;  /* 0=nowrap, 1=wrap */
-    uint8_t  justify;    /* AW_JUSTIFY_* */
-    uint8_t  align_items;/* AW_ALIGN_* */
+    uint8_t  flex_dir;       /* 0=row, 1=column */
+    uint8_t  flex_wrap;      /* 0=nowrap, 1=wrap */
+    uint8_t  justify;        /* AW_JUSTIFY_* */
+    uint8_t  align_items;    /* AW_ALIGN_* */
+    uint8_t  align_self;     /* 0=auto, 1=start, 2=center, 3=end, 4=stretch */
     uint8_t  flex_grow;
+    int16_t  flex_basis_px;
+    uint8_t  flex_basis_pct;
     uint8_t  grid_cols;
+    uint8_t  grid_auto_fit;
+    uint8_t  grid_col_span;
+    uint8_t  grid_fr[8];     /* fractional weights for up to 8 tracks */
+    uint16_t grid_min_px;    /* minmax(min, 1fr) track minimum width */
     int16_t  gap_px;
+    int16_t  row_gap_px;
+    uint8_t  rad_pct;        /* 1 when border-radius >= 50% (pill/circle) */
 } aw_css_style_t;
 
 typedef struct aw_sel_part {
@@ -309,16 +413,21 @@ typedef struct aw_sel_part {
     const char *cls2;      /* doc_arena, nullable */
     const char *attr_name; /* doc_arena, nullable */
     const char *attr_val;  /* doc_arena, nullable */
+    const char *not_val;   /* doc_arena, nullable (for :not(...)) */
     uint8_t     pseudo;    /* AW_PSEUDO_* */
+    uint8_t     attr_op;   /* AW_ATTROP_* */
+    uint8_t     attr_ci;   /* 1 for [attr=val i] */
     uint8_t     universal;
     uint8_t     combinator;/* combinator to the RIGHT (next) part: AW_COMB_* */
+    int8_t      nth_a;     /* An+B for :nth-child / :nth-last-child */
+    int8_t      nth_b;
     uint8_t     pad;
     uint32_t    tag_hash;
     uint32_t    id_hash;
     uint32_t    cls1_hash;
 } aw_sel_part_t;
 
-/* CSS rule with compound/descendant/child selector and hash-bucket link */
+/* CSS rule with compound/descendant/child/sibling selector and hash-bucket link */
 typedef struct aw_css_rule {
     aw_sel_part_t  parts[AW_SEL_MAX_PARTS];
     uint8_t        part_count;
@@ -342,7 +451,8 @@ typedef struct aw_dom_node {
     int16_t  next_sibling;
     uint8_t  is_text;
     uint8_t  colspan;
-    uint16_t pad;
+    uint8_t  bool_attrs;   /* AW_ATTR_* bitmask */
+    uint8_t  pad;
     uint32_t text_len;
     uint32_t tag_hash;
     uint32_t id_hash;
@@ -364,6 +474,10 @@ typedef struct aw_dom_node {
     const char *value_attr;  /* doc_arena, nullable */
     const char *action_attr; /* doc_arena, nullable */
     const char *placeholder; /* doc_arena, nullable */
+    const char *role_attr;   /* doc_arena, nullable */
+    const char *title_attr;  /* doc_arena, nullable */
+    const char *dir_attr;    /* doc_arena, nullable */
+    const char *lang_attr;   /* doc_arena, nullable */
     const char *text;        /* doc_arena, nullable */
     aw_css_style_t comp;
 } aw_dom_node_t;
@@ -397,33 +511,94 @@ typedef struct aw_form_field {
 #define AW_BOX_UNDERLINE    (1U << 12)
 #define AW_BOX_NO_UNDERLINE (1U << 13)
 #define AW_BOX_HR           (1U << 14)
+#define AW_BOX_HAS_GRADIENT (1U << 15)
+#define AW_BOX_IS_MEDIA     (1U << 16)
+
+#define AW_MAX_ANIM_FRAMES  24
+#define AW_MAX_MEDIA         8
+
+#define AW_MEDIA_AUDIO       1
+#define AW_MEDIA_VIDEO       2
+
+typedef struct aw_anim_frame {
+    uint32_t *argb;
+    uint16_t  delay_ms;
+    uint16_t  w, h;
+} aw_anim_frame_t;
+
+typedef struct aw_media_slot {
+    bool      used;
+    uint8_t   kind;       /* AW_MEDIA_AUDIO or AW_MEDIA_VIDEO */
+    bool      playing;
+    bool      muted;
+    bool      autoplay;
+    bool      loop;
+    char      src[AW_MAX_URL];
+    char      title[96];
+    char      artist[64];
+    char      vcodec[24];
+    char      acodec[24];
+    char      dt_name[24];
+    int       orig_w, orig_h;
+    int       fps;
+    uint32_t  duration_ms;
+    uint32_t  pos_ms;
+    uint32_t  last_tick_ms;
+    /* Decoded video frames (ARGB32) */
+    int              frame_count;
+    int              frame_cur;
+    aw_anim_frame_t *frames;
+    /* Decoded 16-bit signed interleaved PCM */
+    int16_t  *pcm16;
+    uint32_t  pcm16_frames;
+    uint32_t  pcm_rate;
+    uint8_t   pcm_ch;
+    /* Cached poster image index in img_cache (-1 if none) */
+    int       poster_idx;
+} aw_media_slot_t;
 
 typedef struct aw_layout_box {
     int32_t  x, y, w, h;
+    int32_t  clip_x0, clip_y0, clip_x1, clip_y1; /* active when clip_y1 > clip_y0 */
     int16_t  node_idx;
-    int16_t  img_idx; /* index into app->img_cache[] OR form field idx */
-    uint16_t flags;
+    int16_t  img_idx; /* index into app->img_cache[] OR form field idx OR tab->media[] */
+    uint32_t flags;
     uint16_t font_flags;
+    uint16_t flags_pad;
     uint8_t  border_w;
     uint8_t  border_top, border_right, border_bottom, border_left;
     uint8_t  border_radius;
+    uint8_t  border_style; /* AW_BSTYLE_* */
+    uint8_t  grad_dir;     /* AW_GRAD_* */
     uint8_t  font_size;
     uint8_t  opacity;
+    int8_t   shadow_x, shadow_y;
+    uint8_t  shadow_blur;
+    int8_t   letter_spacing;
+    int8_t   text_shadow_x, text_shadow_y;
+    uint8_t  z_order;
     uint32_t bg;
+    uint32_t bg2;
     uint32_t border_color;
+    uint32_t shadow_color;
+    uint32_t text_shadow_color;
     uint32_t fg;
     const char *text; /* layout_arena, nullable */
     const char *href; /* layout_arena, nullable */
 } aw_layout_box_t;
 
-/* Shared LRU image cache entry on aw_app_t */
+/* Shared LRU image cache entry on aw_app_t (supports animated GIF/WebP frames) */
 typedef struct aw_img_entry {
-    char     *key;
-    uint32_t *argb;
-    int       w, h;
-    size_t    bytes;
-    uint32_t  last_tick;
-    bool      opaque;
+    char            *key;
+    uint32_t        *argb;
+    int              w, h;
+    size_t           bytes;
+    uint32_t         last_tick;
+    bool             opaque;
+    int              anim_count;
+    int              anim_cur;
+    uint32_t         anim_next_ms;
+    aw_anim_frame_t *anim_frames;
 } aw_img_entry_t;
 
 /* Shared bounded LRU HTTP response cache entry on aw_app_t */
@@ -463,6 +638,8 @@ typedef struct aw_tab {
     int      focused_field;
     int      form_count;
     aw_form_field_t *forms;
+    int              media_count;
+    aw_media_slot_t  media[AW_MAX_MEDIA];
 
     aw_arena_t doc_arena;
     aw_arena_t layout_arena;
@@ -598,6 +775,26 @@ typedef struct aw_app {
     char ready_marker[96];
     int  hold_ms;
 
+    /* Live async-feel loading progress & cooperative multitasking state */
+    bool     load_active;
+    bool     load_in_layout;
+    bool     load_cancel;
+    int      load_pct;
+    uint32_t load_phase;
+    uint32_t load_last_paint_ms;
+    unsigned long load_dl_now;
+    unsigned long load_dl_total;
+    char     load_stage[64];
+    char     pending_url[AW_MAX_URL];
+
+    /* Internet Prefs & User-Agent spoofing (ENVARC:Sys/internet.ini) */
+    int      ua_profile;          /* 0=AmigaWeb, 1=Chrome, 2=Firefox, 3=Edge */
+    int      net_connect_timeout; /* seconds (default 15) */
+    int      net_xfer_timeout;    /* seconds (default 45) */
+    char     net_proxy[160];
+    char     net_dns[64];
+    char     home_url[AW_MAX_URL];
+
     aw_console_entry_t  console[AW_MAX_CONSOLE];
     int                 console_count;
     aw_netlog_entry_t   netlog[AW_MAX_NETLOG];
@@ -633,6 +830,11 @@ void        aw_find_update(aw_app_t *app, bool jump_first);
 void        aw_find_step(aw_app_t *app, int delta);
 int         aw_save_current_page(aw_app_t *app, char *out_path, size_t cap, size_t *out_bytes);
 int         aw_print_current_page(aw_app_t *app);
+int         aw_ui_pump_load(aw_app_t *app, int pct, unsigned long dl_now,
+                            unsigned long dl_total, const char *stage);
+void        aw_render_status_bar(aw_app_t *app, uint32_t render_ms);
+const char *aw_user_agent_str(const aw_app_t *app);
+const char *aw_ua_profile_name(int ua_profile);
 
 /* Network & Bounded HTTP Cache (aw_net.c) */
 int  aw_net_init(void);

@@ -1,6 +1,6 @@
-; ** Clean-room Ai XBench 64 v0.7 / AmigaOS 3.1/3.2 compatible include
+; ** Clean-room AmI x64 v0.7 / AmigaOS 3.1/3.2 compatible include
 ; ** File: aix/rtg.i
-; ** For AiXAsm 1.0 (MC68000-MC68060 + FPU + MMU)
+; ** For AmI x64 Asm 1.0 (MC68000-MC68060 + FPU + MMU)
 
 RTG_FMT_ARGB32  EQU     10
 RTG_FMT_RGB16   EQU     5

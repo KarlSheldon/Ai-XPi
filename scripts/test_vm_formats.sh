@@ -51,7 +51,7 @@ def run_boot_check(label, drive_args, must_contain=(), cmds=()):
     vars_path = os.path.join(BUILD_DIR, f"OVMF_VARS_FMT_{label.split()[0]}.fd")
     p = launch(drive_args, vars_path)
     try:
-        log, ok = read_until(p, "Ai XBench 64 v0.7 active!", 120)
+        log, ok = read_until(p, "AmI x64 v0.7 active!", 120)
         if not ok:
             print(f"FAIL [{label}]: Workbench 3.2 did not boot")
             return False

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
 Clean-room zero-dependency Markdown -> ISO 32000-1 PDF 1.4 typesetting engine
-for Ai XBench 64 v0.7 / Ai X Rom v.07 / Ai X Shell documentation.
+for AmI x64 v0.7 / AmI x64 Rom v.07 / AmI x64 Shell documentation.
 
 Generates all 10 manuals in docs/pdf/ plus docs/pdf/catalog.txt (consumed by
-AiXHelp 1.0). Uses standard PDF Base-14 Type1 fonts, /FlateDecode streams,
+AmI x64 Help 1.0). Uses standard PDF Base-14 Type1 fonts, /FlateDecode streams,
 clickable TOC /Link annotations, and hierarchical /Outlines bookmarks.
 """
 import argparse
@@ -23,12 +23,12 @@ MANUALS = [
     ("01_ROM_AND_SHELL_GUIDE.md",
      "01_AiX_ROM_and_Shell_Guide.pdf",
      "rom-shell", "Core OS",
-     "Ai X Rom v.07 & Ai X Shell User Guide",
+     "AmI x64 Rom v.07 & AmI x64 Shell User Guide",
      "UEFI boot, MC68060/FPU/MMU/JIT, SetCPU, >4 GiB High-Mem, RAD:, Dual-ABI, 107 AmigaDOS commands & ARexx 1.15"),
     ("02_DESKTOP_AND_THEMES_GUIDE.md",
      "02_AiXBench_Desktop_and_Themes_Guide.pdf",
      "desktop-themes", "Core OS",
-     "Ai XBench 64 v0.7 Desktop, Themes & Preferences Guide",
+     "AmI x64 v0.7 Desktop, Themes & Preferences Guide",
      "Desktop navigation, 13-Theme Live Engine, AmiDock, 16 Commodities, 29 Prefs editors & toolbars"),
     ("03_GNU_COMPILERS_AND_NDK_GUIDE.md",
      "03_GNU_Compilers_and_NDK_Guide.pdf",
@@ -43,13 +43,13 @@ MANUALS = [
     ("05_AIXDEV_IDE_AND_CONVERTER_GUIDE.md",
      "05_AiXDev_IDE_and_Converter_Guide.pdf",
      "aixdev-conv", "Development",
-     "AiXDev 1.0 IDE & Legacy Amiga Converter Guide",
+     "AmI x64 Dev 1.0 IDE & Legacy Amiga Converter Guide",
      "Unified GNU+Pascal IDE, 10-language highlighting, amigaconv (7 legacy toolchains) & AminetSearch pipeline"),
     ("06_INTERNET_WEB_AND_AMIGAWORK_GUIDE.md",
      "06_Internet_Web_and_AmigaWork_Guide.pdf",
      "internet-apps", "Apps & Web",
-     "Internet, Web, AmigaWork, AmigaPDF 2.0 & AiXHelp Guide",
-     "AmigaWeb 2.0, AminetSearch, AmiWork, FTP/Telnet/IRC, AmiJS, AmigaPDF 2.0, AiXHelp 1.0 & GDRIVE:"),
+     "Internet, Web, AmigaWork, AmigaPDF 2.0 & AmI x64 Help Guide",
+     "AmigaWeb 2.0, AminetSearch, AmiWork, FTP/Telnet/IRC, AmiJS, AmigaPDF 2.0, AmI x64 Help 1.0 & GDRIVE:"),
     ("07_TOOLS_UTILITIES_AND_MEDIA_GUIDE.md",
      "07_System_Tools_Utilities_and_Media_Guide.pdf",
      "tools-media", "Apps & Media",
@@ -492,10 +492,10 @@ class PDFBuilder:
             self.cur_cmds = self.pages[pi]
             if pi > 0:
                 self.text(MARGIN_L, PAGE_H - 30, self.title, font="/F2", size=7.8, rgb=(0.40, 0.45, 0.52))
-                self.text(PAGE_W - MARGIN_R - 110, PAGE_H - 30, "Ai XBench 64 v0.7 Docs", font="/F1", size=7.5, rgb=(0.45, 0.50, 0.58))
+                self.text(PAGE_W - MARGIN_R - 110, PAGE_H - 30, "AmI x64 v0.7 Docs", font="/F1", size=7.5, rgb=(0.45, 0.50, 0.58))
                 self.rect(MARGIN_L, PAGE_H - 35, CONTENT_W, 0.5, fill_rgb=(0.80, 0.84, 0.88))
             self.rect(MARGIN_L, 34, CONTENT_W, 0.5, fill_rgb=(0.80, 0.84, 0.88))
-            self.text(MARGIN_L, 22, "Ai X Rom v.07 / Ai XBench 64 v0.7  |  AmigaOS 3.1/3.2 Compatible", font="/F1", size=7.4, rgb=(0.42, 0.46, 0.54))
+            self.text(MARGIN_L, 22, "AmI x64 Rom v.07 / AmI x64 v0.7  |  AmigaOS 3.1/3.2 Compatible", font="/F1", size=7.4, rgb=(0.42, 0.46, 0.54))
             pg_lbl = f"Page {pi + 1} of {total_pages}"
             self.text(PAGE_W - MARGIN_R - 62, 22, pg_lbl, font="/F2", size=7.6, rgb=(0.25, 0.30, 0.40))
             self.cur_cmds = old_cur
@@ -509,9 +509,9 @@ class PDFBuilder:
         catalog_id = add_obj(b"")   # 1
         pages_id = add_obj(b"")     # 2
         info_id = add_obj(
-            f"<< /Title ({pdf_esc(self.title)}) /Author (Ai XBench 64 Documentation Team) "
+            f"<< /Title ({pdf_esc(self.title)}) /Author (AmI x64 Documentation Team) "
             f"/Subject ({pdf_esc(self.summary)}) /Creator (build_docs_pdf.py) "
-            f"/Producer (Ai XBench 64 PDF 1.4 Generator) >>".encode("latin-1")
+            f"/Producer (AmI x64 PDF 1.4 Generator) >>".encode("latin-1")
         )
         font_ids = {
             "/F1": add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
@@ -615,7 +615,7 @@ def main():
 
     os.makedirs(OUT_DIR, exist_ok=True)
     catalog_lines = []
-    print("=== Building 10 Ai XBench 64 v0.7 PDF Manuals ===")
+    print("=== Building 10 AmI x64 v0.7 PDF Manuals ===")
     for idx, (src_md, out_pdf, slug, cat, title, summary) in enumerate(MANUALS, start=1):
         out_path, npages, nbytes, nout = build_one(idx, src_md, out_pdf, slug, cat, title, summary)
         catalog_lines.append(f"{out_pdf}|{slug}|{cat}|{title}|{npages}|{summary}")

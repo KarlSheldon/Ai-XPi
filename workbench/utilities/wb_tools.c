@@ -235,7 +235,7 @@ static void fontviewer_draw(struct Window *w, struct RastPort *rp) {
         }
         if (fs->bold_tf) {
             SetFont(rp, fs->bold_tf);
-            gfx_draw_text_argb(rp, 18, y + 12, "DejaVuSerif Bold: Ai X Rom v.07 / PFS3 / glibc 2.39", -1, 0xFF111111U, 0, FALSE);
+            gfx_draw_text_argb(rp, 18, y + 12, "DejaVuSerif Bold: AmI x64 Rom v.07 / PFS3 / glibc 2.39", -1, 0xFF111111U, 0, FALSE);
         }
         return;
     }
@@ -1911,7 +1911,7 @@ static void dimg_ev(struct Window *w, struct IntuiMessage *m) {
             wb_snprintf(cmd, sizeof(cmd), "MountImage %s", img);
             int rc = dos_run_command_line(cmd);
             wb_snprintf(st->status, sizeof(st->status), rc == 0 ? "Mounted: %s" : "MountImage failed (rc=%d)", img, rc);
-            wb_strcpy(st->detail, rc == 0 ? "Check Ai XBench 64 v0.7 desktop or Ai X Shell 'Info' for volume." : "Verify image path exists.");
+            wb_strcpy(st->detail, rc == 0 ? "Check AmI x64 v0.7 desktop or AmI x64 Shell 'Info' for volume." : "Verify image path exists.");
             wb_desktop_refresh_volumes();
             intuition_redraw_window(w);
         } else if (g->GadgetID == 2) {
@@ -1924,7 +1924,7 @@ static void dimg_ev(struct Window *w, struct IntuiMessage *m) {
         } else if (g->GadgetID == 3) {
             int rc = dos_run_command_line("DAControl INFO");
             wb_snprintf(st->status, sizeof(st->status), "DAControl INFO completed (rc=%d)", rc);
-            wb_strcpy(st->detail, "Active virtual units printed to Ai X Shell.");
+            wb_strcpy(st->detail, "Active virtual units printed to AmI x64 Shell.");
             intuition_redraw_window(w);
         } else if (g->GadgetID == 4) dimg_close(w);
     }

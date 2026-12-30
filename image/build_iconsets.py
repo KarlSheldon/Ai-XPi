@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Clean-room 9-style Amiga / Retro OS Icon Set Generator for Ai XBench 64 v0.7.
+Clean-room 9-style Amiga / Retro OS Icon Set Generator for AmI x64 v0.7.
 
 Generates 9 complete, original icon sets (each with 16 canonical dual-state
 Normal + Selected 40x36 ARGB FORM ICON .info files + manifest.txt) into:
@@ -845,7 +845,7 @@ def build_all_iconsets(iconsets_root):
             f.write(f"NAME={name}\n")
             f.write(f"SLUG={slug}\n")
             f.write(f"DESC={desc}\n")
-            f.write("AUTHOR=Ai XBench 64 Clean-Room Procedural Suite\n")
+            f.write("AUTHOR=AmI x64 Clean-Room Procedural Suite\n")
             f.write("LICENSE=Clean-Room / Free Redistribution\n")
             f.write(f"COUNT={len(ROLES)}\n")
     return len(ICONSETS), total_files

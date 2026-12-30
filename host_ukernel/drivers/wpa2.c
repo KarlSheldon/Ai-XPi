@@ -1458,7 +1458,7 @@ bool wpa2_selftest(void) {
 
     /* 8. AES-128-CCMP encrypt/decrypt + tamper reject */
     static const uint8_t nonce[13] = { 0,1,2,3,4,5,6,7,8,9,10,11,12 };
-    static const uint8_t aad[22]   = "AiXBench-80211i-Header";
+    static const uint8_t aad[22]   = "AmI x64-80211i-Header";
     static const uint8_t msg[]     = "Hello WPA2-CCMP secure frame!";
     uint8_t ct[80], pt[80], mic[8];
     if (wpa2_ccmp_encrypt(aes_k, nonce, aad, 22, msg, sizeof(msg), ct, mic) != 0) return false;

@@ -85,6 +85,7 @@ void wb_app_cliphistory(void);
 void wb_app_toolsmenu(void);
 void wb_app_titleclock_prefs(void);
 void wb_app_mouseaccel_prefs(void);
+void wb_app_mailtohandler(void);
 
 /* Prefs (SYS:Prefs/) */
 struct wb_prefs_state;
@@ -101,6 +102,8 @@ void wb_app_prefs_shares(void);
 void wb_app_prefs_devicesetup(void);
 void wb_app_prefs_x86apps(void);
 void wb_app_prefs_mesa3d(void);
+void wb_app_prefs_x11wayland(void);
+void wb_app_prefs_internet(void);
 void wb_app_mesa3ddemo(const char *arg);
 void wb_app_taskmanager(void);
 void wb_app_prefs_palette(void);
@@ -159,6 +162,17 @@ void wb_app_pascalsprites(const char *arg);
 void wb_app_memacs(const char *arg);
 void wb_app_wbmenuprefs(const char *arg);
 void wb_app_github(const char *arg);
+void wb_app_aixopus(const char *arg);
+void wb_app_aerion(const char *arg);
+void wb_app_clipmanager(const char *arg);
+void wb_app_clipprefs(const char *arg);
+void wb_clip_inject_text(const char *txt);
+void wb_app_aiwriter(const char *arg);
+void wb_app_amigabasic(const char *arg);
+void wb_app_aisheet(const char *arg);
+void wb_app_aipage(const char *arg);
+void wb_app_abasic(const char *arg);
+void wb_app_amigimp(const char *arg);
 
 /* Dynamic Workbench Menu Engine (ENV:Sys/wbmenus.cfg & ENVARC:Sys/wbmenus.cfg) */
 int  wb_desktop_reload_menus(void);
@@ -314,9 +328,9 @@ typedef struct wb_prefs_state {
     UBYTE prn_port;            /* 0=Parallel, 1=Serial, 2=USB, 3=WiFi */
     UWORD prn_unit_num;        /* 0 */
     char  prn_device_name[32]; /* "parallel.device" */
-    /* Ai XBench 13-Theme Engine (THME) */
+    /* AmI x64 13-Theme Engine (THME) */
     int   theme_id;            /* THEME_WB13 (0) .. THEME_GEM (12), default THEME_WB31 (2) */
-    /* Ai XBench Icon Sets Selector (ICST) */
+    /* AmI x64 Icon Sets Selector (ICST) */
     int   iconset_id;          /* ICONSET_OS13 (0) .. custom, default ICONSET_OS32 (3) */
     char  iconset_slug[32];    /* "os32" etc. */
     BOOL  iconset_override;    /* TRUE = skin all .info icons, FALSE = deficons only */

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Live QEMU verification for:
-  - Branding: Ai XBench 64 v0.7, Ai X Shell, Ai X Rom v.07
+  - Branding: AmI x64 v0.7, AmI x64 Shell, AmI x64 Rom v.07
   - Compatibility versions preserved: Kickstart 40.68 / Workbench 40.42
   - Wave 1: wb_lvo_test, amiga32_lvo_test, aminet_libs_test, CLASSES:, async timer
   - Wave 2: classact.library v41.2, ClassAct/ReAction demo app launch
@@ -35,15 +35,15 @@ def main():
             print("FAIL: boot failed")
             return 1
 
-        if "Ai XBench 64 v0.7 active!" not in boot_out:
-            failures.append("missing WB banner 'Ai XBench 64 v0.7 active!'")
+        if "AmI x64 v0.7 active!" not in boot_out:
+            failures.append("missing WB banner 'AmI x64 v0.7 active!'")
 
-        # Initial desktop screenshot showing Ai XBench 64 v0.7 titlebar & Ai X Shell window
+        # Initial desktop screenshot showing AmI x64 v0.7 titlebar & AmI x64 Shell window
         time.sleep(1.0)
         q.screenshot(args.png_dir, "aixbench_desktop_branding")
 
         checks = [
-            ("Version", ["Kickstart version 40.68", "Workbench version 40.42", "Ai X Rom v.07", "Ai XBench 64 v0.7"], 20),
+            ("Version", ["Kickstart version 40.68", "Workbench version 40.42", "AmI x64 Rom v.07", "AmI x64 v0.7"], 20),
             ("GetEnv Workbench", ["40.42"], 15),
             ("GetEnv Kickstart", ["40.68"], 15),
             ("List LIBS:classact.library", ["classact.library"], 15),

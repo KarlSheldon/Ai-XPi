@@ -1,4 +1,4 @@
-/* Clean-room xadmaster.h for Ai XBench 64 v0.7 (xadmaster.library v13.1) */
+/* Clean-room xadmaster.h for AmI x64 v0.7 (xadmaster.library v13.1) */
 #ifndef LIBRARIES_XADMASTER_H
 #define LIBRARIES_XADMASTER_H
 #include <exec/types.h>

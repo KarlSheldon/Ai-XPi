@@ -526,56 +526,418 @@ static JSValue js_downloads_dir(JSContext *ctx, JSValueConst this_val, int argc,
     return JS_NewString(ctx, sc->app->downloads_dir_amiga);
 }
 
+#define AW_WASM_MAX_MODS   8
+#define AW_WASM_MAX_EXPS  48
+#define AW_WASM_MAX_IMPS  24
+
+typedef struct aw_wasm_export {
+    char        name[64];
+    uint8_t     kind; /* 0=func, 1=table, 2=memory, 3=global */
+    IM3Function fn;
+} aw_wasm_export_t;
+
+typedef struct aw_wasm_import {
+    char    mod[48];
+    char    name[48];
+    uint8_t kind;
+} aw_wasm_import_t;
+
+typedef struct aw_wasm_slot {
+    bool             used;
+    uint8_t         *bytes;
+    uint32_t         blen;
+    IM3Environment   env;
+    IM3Runtime       rt;
+    IM3Module        mod;
+    aw_wasm_export_t exps[AW_WASM_MAX_EXPS];
+    int              exp_count;
+    aw_wasm_import_t imps[AW_WASM_MAX_IMPS];
+    int              imp_count;
+    aw_app_t        *app;
+} aw_wasm_slot_t;
+
+static aw_wasm_slot_t g_wasm_slots[AW_WASM_MAX_MODS];
+
+static uint32_t aw_wasm_uleb(const uint8_t *d, uint32_t len, uint32_t *pos) {
+    uint32_t v = 0, sh = 0;
+    while (*pos < len && sh < 35U) {
+        uint8_t b = d[(*pos)++];
+        v |= (uint32_t)(b & 0x7FU) << sh;
+        if (!(b & 0x80U)) break;
+        sh += 7U;
+    }
+    return v;
+}
+
+static void aw_wasm_slot_free(aw_wasm_slot_t *s) {
+    if (!s || !s->used) return;
+    if (s->rt) m3_FreeRuntime(s->rt);
+    if (s->env) m3_FreeEnvironment(s->env);
+    free(s->bytes);
+    memset(s, 0, sizeof(*s));
+}
+
+static void aw_wasm_reset_all(void) {
+    for (int i = 0; i < AW_WASM_MAX_MODS; i++) aw_wasm_slot_free(&g_wasm_slots[i]);
+}
+
+/* Fast zero-loop extraction for ArrayBuffer / Uint8Array / TypedArray (with plain JS Array fallback) */
+static uint8_t *aw_js_read_bytes(JSContext *ctx, JSValueConst val, uint32_t *out_len) {
+    *out_len = 0;
+    size_t sz = 0, boff = 0, blen = 0, bpe = 0;
+    uint8_t *raw = JS_GetArrayBuffer(ctx, &sz, val);
+    if (raw && sz > 0) {
+        if (sz > 1024U * 1024U) return NULL;
+        uint8_t *cp = (uint8_t *)malloc(sz);
+        if (!cp) return NULL;
+        memcpy(cp, raw, sz);
+        *out_len = (uint32_t)sz;
+        return cp;
+    }
+    JSValue ab = JS_GetTypedArrayBuffer(ctx, val, &boff, &blen, &bpe);
+    if (!JS_IsException(ab)) {
+        raw = JS_GetArrayBuffer(ctx, &sz, ab);
+        if (raw && boff + blen <= sz && blen > 0 && blen <= 1024U * 1024U) {
+            uint8_t *cp = (uint8_t *)malloc(blen);
+            if (cp) { memcpy(cp, raw + boff, blen); *out_len = (uint32_t)blen; }
+            JS_FreeValue(ctx, ab);
+            return cp;
+        }
+        JS_FreeValue(ctx, ab);
+    } else {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    /* Fallback: plain JS Array of byte ints */
+    uint32_t alen = 0;
+    JSValue lv = JS_GetPropertyStr(ctx, val, "length");
+    JS_ToUint32(ctx, &alen, lv);
+    JS_FreeValue(ctx, lv);
+    if (alen == 0 || alen > 262144U) return NULL;
+    uint8_t *cp = (uint8_t *)malloc(alen);
+    if (!cp) return NULL;
+    for (uint32_t i = 0; i < alen; i++) {
+        JSValue ev = JS_GetPropertyUint32(ctx, val, i);
+        uint32_t b = 0;
+        JS_ToUint32(ctx, &b, ev);
+        JS_FreeValue(ctx, ev);
+        cp[i] = (uint8_t)(b & 0xFFU);
+    }
+    *out_len = alen;
+    return cp;
+}
+
+static void aw_wasm_parse_sections(aw_wasm_slot_t *s) {
+    if (!s || !s->bytes || s->blen < 8) return;
+    if (memcmp(s->bytes, "\0asm", 4) != 0) return;
+    uint32_t pos = 8;
+    while (pos < s->blen) {
+        uint8_t sid = s->bytes[pos++];
+        uint32_t ssz = aw_wasm_uleb(s->bytes, s->blen, &pos);
+        if (ssz > s->blen - pos) break;
+        uint32_t end = pos + ssz;
+        if (sid == 2 /* import */) {
+            uint32_t p = pos;
+            uint32_t cnt = aw_wasm_uleb(s->bytes, end, &p);
+            for (uint32_t i = 0; i < cnt && p < end && s->imp_count < AW_WASM_MAX_IMPS; i++) {
+                uint32_t ml = aw_wasm_uleb(s->bytes, end, &p);
+                if (ml > end - p) break;
+                aw_wasm_import_t *im = &s->imps[s->imp_count];
+                uint32_t mc = ml < sizeof(im->mod) - 1 ? ml : (uint32_t)sizeof(im->mod) - 1;
+                memcpy(im->mod, s->bytes + p, mc); im->mod[mc] = 0;
+                p += ml;
+                uint32_t nl = aw_wasm_uleb(s->bytes, end, &p);
+                if (nl > end - p) break;
+                uint32_t nc = nl < sizeof(im->name) - 1 ? nl : (uint32_t)sizeof(im->name) - 1;
+                memcpy(im->name, s->bytes + p, nc); im->name[nc] = 0;
+                p += nl;
+                if (p >= end) break;
+                im->kind = s->bytes[p++];
+                /* Skip descriptor */
+                if (im->kind == 0) (void)aw_wasm_uleb(s->bytes, end, &p);
+                else if (im->kind == 1) { if (p < end) p++; uint32_t fl = aw_wasm_uleb(s->bytes, end, &p); (void)aw_wasm_uleb(s->bytes, end, &p); if (fl & 1U) (void)aw_wasm_uleb(s->bytes, end, &p); }
+                else if (im->kind == 2) { uint32_t fl = aw_wasm_uleb(s->bytes, end, &p); (void)aw_wasm_uleb(s->bytes, end, &p); if (fl & 1U) (void)aw_wasm_uleb(s->bytes, end, &p); }
+                else if (im->kind == 3) { p += (p + 2 <= end) ? 2 : 0; }
+                s->imp_count++;
+            }
+        } else if (sid == 7 /* export */) {
+            uint32_t p = pos;
+            uint32_t cnt = aw_wasm_uleb(s->bytes, end, &p);
+            for (uint32_t i = 0; i < cnt && p < end && s->exp_count < AW_WASM_MAX_EXPS; i++) {
+                uint32_t nl = aw_wasm_uleb(s->bytes, end, &p);
+                if (nl > end - p) break;
+                aw_wasm_export_t *ex = &s->exps[s->exp_count];
+                uint32_t nc = nl < sizeof(ex->name) - 1 ? nl : (uint32_t)sizeof(ex->name) - 1;
+                memcpy(ex->name, s->bytes + p, nc); ex->name[nc] = 0;
+                p += nl;
+                if (p >= end) break;
+                ex->kind = s->bytes[p++];
+                (void)aw_wasm_uleb(s->bytes, end, &p);
+                s->exp_count++;
+            }
+        }
+        pos = end;
+    }
+}
+
+m3ApiRawFunction(aw_wasm_env_log_i32) {
+    m3ApiGetArg(int32_t, v);
+    aw_app_t *app = (aw_app_t *)_ctx->userdata;
+    if (app) {
+        char m[96];
+        snprintf(m, sizeof(m), "Wasm3 log: %d", (int)v);
+        aw_log_console(app, 'M', m);
+    }
+    m3ApiSuccess();
+}
+
+m3ApiRawFunction(aw_wasm_env_abort) {
+    m3ApiGetArg(int32_t, msg);
+    m3ApiGetArg(int32_t, line);
+    aw_app_t *app = (aw_app_t *)_ctx->userdata;
+    if (app) {
+        char m[96];
+        snprintf(m, sizeof(m), "Wasm3 abort(msg=%d, line=%d)", (int)msg, (int)line);
+        aw_log_console(app, 'E', m);
+    }
+    m3ApiTrap("wasm abort");
+}
+
+static int aw_wasm_compile_slot(aw_app_t *app, uint8_t *bytes, uint32_t blen) {
+    if (!bytes || blen < 8 || memcmp(bytes, "\0asm", 4) != 0) { free(bytes); return -1; }
+    int id = -1;
+    for (int i = 0; i < AW_WASM_MAX_MODS; i++) if (!g_wasm_slots[i].used) { id = i; break; }
+    if (id < 0) { aw_wasm_slot_free(&g_wasm_slots[0]); id = 0; }
+    aw_wasm_slot_t *s = &g_wasm_slots[id];
+    memset(s, 0, sizeof(*s));
+    s->used = true;
+    s->bytes = bytes;
+    s->blen = blen;
+    s->app = app;
+    s->env = m3_NewEnvironment();
+    uint32_t stack_sz = (app && app->low_mem) ? (24U * 1024U) : (64U * 1024U);
+    s->rt = s->env ? m3_NewRuntime(s->env, stack_sz, app) : NULL;
+    M3Result mr = (s->env && s->rt) ? m3_ParseModule(s->env, &s->mod, s->bytes, s->blen) : "init failed";
+    if (!mr) mr = m3_LoadModule(s->rt, s->mod);
+    if (mr) {
+        if (app) {
+            char em[192];
+            snprintf(em, sizeof(em), "Wasm3 compile error: %s", mr);
+            aw_log_console(app, 'E', em);
+        }
+        aw_wasm_slot_free(s);
+        return -1;
+    }
+    /* Link lightweight built-in env imports (optional — ignore missing-import result) */
+    (void)m3_LinkRawFunctionEx(s->mod, "env", "log", "v(i)", aw_wasm_env_log_i32, app);
+    (void)m3_LinkRawFunctionEx(s->mod, "env", "log_i32", "v(i)", aw_wasm_env_log_i32, app);
+    (void)m3_LinkRawFunctionEx(s->mod, "env", "abort", "v(ii)", aw_wasm_env_abort, app);
+    aw_wasm_parse_sections(s);
+    for (int i = 0; i < s->exp_count; i++) {
+        if (s->exps[i].kind == 0) {
+            (void)m3_FindFunction(&s->exps[i].fn, s->rt, s->exps[i].name);
+        }
+    }
+    return id;
+}
+
+static JSValue js_wasm_call_export(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
+                                   int magic, JSValue *func_data) {
+    (void)this_val; (void)magic;
+    int32_t sid = -1, eidx = -1;
+    JS_ToInt32(ctx, &sid, func_data[0]);
+    JS_ToInt32(ctx, &eidx, func_data[1]);
+    if (sid < 0 || sid >= AW_WASM_MAX_MODS || !g_wasm_slots[sid].used) return JS_UNDEFINED;
+    aw_wasm_slot_t *s = &g_wasm_slots[sid];
+    if (eidx < 0 || eidx >= s->exp_count || !s->exps[eidx].fn) return JS_UNDEFINED;
+    IM3Function fn = s->exps[eidx].fn;
+    uint32_t narg = m3_GetArgCount(fn);
+    if (narg > 16U) narg = 16U;
+    int32_t  i32v[16]; int64_t i64v[16]; float f32v[16]; double f64v[16];
+    const void *ptrs[16];
+    for (uint32_t i = 0; i < narg; i++) {
+        M3ValueType t = m3_GetArgType(fn, i);
+        JSValueConst av = (i < (uint32_t)argc) ? argv[i] : JS_UNDEFINED;
+        if (t == c_m3Type_i32) { i32v[i] = 0; if (!JS_IsUndefined(av)) JS_ToInt32(ctx, &i32v[i], av); ptrs[i] = &i32v[i]; }
+        else if (t == c_m3Type_i64) { i64v[i] = 0; if (!JS_IsUndefined(av)) JS_ToInt64(ctx, &i64v[i], av); ptrs[i] = &i64v[i]; }
+        else if (t == c_m3Type_f32) { double dv = 0; if (!JS_IsUndefined(av)) JS_ToFloat64(ctx, &dv, av); f32v[i] = (float)dv; ptrs[i] = &f32v[i]; }
+        else { f64v[i] = 0; if (!JS_IsUndefined(av)) JS_ToFloat64(ctx, &f64v[i], av); ptrs[i] = &f64v[i]; }
+    }
+    M3Result mr = m3_Call(fn, narg, narg ? ptrs : NULL);
+    if (mr) {
+        if (s->app) {
+            char em[192];
+            snprintf(em, sizeof(em), "Wasm3 trap in %s: %s", s->exps[eidx].name, mr);
+            aw_log_console(s->app, 'E', em);
+        }
+        return JS_ThrowInternalError(ctx, "Wasm3 trap: %s", mr);
+    }
+    if (m3_GetRetCount(fn) == 0) return JS_UNDEFINED;
+    M3ValueType rt = m3_GetRetType(fn, 0);
+    if (rt == c_m3Type_i32) { int32_t rv = 0; const void *rp[1] = { &rv }; m3_GetResults(fn, 1, rp); return JS_NewInt32(ctx, rv); }
+    if (rt == c_m3Type_i64) { int64_t rv = 0; const void *rp[1] = { &rv }; m3_GetResults(fn, 1, rp); return JS_NewInt64(ctx, rv); }
+    if (rt == c_m3Type_f32) { float rv = 0; const void *rp[1] = { &rv }; m3_GetResults(fn, 1, rp); return JS_NewFloat64(ctx, (double)rv); }
+    if (rt == c_m3Type_f64) { double rv = 0; const void *rp[1] = { &rv }; m3_GetResults(fn, 1, rp); return JS_NewFloat64(ctx, rv); }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_wasm_mem_get_buffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
+                                      int magic, JSValue *func_data) {
+    (void)this_val; (void)argc; (void)argv; (void)magic;
+    int32_t sid = -1;
+    JS_ToInt32(ctx, &sid, func_data[0]);
+    if (sid < 0 || sid >= AW_WASM_MAX_MODS || !g_wasm_slots[sid].used) return JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
+    uint32_t msz = 0;
+    uint8_t *mp = m3_GetMemory(g_wasm_slots[sid].rt, &msz, 0);
+    if (!mp || msz == 0) return JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
+    return JS_NewArrayBufferCopy(ctx, mp, msz);
+}
+
+static JSValue aw_wasm_build_instance(JSContext *ctx, int sid) {
+    aw_wasm_slot_t *s = &g_wasm_slots[sid];
+    JSValue inst = JS_NewObject(ctx);
+    JSValue exps = JS_NewObject(ctx);
+    for (int i = 0; i < s->exp_count; i++) {
+        if (s->exps[i].kind == 0 && s->exps[i].fn) {
+            JSValue fd[2] = { JS_NewInt32(ctx, sid), JS_NewInt32(ctx, i) };
+            JSValue jf = JS_NewCFunctionData(ctx, js_wasm_call_export, (int)m3_GetArgCount(s->exps[i].fn), 0, 2, fd);
+            JS_FreeValue(ctx, fd[0]); JS_FreeValue(ctx, fd[1]);
+            JS_SetPropertyStr(ctx, exps, s->exps[i].name, jf);
+        } else if (s->exps[i].kind == 2) {
+            JSValue mem = JS_NewObject(ctx);
+            JSValue fd[1] = { JS_NewInt32(ctx, sid) };
+            JSAtom ab = JS_NewAtom(ctx, "buffer");
+            JS_DefinePropertyGetSet(ctx, mem, ab,
+                JS_NewCFunctionData(ctx, js_wasm_mem_get_buffer, 0, 0, 1, fd),
+                JS_UNDEFINED, JS_PROP_CONFIGURABLE);
+            JS_FreeAtom(ctx, ab);
+            JS_FreeValue(ctx, fd[0]);
+            JS_SetPropertyStr(ctx, exps, s->exps[i].name, mem);
+        }
+    }
+    JS_SetPropertyStr(ctx, inst, "exports", exps);
+    JS_SetPropertyStr(ctx, inst, "__wasmId", JS_NewInt32(ctx, sid));
+    return inst;
+}
+
+static JSValue js_wasm_mod_exports(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    JSValue arr = JS_NewArray(ctx);
+    JSValueConst target = (argc >= 1 && JS_IsObject(argv[0])) ? argv[0] : this_val;
+    JSValue idv = JS_GetPropertyStr(ctx, target, "__wasmId");
+    int32_t sid = -1; JS_ToInt32(ctx, &sid, idv); JS_FreeValue(ctx, idv);
+    if (sid < 0 || sid >= AW_WASM_MAX_MODS || !g_wasm_slots[sid].used) return arr;
+    aw_wasm_slot_t *s = &g_wasm_slots[sid];
+    static const char *const k_kinds[4] = { "function", "table", "memory", "global" };
+    for (int i = 0; i < s->exp_count; i++) {
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, s->exps[i].name));
+        JS_SetPropertyStr(ctx, o, "kind", JS_NewString(ctx, s->exps[i].kind < 4 ? k_kinds[s->exps[i].kind] : "unknown"));
+        JS_SetPropertyUint32(ctx, arr, (uint32_t)i, o);
+    }
+    return arr;
+}
+
+static JSValue js_wasm_mod_imports(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    JSValue arr = JS_NewArray(ctx);
+    JSValueConst target = (argc >= 1 && JS_IsObject(argv[0])) ? argv[0] : this_val;
+    JSValue idv = JS_GetPropertyStr(ctx, target, "__wasmId");
+    int32_t sid = -1; JS_ToInt32(ctx, &sid, idv); JS_FreeValue(ctx, idv);
+    if (sid < 0 || sid >= AW_WASM_MAX_MODS || !g_wasm_slots[sid].used) return arr;
+    aw_wasm_slot_t *s = &g_wasm_slots[sid];
+    static const char *const k_kinds[4] = { "function", "table", "memory", "global" };
+    for (int i = 0; i < s->imp_count; i++) {
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "module", JS_NewString(ctx, s->imps[i].mod));
+        JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, s->imps[i].name));
+        JS_SetPropertyStr(ctx, o, "kind", JS_NewString(ctx, s->imps[i].kind < 4 ? k_kinds[s->imps[i].kind] : "unknown"));
+        JS_SetPropertyUint32(ctx, arr, (uint32_t)i, o);
+    }
+    return arr;
+}
+
+static JSValue aw_wasm_build_module(JSContext *ctx, int sid) {
+    JSValue mod = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, mod, "__wasmId", JS_NewInt32(ctx, sid));
+    JS_SetPropertyStr(ctx, mod, "exports", JS_NewCFunction(ctx, js_wasm_mod_exports, "exports", 0));
+    JS_SetPropertyStr(ctx, mod, "imports", JS_NewCFunction(ctx, js_wasm_mod_imports, "imports", 0));
+    return mod;
+}
+
+static JSValue js_wasm_validate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    if (argc < 1) return JS_FALSE;
+    uint32_t blen = 0;
+    uint8_t *bytes = aw_js_read_bytes(ctx, argv[0], &blen);
+    if (!bytes || blen < 8 || memcmp(bytes, "\0asm", 4) != 0) { free(bytes); return JS_FALSE; }
+    IM3Environment env = m3_NewEnvironment();
+    IM3Module mod = NULL;
+    M3Result mr = env ? m3_ParseModule(env, &mod, bytes, blen) : "err";
+    if (mod) m3_FreeModule(mod);
+    if (env) m3_FreeEnvironment(env);
+    free(bytes);
+    return mr ? JS_FALSE : JS_TRUE;
+}
+
+static JSValue js_wasm_compile_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    if (argc < 1) return JS_NULL;
+    uint32_t blen = 0;
+    uint8_t *bytes = aw_js_read_bytes(ctx, argv[0], &blen);
+    int sid = aw_wasm_compile_slot(sc ? sc->app : NULL, bytes, blen);
+    if (sid < 0) return JS_NULL;
+    return aw_wasm_build_module(ctx, sid);
+}
+
+static JSValue js_wasm_instantiate_sync(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
+    if (argc < 1) return JS_NULL;
+    int sid = -1;
+    if (JS_IsObject(argv[0])) {
+        JSValue idv = JS_GetPropertyStr(ctx, argv[0], "__wasmId");
+        if (JS_IsNumber(idv)) JS_ToInt32(ctx, &sid, idv);
+        JS_FreeValue(ctx, idv);
+    }
+    if (sid < 0) {
+        uint32_t blen = 0;
+        uint8_t *bytes = aw_js_read_bytes(ctx, argv[0], &blen);
+        sid = aw_wasm_compile_slot(sc ? sc->app : NULL, bytes, blen);
+    }
+    if (sid < 0 || sid >= AW_WASM_MAX_MODS || !g_wasm_slots[sid].used) return JS_NULL;
+    JSValue res = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, res, "module", aw_wasm_build_module(ctx, sid));
+    JS_SetPropertyStr(ctx, res, "instance", aw_wasm_build_instance(ctx, sid));
+    if (sc && sc->app) {
+        char om[128];
+        snprintf(om, sizeof(om), "Wasm3 instantiated module #%d (%u B, %d exports)",
+                 sid, (unsigned)g_wasm_slots[sid].blen, g_wasm_slots[sid].exp_count);
+        aw_log_console(sc->app, 'M', om);
+    }
+    return res;
+}
+
 static JSValue js_wasm_run_i32(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
     aw_js_ctx_t *sc = (aw_js_ctx_t *)JS_GetContextOpaque(ctx);
     if (argc < 2) return JS_NewInt32(ctx, -1);
     uint32_t blen = 0;
-    JSValue lv = JS_GetPropertyStr(ctx, argv[0], "length");
-    JS_ToUint32(ctx, &blen, lv);
-    JS_FreeValue(ctx, lv);
-    if (blen < 8 || blen > 65536) return JS_NewInt32(ctx, -1);
-    uint8_t *bytes = (uint8_t *)malloc(blen);
-    if (!bytes) return JS_NewInt32(ctx, -1);
-    for (uint32_t i = 0; i < blen; i++) {
-        JSValue ev = JS_GetPropertyUint32(ctx, argv[0], i);
-        uint32_t b = 0;
-        JS_ToUint32(ctx, &b, ev);
-        JS_FreeValue(ctx, ev);
-        bytes[i] = (uint8_t)(b & 0xFFU);
-    }
+    uint8_t *bytes = aw_js_read_bytes(ctx, argv[0], &blen);
+    int sid = aw_wasm_compile_slot(sc ? sc->app : NULL, bytes, blen);
+    if (sid < 0) return JS_NewInt32(ctx, -1);
     const char *fname = JS_ToCString(ctx, argv[1]);
-    int32_t a = 0, b = 0;
+    int32_t a = 0, b = 0, out_val = 0;
     if (argc >= 3) JS_ToInt32(ctx, &a, argv[2]);
     if (argc >= 4) JS_ToInt32(ctx, &b, argv[3]);
-
-    IM3Environment env = m3_NewEnvironment();
-    IM3Runtime rt = env ? m3_NewRuntime(env, 16 * 1024, NULL) : NULL;
-    IM3Module mod = NULL;
-    M3Result mr = (env && rt) ? m3_ParseModule(env, &mod, bytes, blen) : "init failed";
-    if (!mr) mr = m3_LoadModule(rt, mod);
     IM3Function fn = NULL;
-    if (!mr) mr = m3_FindFunction(&fn, rt, fname ? fname : "add");
-    int32_t out_val = 0;
+    M3Result mr = m3_FindFunction(&fn, g_wasm_slots[sid].rt, fname ? fname : "add");
     if (!mr && fn) {
         if (argc >= 4) mr = m3_CallV(fn, a, b);
         else if (argc == 3) mr = m3_CallV(fn, a);
         else mr = m3_CallV(fn);
         if (!mr) mr = m3_GetResultsV(fn, &out_val);
     }
-    if (mr && sc && sc->app) {
-        char em[192];
-        snprintf(em, sizeof(em), "Wasm3 error: %s", mr);
-        aw_log_console(sc->app, 'E', em);
-    } else if (sc && sc->app) {
-        char om[192];
-        snprintf(om, sizeof(om), "Wasm3 %s(%d,%d) = %d", fname ? fname : "add", a, b, out_val);
-        aw_log_console(sc->app, 'M', om);
-    }
     if (fname) JS_FreeCString(ctx, fname);
-    if (rt) m3_FreeRuntime(rt);
-    if (env) m3_FreeEnvironment(env);
-    free(bytes);
+    aw_wasm_slot_free(&g_wasm_slots[sid]);
     return JS_NewInt32(ctx, out_val);
 }
 
@@ -672,6 +1034,12 @@ static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc
 
     JSValue wa = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, wa, "runI32", JS_NewCFunction(ctx, js_wasm_run_i32, "runI32", 4));
+    JS_SetPropertyStr(ctx, wa, "validate", JS_NewCFunction(ctx, js_wasm_validate, "validate", 1));
+    JS_SetPropertyStr(ctx, wa, "_compile", JS_NewCFunction(ctx, js_wasm_compile_sync, "_compile", 1));
+    JS_SetPropertyStr(ctx, wa, "_instantiate", JS_NewCFunction(ctx, js_wasm_instantiate_sync, "_instantiate", 2));
+    JS_SetPropertyStr(ctx, wa, "Module", JS_NewCFunction(ctx, js_wasm_compile_sync, "Module", 1));
+    JS_SetPropertyStr(ctx, wa, "exports", JS_NewCFunction(ctx, js_wasm_mod_exports, "exports", 1));
+    JS_SetPropertyStr(ctx, wa, "imports", JS_NewCFunction(ctx, js_wasm_mod_imports, "imports", 1));
     JS_SetPropertyStr(ctx, g, "WebAssembly", wa);
 
     static const char k_boot[] =
@@ -683,10 +1051,20 @@ static JSRuntime *aw_js_create_env(aw_app_t *app, aw_tab_t *tab, aw_js_ctx_t *sc
         "WebSocket.prototype.send=function(m){var r=amigaWsEcho(this.url,String(m));"
         "if(this.onmessage)this.onmessage({data:r});return r;};"
         "WebSocket.prototype.close=function(){};"
-        "WebAssembly.instantiate=function(b){"
-        "var obj={instance:{exports:{add:function(x,y){return WebAssembly.runI32(b,'add',x,y);},"
-        "call:function(n,x,y){return WebAssembly.runI32(b,n,x,y);}}}};"
-        "obj.then=function(cb){return cb(obj);};return obj;};";
+        "WebAssembly.Memory=function(d){var init=(d&&d.initial)|0;this._buf=new ArrayBuffer(init*65536);"
+        "Object.defineProperty(this,'buffer',{get:function(){return this._buf;}});};"
+        "WebAssembly.Memory.prototype.grow=function(n){var old=this._buf.byteLength/65536;"
+        "var nb=new ArrayBuffer((old+(n|0))*65536);new Uint8Array(nb).set(new Uint8Array(this._buf));"
+        "this._buf=nb;return old;};"
+        "WebAssembly.Module.exports=function(m){return WebAssembly.exports(m);};"
+        "WebAssembly.Module.imports=function(m){return WebAssembly.imports(m);};"
+        "WebAssembly.Instance=function(m,imp){var r=WebAssembly._instantiate(m,imp);return r?r.instance:null;};"
+        "WebAssembly.compile=function(b){var m=WebAssembly._compile(b);"
+        "return{then:function(cb){return cb(m);},catch:function(){return this;}};};"
+        "WebAssembly.instantiate=function(b,imp){var r=WebAssembly._instantiate(b,imp);"
+        "var p={module:r?r.module:null,instance:r?r.instance:null,"
+        "then:function(cb){return cb(r);},catch:function(){return this;}};return p;};"
+        "WebAssembly.instantiateStreaming=function(src,imp){return WebAssembly.instantiate(src,imp);};";
     JSValue br = JS_Eval(ctx, k_boot, sizeof(k_boot) - 1, "<boot>", JS_EVAL_TYPE_GLOBAL);
     JS_FreeValue(ctx, br);
     /* Populate real location object from tab->url */
@@ -918,6 +1296,7 @@ void aw_run_page_scripts(aw_app_t *app, aw_tab_t *tab) {
         free(code);
     }
     if (js_ctx) JS_FreeContext(js_ctx);
+    aw_wasm_reset_all();
     if (js_rt) JS_FreeRuntime(js_rt);
     if (ran_any) malloc_trim(0);
 }

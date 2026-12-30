@@ -1,4 +1,4 @@
-/* Clean-room Icon Set Engine, SYS:Prefs/IconSets GUI & ICONSET CLI for Ai XBench 64 v0.7.
+/* Clean-room Icon Set Engine, SYS:Prefs/IconSets GUI & ICONSET CLI for AmI x64 v0.7.
  * Strictly portable C11 (zero __attribute__, zero VLAs, zero 64-bit div/mod).
  * Links into .text on m68k (0 B .extrom cost) and into host tests.
  * Pack pixel cache (~180 KiB) is heap-allocated on demand (zero .bss bloat).
@@ -843,7 +843,7 @@ void wb_app_prefs_iconsets(void) {
 
     struct TagItem wt[] = {
         { WA_Left, 150 }, { WA_Top, 70 }, { WA_Width, 620 }, { WA_Height, 392 },
-        { WA_Title, (IPTR)"IconSets Preferences (Ai XBench 64 v0.7)" },
+        { WA_Title, (IPTR)"IconSets Preferences (AmI x64 v0.7)" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIZEGADGET },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }
     };

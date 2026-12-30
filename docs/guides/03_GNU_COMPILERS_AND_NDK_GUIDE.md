@@ -1,10 +1,10 @@
 # Manual 03: GNU 13.3.0 Compilers & NDK 3.2R4 Guide
 
-> **Ai XBench 64 v0.7 Documentation Suite** | **Manual 03 of 10** | **Target:** MC68060 big-endian (`glibc 2.39` POSIX + AmigaDOS Hunk)
+> **AmI x64 v0.7 Documentation Suite** | **Manual 03 of 10** | **Target:** MC68060 big-endian (`glibc 2.39` POSIX + AmigaDOS Hunk)
 
 ## 1. GNU Compiler Suite Overview
 
-**Ai XBench 64 v0.7** ships a real Canadian-cross-built **GNU Compiler Collection 13.3.0** + **Binutils 2.42** + **GDB 14.2** natively on `SYS:` (`/usr/bin`, `/usr/libexec/gcc/m68k-linux-gnu/13.3.0/`).
+**AmI x64 v0.7** ships a real Canadian-cross-built **GNU Compiler Collection 13.3.0** + **Binutils 2.42** + **GDB 14.2** natively on `SYS:` (`/usr/bin`, `/usr/libexec/gcc/m68k-linux-gnu/13.3.0/`).
 
 | Language | Binary / Flag | Runtime Library | Availability |
 |---|---|---|---|
@@ -18,7 +18,7 @@
 | **Ada** | `gnat-13-m68k-linux-gnu` | `libgnat` | **Host cross-compiler only** |
 | **D / Go** | — | — | Not supported on `m68k` in GCC 13.3.0 |
 
-> **Upstream GCC 13 `m68k` Notes:** Modula-2 Canadian-cross fails upstream in `gcc/m2/Make-lang.in` (`m2/gm2-libs/config-host` omits `--host=m68k-linux-gnu` when `build != host`). `libphobos` (D) and `libgo` (Go) have no `m68k-linux-gnu` port in GCC 13.3.0. All other GNU languages including Objective-C and Objective-C++ with `libobjc` run natively inside **Ai X Shell**.
+> **Upstream GCC 13 `m68k` Notes:** Modula-2 Canadian-cross fails upstream in `gcc/m2/Make-lang.in` (`m2/gm2-libs/config-host` omits `--host=m68k-linux-gnu` when `build != host`). `libphobos` (D) and `libgo` (Go) have no `m68k-linux-gnu` port in GCC 13.3.0. All other GNU languages including Objective-C and Objective-C++ with `libobjc` run natively inside **AmI x64 Shell**.
 
 ## 2. Common Compilation Recipes
 
@@ -72,7 +72,7 @@
 
 ## 5. Building Classic AmigaDOS Hunk Executables (`ndk-gcc` & `elf2hunk`)
 
-Use `ndk-gcc` to compile standard C source with GCC 13.3.0 and emit a clean **AmigaDOS Hunk (`0x03F3`)** executable runnable on both **Ai XBench 64 v0.7** and classic Kickstart 3.1/3.2 Amigas:
+Use `ndk-gcc` to compile standard C source with GCC 13.3.0 and emit a clean **AmigaDOS Hunk (`0x03F3`)** executable runnable on both **AmI x64 v0.7** and classic Kickstart 3.1/3.2 Amigas:
 
 ```bash
 ndk-gcc -o my_app my_app.c -lamiga -lauto -lnix_amiga -lclassact -lmui

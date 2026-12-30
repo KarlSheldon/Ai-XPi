@@ -277,10 +277,11 @@ LONG c_XpkClose(xpk_handle_t *h) {
 LONG c_XpkQuery(const struct TagItem *tags) {
     xpk_packer_list_t *pl = (xpk_packer_list_t *)(uintptr_t)am_tag_get(tags, XPK_PackersQuery, 0);
     if (!pl) return XPKERR_OK;
-    pl->q_NumPackers = 3;
-    am_strcpy(pl->q_Packers[0], "NONE");
-    am_strcpy(pl->q_Packers[1], "SQSH");
-    am_strcpy(pl->q_Packers[2], "NUKE");
+    static const char *const packers[9] = {
+        "NONE", "SQSH", "NUKE", "RDCN", "BLZW", "GZIP", "LZ4 ", "IDEA", "BLFH"
+    };
+    pl->q_NumPackers = 9;
+    for (int i = 0; i < 9; i++) am_strcpy(pl->q_Packers[i], packers[i]);
     return XPKERR_OK;
 }
 ULONG c_XpkFault(LONG code, CONST_STRPTR hdr, STRPTR buf, ULONG size) {
@@ -300,7 +301,31 @@ ULONG c_XpkFault(LONG code, CONST_STRPTR hdr, STRPTR buf, ULONG size) {
     if (cur < size) am_strncpy(buf + cur, m, size - cur);
     return am_strlen(buf);
 }
-LONG c_XpkPassRequest(const struct TagItem *tags) { (void)tags; return XPKERR_NOFUNC; }
+static char g_xpk_default_pw[32] = "amiga";
+LONG c_XpkPassRequest(const struct TagItem *tags) {
+    if (!tags) return XPKERR_OK;
+    STRPTR pw = (STRPTR)(uintptr_t)am_tag_get(tags, XPK_TAG_BASE + 0x40U /* XPK_Password */, 0);
+    ULONG pwlen = am_tag_get(tags, XPK_TAG_BASE + 0x41U /* XPK_PassBufSize */, 32);
+    if (pw && pwlen > 1) am_strncpy(pw, g_xpk_default_pw, pwlen);
+    return XPKERR_OK;
+}
+APTR c_XpkAllocObject(ULONG type, const struct TagItem *tags) {
+    (void)tags;
+    ULONG sz = 64;
+    if (type == 1 /* XPKOBJ_PACKERINFO */) sz = 64;
+    else if (type == 2 /* XPKOBJ_PACKERLIST */) sz = sizeof(xpk_packer_list_t);
+    else if (type == 3 /* XPKOBJ_FIB */) sz = sizeof(xpk_fib_t);
+    ULONG *p = (ULONG *)am_AllocMem(sz + 8, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!p) return NULL;
+    p[0] = type; p[1] = sz + 8;
+    return p + 2;
+}
+void c_XpkFreeObject(ULONG type, APTR obj) {
+    (void)type;
+    if (!obj) return;
+    ULONG *p = ((ULONG *)obj) - 2;
+    if (p[1] >= 8 && p[1] <= 65536) am_FreeMem(p, p[1]);
+}
 
 AMINET_LIB_BASE_STUBS(xpkm, xpkm_init)
 LVO_FN2(_xpk_examine,  c_XpkExamine,     "%a0", "%a1")
@@ -314,6 +339,8 @@ LVO_FN1(_xpk_close,    c_XpkClose,       "%a0")
 LVO_FN1(_xpk_query,    c_XpkQuery,       "%a0")
 LVO_FN4(_xpk_fault,    c_XpkFault,       "%d0", "%a0", "%a1", "%d1")
 LVO_FN1(_xpk_passreq,  c_XpkPassRequest, "%a0")
+LVO_FN2(_xpk_allocobj, c_XpkAllocObject, "%d0", "%a0")
+LVO_FN2(_xpk_freeobj,  c_XpkFreeObject,  "%d0", "%a0")
 
 static const ULONG g_xpkm_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_xpkm_open_entry, (ULONG)_xpkm_close_entry, (ULONG)_xpkm_expunge_entry, (ULONG)_xpkm_extfunc_entry,
@@ -328,6 +355,8 @@ static const ULONG g_xpkm_functable[] __attribute__((used, section(".text.romtag
     (ULONG)_xpk_query,    /* -78 */
     (ULONG)_xpk_fault,    /* -84 */
     (ULONG)_xpk_passreq,  /* -90 */
+    (ULONG)_xpk_allocobj, /* -96 XpkAllocObject */
+    (ULONG)_xpk_freeobj,  /* -102 XpkFreeObject */
     0xFFFFFFFFUL
 };
 AMINET_LIB_ROMTAG(xpkm, "xpkmaster.library", "xpkmaster 5.2 (Clean-Room)", 5)

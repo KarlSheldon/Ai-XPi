@@ -1,12 +1,12 @@
-# Manual 05: AiXDev 1.0 Unified IDE & Legacy Amiga Converter Guide
+# Manual 05: AmI x64 Dev 1.0 Unified IDE & Legacy Amiga Converter Guide
 
-> **Ai XBench 64 v0.7 Documentation Suite** | **Manual 05 of 10** | **Binaries:** `/usr/bin/aixdev` (`SYS:Tools/AiXDev`), `/usr/bin/amigaconv` | **ARexx:** `AIXDEV.1`
+> **AmI x64 v0.7 Documentation Suite** | **Manual 05 of 10** | **Binaries:** `/usr/bin/aixdev` (`SYS:Tools/AiXDev`), `/usr/bin/amigaconv` | **ARexx:** `AIXDEV.1`
 
 ## 1. Overview
 
-**`AiXDev 1.0`** is the unified modern GUI Integrated Development Environment for **Ai XBench 64 v0.7**, bringing together GNU 13.3.0 compilers, Borland Pascal 7 / Free Pascal, multi-file projects (`.aixproj`), syntax highlighting across 10 languages, a built-in legacy Amiga C/C++ converter (`amigaconv`), and ARexx automation from `AminetSearch`.
+**`AmI x64 Dev 1.0`** is the unified modern GUI Integrated Development Environment for **AmI x64 v0.7**, bringing together GNU 13.3.0 compilers, Borland Pascal 7 / Free Pascal, multi-file projects (`.aixproj`), syntax highlighting across 10 languages, a built-in legacy Amiga C/C++ converter (`amigaconv`), and ARexx automation from `AminetSearch`.
 
-`AiXDev` uses **`toolbar.library` v47.1** for its window-attached menu bar and docked top icon strip. **`BP7IDE` remains installed alongside `AiXDev`** and opens in one click from the `BP7IDE` toolbar button.
+`AmI x64 Dev` uses **`toolbar.library` v47.1** for its window-attached menu bar and docked top icon strip. **`BP7IDE` remains installed alongside `AmI x64 Dev`** and opens in one click from the `BP7IDE` toolbar button.
 
 ## 2. Window Layout, Menus & Toolbar
 
@@ -15,8 +15,8 @@
   - `Project`: `Open Project (.aixproj)`, `Import Legacy C/C++...`, `Close Project`
   - `Build`: `Compile`, `Build Project`, `Run`, `Clean`
   - `Language`: `C`, `C++`, `Pascal`, `Fortran`, `Objective-C`, `Objective-C++`, `Assembly`
-  - `Tools`: `AminetSearch`, `BP7IDE`, `Ai X Shell`
-  - `Help`: `AiXHelp`, `About AiXDev 1.0`
+  - `Tools`: `AminetSearch`, `BP7IDE`, `AmI x64 Shell`
+  - `Help`: `AmI x64 Help`, `About AmI x64 Dev 1.0`
 - **Top Icon Toolbar:** `New`, `Save`, `Import`, `Compile`, `Build`, `Run`, `Explor`, `BP7IDE`.
 - **Workspace Panes:**
   - **Left:** `PROJECT EXPLORER` showing active project name, detected legacy toolchain, and source/header tree.
@@ -56,7 +56,7 @@
 
 - **`amiga_legacy_compat.h`** — Safe GCC 13 / `glibc 2.39` / `libstdc++` header avoiding collisions with reserved C/C++ macros (`__asm`, `__d0..__d7`, `__a0..__a6`, `__aligned` are stripped inline during conversion rather than redefined).
 - **`Makefile`** — Wired to `gcc`/`g++` with `-I/sys/NDK/Include_H -L/sys/NDK/Lib -lauto -lamiga`.
-- **`<project>.aixproj`** — AiXDev project manifest recording toolchain, language, and file list.
+- **`<project>.aixproj`** — AmI x64 Dev project manifest recording toolchain, language, and file list.
 - **`CONVERSION_REPORT.txt`** — Detailed summary of converted sources, headers, rewritten qualifiers, removed pragmas, include rewrites, and C++ upgrades.
 
 ### Standalone CLI Syntax
@@ -71,7 +71,7 @@ amigaconv --src <in_dir> --out <out_dir> \
 1.SYS:> amigaconv --src /sys/Downloads/Aminet/HelloWB_src --out /tmp/hellowb_cli
 ```
 
-## 5. `AminetSearch` -> `AiXDev` Automated Workflow
+## 5. `AminetSearch` -> `AmI x64 Dev` Automated Workflow
 
 1. Launch **`AminetSearch`** (`SYS:Tools/AminetSearch`).
 2. Filter by section **`dev`** and locate a `[SRC]` package (e.g., `HelloWB_src.lha`).
@@ -80,7 +80,7 @@ amigaconv --src <in_dir> --out <out_dir> \
 ## 6. CLI Options & ARexx Port (`AIXDEV`)
 
 ```text
-AiXDev [--import <src_dir> <out_dir>] [--project <proj.aixproj>] [--open <file>] [--hold-ms <ms>]
+AmI x64 Dev [--import <src_dir> <out_dir>] [--project <proj.aixproj>] [--open <file>] [--hold-ms <ms>]
 ```
 
 | ARexx Verb | Action |
@@ -91,4 +91,4 @@ AiXDev [--import <src_dir> <out_dir>] [--project <proj.aixproj>] [--open <file>]
 | `COMPILE` | Compile active file |
 | `BUILD` | Build full project via generated `Makefile` |
 | `STATUS` | Return active project/file/build state |
-| `QUIT` | Close `AiXDev` cleanly |
+| `QUIT` | Close `AmI x64 Dev` cleanly |

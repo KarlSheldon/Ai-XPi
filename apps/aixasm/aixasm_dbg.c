@@ -548,7 +548,7 @@ int aixasm_dbg_prof_report(const aixasm_dbg_t *dbg, char *out, size_t cap, int m
     return (int)p;
 }
 
-/* AiXAsm debugger always runs the pure-C11 MC68060 interpreter for exact stepping & profiling. */
+/* AmI x64 Asm debugger always runs the pure-C11 MC68060 interpreter for exact stepping & profiling. */
 void     m68060_jit_flush(m68060_cpu_t *cpu) { (void)cpu; }
 bool     m68060_jit_page_has_code(const m68060_cpu_t *cpu, uint32_t pa_page) { (void)cpu; (void)pa_page; return false; }
 void     m68060_jit_on_write(m68060_cpu_t *cpu, uint32_t pa, uint32_t size) { (void)cpu; (void)pa; (void)size; }

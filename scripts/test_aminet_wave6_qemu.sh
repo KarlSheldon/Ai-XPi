@@ -114,7 +114,7 @@ def build_disk(force=False):
     fix_dir = "/tmp/aminet_w6_probe/fixtures"
     os.makedirs(fix_dir, exist_ok=True)
     with open(os.path.join(fix_dir, "sample.txt"), "w") as f:
-        f.write("Ai XBench 64 Wave 6 Aminet Test Fixture\nLine 2: Hello AmigaOS!\n")
+        f.write("AmI x64 Wave 6 Aminet Test Fixture\nLine 2: Hello AmigaOS!\n")
     with open(os.path.join(fix_dir, "test.bsh"), "w") as f:
         f.write("echo BSH_W6_OK\n")
     with open(os.path.join(fix_dir, "AMBRAM"), "w") as f:

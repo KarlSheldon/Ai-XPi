@@ -1,4 +1,4 @@
-/* Clean-room AminetSearch GUI for Ai XBench 64 v0.7 (MC68060 / POSIX + Workbench Chrome).
+/* Clean-room AminetSearch GUI for AmI x64 v0.7 (MC68060 / POSIX + Workbench Chrome).
  * Features:
  *   - Window-attached menus + top icon toolbar via toolbar.library / amiga_wb_win_chrome()
  *   - Aminet section filter (All, biz..util)
@@ -44,15 +44,15 @@ static const char *const g_sections[] = {
 
 static const aminet_entry_t g_builtin[] = {
     { "HelloWB_src.lha", "dev", "dev/c", "18K", "Minimal Workbench window & menu C example (SAS/C)", "aix@aminet.net", "CleanRoom Dev",
-      "Short:    Minimal Workbench window & menu C example\nUploader: aix@aminet.net\nAuthor:   CleanRoom Dev\nType:     dev/c\nArchitecture: m68k-amigaos\n\nComplete SAS/C & Lattice compatible Intuition window example\nwith SMakefile, SCOPTIONS, and custom legacy pragmas ready for\nimport and compilation in AiXDev GCC 13.3.0.", 1, 0 },
+      "Short:    Minimal Workbench window & menu C example\nUploader: aix@aminet.net\nAuthor:   CleanRoom Dev\nType:     dev/c\nArchitecture: m68k-amigaos\n\nComplete SAS/C & Lattice compatible Intuition window example\nwith SMakefile, SCOPTIONS, and custom legacy pragmas ready for\nimport and compilation in AmI x64 Dev GCC 13.3.0.", 1, 0 },
     { "SASC_GadgetDemo.lha", "dev", "dev/c", "24K", "SAS/C GadTools button & string gadget demo source", "dev@aminet.net", "AmigaCoder",
       "Short:    SAS/C GadTools demo source\nUploader: dev@aminet.net\nAuthor:   AmigaCoder\nType:     dev/c\n\nDemonstrates __saveds __asm hook callbacks, register __a0 args,\nand <pragmas/gadtools_pragmas.h>. Ideal for testing amigaconv.", 1, 0 },
     { "VBCC_MathBench.lha", "dev", "dev/c", "14K", "VBCC 68060 FPU benchmark C source code", "bench@aminet.net", "FPULab",
-      "Short:    VBCC 68060 FPU benchmark source\nType:     dev/c\n\nUses __reg(\"d0\") and vc Makefile conventions. Exports cleanly to AiXDev.", 1, 0 },
+      "Short:    VBCC 68060 FPU benchmark source\nType:     dev/c\n\nUses __reg(\"d0\") and vc Makefile conventions. Exports cleanly to AmI x64 Dev.", 1, 0 },
     { "StormCPP_List.lha", "dev", "dev/src", "32K", "StormC C++ linked list & console template", "cpp@aminet.net", "ObjectAmiga",
-      "Short:    StormC C++ linked list template\nType:     dev/src\n\nClassic StormC project with <iostream.h> converted automatically\nto standard C++ <iostream> in AiXDev.", 1, 0 },
+      "Short:    StormC C++ linked list template\nType:     dev/src\n\nClassic StormC project with <iostream.h> converted automatically\nto standard C++ <iostream> in AmI x64 Dev.", 1, 0 },
     { "MaxonCPP_Calc.lha", "dev", "dev/src", "28K", "Maxon C++ expression evaluator source", "calc@aminet.net", "MaxonFan",
-      "Short:    Maxon C++ expression evaluator\nType:     dev/src\n\nLegacy Maxon C++ project (.mcp) ready for AiXDev import.", 1, 0 },
+      "Short:    Maxon C++ expression evaluator\nType:     dev/src\n\nLegacy Maxon C++ project (.mcp) ready for AmI x64 Dev import.", 1, 0 },
     { "HiSoft_Timer.lha", "dev", "dev/c", "12K", "HiSoft C timer.device millisecond helper", "tmr@aminet.net", "TimerDev",
       "Short:    HiSoft C timer.device helper\nType:     dev/c\n\nClean C source targeting timer.device with .hpr project file.", 1, 0 },
     { "Lattice_DirScan.lha", "dev", "dev/c", "16K", "Lattice C recursive directory scanner source", "dir@aminet.net", "LatDev",
@@ -60,7 +60,7 @@ static const aminet_entry_t g_builtin[] = {
     { "GCC295_NoIx.lha", "dev", "dev/gcc", "19K", "Older Amiga GCC 2.95 -noixemul sample source", "gcc@aminet.net", "GGUser",
       "Short:    GCC 2.95 -noixemul sample\nType:     dev/gcc\n\nClassic GeekGadgets Makefile with -noixemul & -m68020 flags.", 1, 0 },
     { "AmiPascal_Demo.lha", "dev", "dev/lang", "22K", "Borland Pascal 7 style console & graphics demo", "pas@aminet.net", "PasDev",
-      "Short:    Pascal demo for BP7IDE / AiXDev\nType:     dev/lang\n\nDemonstrates Units, Objects, and Graph/Crt routines.", 1, 0 },
+      "Short:    Pascal demo for BP7IDE / AmI x64 Dev\nType:     dev/lang\n\nDemonstrates Units, Objects, and Graph/Crt routines.", 1, 0 },
     { "Scout_os3.lha", "util", "util/moni", "944K", "System monitor (tasks, libs, ports, windows)", "scout@aminet.net", "Andreas Gelhausen",
       "Short:    System monitor utility\nType:     util/moni\nArchitecture: m68k-amigaos >= 2.0.4\n\nInspects Exec tasks, libraries, devices, ports, interrupts, and windows.", 0, 0 },
     { "SysInfo.lha", "util", "util/moni", "120K", "CPU/FPU/RAM speed benchmark & hardware info", "si@aminet.net", "Nic Wilson",
@@ -102,7 +102,7 @@ static const aminet_entry_t g_builtin[] = {
     { "USB_Notes.lha", "hard", "hard/misc", "30K", "USB xHCI & MIDI wiring reference guide", "hw@aminet.net", "HWTeam",
       "Short:    USB hardware reference\nType:     hard/misc\n\nCovers printers, scanners, and MIDI controllers.", 0, 0 },
     { "ARexx_Cookbook.lha", "misc", "misc/emu", "52K", "Collection of ARexx automation scripts", "rx@aminet.net", "RexxFan",
-      "Short:    ARexx automation scripts\nType:     misc/emu\n\nIncludes Workbench, AmigaWeb, AminetSearch, and AiXDev examples.", 0, 0 },
+      "Short:    ARexx automation scripts\nType:     misc/emu\n\nIncludes Workbench, AmigaWeb, AminetSearch, and AmI x64 Dev examples.", 0, 0 },
     { "ChipTune_01.lha", "mods", "mods/chip", "18K", "Retro chiptune module sample", "ct@aminet.net", "ChipMusician",
       "Short:    Retro chiptune module\nType:     mods/chip\n\nPlayable with MultiView or audio players.", 0, 0 },
 };
@@ -213,7 +213,7 @@ static int http_get_text(const char *url, char *out, size_t cap, long timeout_s)
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 4L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, timeout_s);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "AminetSearch/1.0 (Ai XBench 64 v0.7)");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "AminetSearch/1.0 (AmI x64 v0.7)");
     if (access("/sys/Storage/SSL/ca-fast.crt", R_OK) == 0)
         curl_easy_setopt(c, CURLOPT_CAINFO, "/sys/Storage/SSL/ca-fast.crt");
     CURLcode rc = curl_easy_perform(c);
@@ -360,7 +360,7 @@ static int materialize_demo_source(const aminet_entry_t *e, const char *out_dir)
             "#include <stdio.h>\n"
             "int __saveds main(int argc, char **argv) {\n"
             "    (void)argc; (void)argv;\n"
-            "    printf(\"Hello from Aminet package %s (compiled by AiXDev GCC 13)!\\n\");\n"
+            "    printf(\"Hello from Aminet package %s (compiled by AmI x64 Dev GCC 13)!\\n\");\n"
             "    return 0;\n"
             "}\n", e->name, e->name);
         fclose(f);
@@ -428,7 +428,7 @@ static int export_to_ide_and_compile(void) {
     char cmd[512];
     snprintf(cmd, sizeof(cmd), "/usr/bin/amigaconv --src \"%s\" --out \"%s\" >/dev/null 2>&1", unpacked, out_proj);
     (void)system(cmd);
-    snprintf(g_status, sizeof(g_status), "Converted -> %s (start AiXDev for live ARexx compile)", out_proj);
+    snprintf(g_status, sizeof(g_status), "Converted -> %s (start AmI x64 Dev for live ARexx compile)", out_proj);
     return 0;
 }
 
@@ -566,7 +566,7 @@ int main(int argc, char **argv) {
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "gfx");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "game");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "text");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Export & Compile in AiXDev");
+    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Export & Compile in AmI x64 Dev");
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "About AminetSearch");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
@@ -664,7 +664,7 @@ int main(int argc, char **argv) {
                         do_search(0);
                     }
                 } else if (mn == 3 && it == 0) (void)export_to_ide_and_compile();
-                else if (mn == 4 && it == 0) strcpy(g_status, "AminetSearch 1.0 - Ai XBench 64 v0.7 (ARexx: AMINETSEARCH)");
+                else if (mn == 4 && it == 0) strcpy(g_status, "AminetSearch 1.0 - AmI x64 v0.7 (ARexx: AMINETSEARCH)");
                 render_ui(win);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 if (ev.y >= 8 && ev.y <= 32 && ev.x >= 402 && ev.x <= 520) {

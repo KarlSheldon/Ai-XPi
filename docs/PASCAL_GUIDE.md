@@ -1,6 +1,6 @@
 # Borland Pascal 7.0 with Objects & Free Pascal SDK Guide (MC68060)
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 AmigaOS68k includes a **100% clean-room native MC68060 Pascal toolchain and full OS SDK** supporting both classic **Borland Pascal 7.0 with Objects** (`{$MODE TP}`) and modern **Free Pascal** (`{$MODE OBJFPC}{$H+}`), with dual execution backends (`-Tamiga` AmigaDOS Hunk and `-Tposix` ELF32), **44 Pascal units**, **13 `.inc` include headers**, **`libbp7sdk_{amiga,posix}.a`**, **13 example programs**, and a classic Borland-blue Workbench GUI + VT100 `--tui` IDE (`bp` / `fp`).
 

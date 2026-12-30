@@ -1,6 +1,6 @@
 # Toolchain, FlexCat & Testing Guide
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 ## GNU GCC 13.3.0 (`m68k-linux-gnu-gcc`) + `ndk-gcc`
 
@@ -53,7 +53,7 @@ Clean-room reference headers in `SYS:NDK/Include_H/libraries/`: `reqtools.h`, `x
 | Ada | Host-cross only | `gnat-13-m68k-linux-gnu` | Available for host->m68k cross builds |
 | D / Go | Not ported | Not ported | `libphobos` / `libgo` unsupported on `m68k-linux-gnu` in GCC 13 |
 | Pascal / BP7 | `bpc` / `tpc` / `fpc` / `bp` / `fp` | — | Clean-room Borland Pascal 7 w/ Objects + Free Pascal |
-| Tools | `as`, `ld` (2.42), `gdb` (14.2), `amigaconv`, `AiXDev`, `BP7IDE` | Binutils 2.42 | Non-destructive legacy Amiga C/C++ importer |
+| Tools | `as`, `ld` (2.42), `gdb` (14.2), `amigaconv`, `AmI x64 Dev`, `BP7IDE` | Binutils 2.42 | Non-destructive legacy Amiga C/C++ importer |
 
 ## `FlexCat` Localization Workflow
 
@@ -271,7 +271,7 @@ All 28 archives were downloaded and extracted outside git (`/tmp/aminet_w6_probe
 | GUI / ARexx | `ARexxSuperviso.lha` (`v1.20`) | PASS | 0 | Fixed `struct ReqToolsBase` (`0x2A..0x3A`) NULL `DOSBase` crash (`pc=0xffffffe2`); renders full GUI |
 | GUI / ARexx | `ArexxSuper.lha` (`v1.10`) | PASS | 0 | Fixed same `struct ReqToolsBase` crash (`pc=0xffffffe2`); renders full GUI |
 | GUI / Time | `AgClock13.lha` | RUN | 0 | Opens compact clock bar at top-left of Workbench screen (`MMU=0`) |
-| GUI / Time | `4D-Clock.lha` | PASS | 0 | With clean-room StormMesa `agl`/`aglu`/`aglut.library 3.0`, opens an Intuition window and renders a live-animated shaded 3D clock face and hands (partially overlapped by the covering `Ai X Shell` window at default `WA_Left/WA_Top`) |
+| GUI / Time | `4D-Clock.lha` | PASS | 0 | With clean-room StormMesa `agl`/`aglu`/`aglut.library 3.0`, opens an Intuition window and renders a live-animated shaded 3D clock face and hands (partially overlapped by the covering `AmI x64 Shell` window at default `WA_Left/WA_Top`) |
 | GUI / WB | `2b_Spiral.lha` | PASS | 0 | Fixed `dos_ReadItem()` (`-810`) + unsigned `CS_Length` check + `Screen->BarLayer`; parses `ENV:Spiral.config`, locks `Workbench`, and runs cleanly in the background (`MMU=0`) |
 | GUI / WB | `AMFv07.lha` | PASS | 0 | With clean-room `Listtree.mcc` + `iffparse.library` EOC deferral + planar `AllocBitMap`/`InitBitMap` fixes, opens full `"Amiga File Manager"` MUI window with all 9 custom IFF Bodychunk toolbar icons, dual-pane `Listtree.mcc` + `Name / Size Date` list (`MMU=0`) |
 | GUI / WB | `AmiLogo.lha` | RUN | 0 | With `AmiLogo.info` staged, runs and exits cleanly (`RC=0`, `MMU=0`) |
@@ -319,7 +319,7 @@ All 5 new `.library` files are built as on-disk AmigaDOS Hunk libraries in `libs
 
 - **`AW2.20-Demo` (`AmigaWriter 2.20`):** All three bundled libraries load cleanly (`wizard.library 42.100`, `ewplugin.library 2.101`, `awapp.library 2.102`), but without pre-loading via `Version` before `HIGHMEM FAST 64` it still prints `Cannot open "wizard.library", version 42.`; with pre-load it exits quietly with no GUI window opened yet.
 - **`2b_mv_os2` (`MultiView_OS2`):** Resolves `sample.txt` cleanly (`MMU=0`) and invokes `C:More`, which is not yet installed.
-- **`4D-Clock`:** Renders its live-animated shaded 3D clock face and hands cleanly (`MMU=0`), partially overlapped by the covering `Ai X Shell` window at default `WA_Left/WA_Top`.
+- **`4D-Clock`:** Renders its live-animated shaded 3D clock face and hands cleanly (`MMU=0`), partially overlapped by the covering `AmI x64 Shell` window at default `WA_Left/WA_Top`.
 - **`Colors-CLI-command.lha`:** AmigaOS 4.1 PowerPC ELF only (`e_machine=20`).
 
 ### POSIX.1 & glibc 2.39 Linux/m68k Compliance Audit
@@ -348,7 +348,7 @@ A full audit of `m68k_kernel/posix/posix_loaders.c` against POSIX.1-2008/2017/20
 | `ctest --test-dir build/linux-full` | PASS (6/6) | Host unit & JIT equivalence suite |
 | `scripts/test_posix_glibc_full_qemu.sh` | PASS (0 MMU faults) | `glibc_compliance_test_dyn`: **128 passed, 0 failed**; `glibc_compliance_test_static`: **127 passed, 0 failed** (excludes dynamic-only `dlopen/dlsym`) |
 | `scripts/test_posix_concurrency_qemu.sh --only posix` | PASS (0 MMU faults) | Native guest `gcc -O0 -pthread`, `[POSIX-CONC] PASS`, `glibc_compliance_test_dyn`: **128 passed, 0 failed** |
-| `scripts/test_compliance_branding_qemu.sh` | PASS (`MMU_FAULTS=0 failures=0`) | `Version` 40.68/40.42 + Ai X branding + LVO suites |
+| `scripts/test_compliance_branding_qemu.sh` | PASS (`MMU_FAULTS=0 failures=0`) | `Version` 40.68/40.42 + AmI x64 branding + LVO suites |
 
 Current `kickstart31.elf` budgets:
 - `.text` + `.data` LMA: `500,306 / 524,288` B (**23,982 B free**)
@@ -360,7 +360,7 @@ And VM image outputs produced in `build/linux-full/`:
 - `AmigaOS68k-Workbench32.{ova,vdi,-VBoxVM.zip}` (VirtualBox)
 - `AmigaOS68k-Workbench32.{iso,-VMware.zip,qcow2}` (Live ISO, VMware, QEMU)
 
-### PDF Reader Scaling, Typography & Stability Fixes (`AmigaPDF 2.0` / `AiXHelp 1.0`)
+### PDF Reader Scaling, Typography & Stability Fixes (`AmigaPDF 2.0` / `AmI x64 Help 1.0`)
 
 Fixed scaling, proportional text spacing, rotation, search highlight contrast, and intermittent corruption across the kernel blit/chrome path, shared PDF engine (`pdf_core.h`/`pdf_core.c`), and both viewers (`amigapdf.c`, `aixhelp.c`):
 

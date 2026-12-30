@@ -715,7 +715,7 @@ static int gh_http_request(gh_app_t *app, const char *url, const char *post_json
     if (!c) return -1;
     struct curl_slist *hdrs = NULL;
     hdrs = curl_slist_append(hdrs, "Accept: application/vnd.github+json");
-    hdrs = curl_slist_append(hdrs, "User-Agent: AiXGitHub/1.0 (AmigaOS68k)");
+    hdrs = curl_slist_append(hdrs, "User-Agent: AmI x64 GitHub/1.0 (AmigaOS68k)");
     hdrs = curl_slist_append(hdrs, "X-GitHub-Api-Version: 2022-11-28");
     char auth[256];
     if (app->gh_token[0]) {

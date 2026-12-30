@@ -1,4 +1,4 @@
-/* Clean-room Multi-Language Syntax Highlighter for AiXDev IDE.
+/* Clean-room Multi-Language Syntax Highlighter for AmI x64 Dev IDE.
  * Supports: C, C++, Pascal/BP7, Fortran, Objective-C/C++, Modula-2, Ada, M68k ASM, Makefile, ARexx.
  */
 #include "aixdev.h"

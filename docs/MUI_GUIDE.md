@@ -1,6 +1,6 @@
 # Clean-Room MUI 3.8 / MUI 5 Support (`muimaster.library` v20.68060)
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 AmigaOS68k includes a 100% clean-room implementation of Magic User Interface (`muimaster.library` v20.60, ID `muimaster 20.68060 (MUI 3.8/5)`) compiled into the 1 MiB Extended Kickstart ROM (`$00E00000`).
 

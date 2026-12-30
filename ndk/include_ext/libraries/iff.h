@@ -1,4 +1,4 @@
-/* Clean-room iff.h for Ai XBench 64 v0.7 (iff.library v23.2) */
+/* Clean-room iff.h for AmI x64 v0.7 (iff.library v23.2) */
 #ifndef LIBRARIES_IFF_H
 #define LIBRARIES_IFF_H
 #include <exec/types.h>

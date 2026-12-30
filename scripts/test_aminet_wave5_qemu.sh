@@ -115,7 +115,7 @@ def build_disk(force=False):
     with open(os.path.join(fix_dir, "hello.bas"), "w") as f:
         f.write("PRINT \"AQB_W5_OK\"\nSYSTEM\n")
     with open(os.path.join(fix_dir, "sample.txt"), "w") as f:
-        f.write("Ai XBench 64 Wave 5 Aminet Test Fixture\n")
+        f.write("AmI x64 Wave 5 Aminet Test Fixture\n")
     with open(os.path.join(fix_dir, "rc.sp"), "w") as f:
         f.write("RC Divider\nV1 1 0 DC 10\nR1 1 2 1k\nR2 2 0 1k\n.OP\n.END\n")
     mcopy_tree(fix_dir, "Fixtures", skip_ext=())

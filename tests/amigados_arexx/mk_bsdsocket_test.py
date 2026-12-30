@@ -29,11 +29,17 @@ def main():
     emit(b"\x67\x00"); f1 = len(code); emit(b"\x00\x00")
     emit(b"\x2C\x40")                     # movea.l d0, a6 (SocketBase)
 
-    # inet_addr("10.0.2.2") -> LVO -198 (0xFF3A)
+    # inet_addr("10.0.2.2") -> canonical LVO -180 (0xFF4C)
     emit(b"\x41\xF9"); ip_rel = len(code); relocs.append(ip_rel); emit(b"\x00\x00\x00\x00")
-    emit(b"\x4E\xAE\xFF\x3A")             # jsr -198(a6)
+    emit(b"\x4E\xAE\xFF\x4C")             # jsr -180(a6)
     emit(b"\x0C\x80\x0A\x00\x02\x02")     # cmpi.l #0x0A000202, d0
     emit(b"\x66\x00"); f2 = len(code); emit(b"\x00\x00")
+
+    # Inet_NtoA(0x0A000202) -> canonical LVO -174 (0xFF52)
+    emit(b"\x20\x3C\x0A\x00\x02\x02")     # move.l #0x0A000202, d0
+    emit(b"\x4E\xAE\xFF\x52")             # jsr -174(a6)
+    emit(b"\x4A\x80")                     # tst.l d0
+    emit(b"\x67\x00"); f4 = len(code); emit(b"\x00\x00")
 
     # socket(AF_INET=2, SOCK_STREAM=1, 0) -> LVO -30 (0xFFE2)
     emit(b"\x70\x02\x72\x01\x74\x00")     # moveq #2,d0; moveq #1,d1; moveq #0,d2
@@ -61,7 +67,7 @@ def main():
     emit(b"\x4E\x75")                     # rts
 
     fail_pos = len(code)
-    for fp in (f1, f2, f3):
+    for fp in (f1, f2, f3, f4):
         code[fp:fp+2] = wbe16(fail_pos - fp)
     emit(b"\x70\x14")                     # moveq #20, d0
     emit(b"\x4C\xDF\x7C\xFC")

@@ -171,7 +171,7 @@ APTR c_CreatePictureBitMapA(APTR dh, ggfx_pic_t *pic, const struct TagItem *tags
     return (APTR)(uintptr_t)__amiga_lvo_call(g_gfx, -918 /* AllocBitMap */, &r);
 }
 ULONG c_DoPictureMethodA(ggfx_pic_t *pic, ULONG method, const struct TagItem *tags) {
-    if (!pic) return 0;
+    if (!pic || !pic->pixels) return 0;
     if (method == 1 /* PICMTHD_SCALE */) {
         ULONG nw = am_tag_get(tags, GGFX_DestWidth, pic->width);
         ULONG nh = am_tag_get(tags, GGFX_DestHeight, pic->height);
@@ -189,6 +189,63 @@ ULONG c_DoPictureMethodA(ggfx_pic_t *pic, ULONG method, const struct TagItem *ta
         am_FreeMem(pic->pixels, pic->pix_bytes);
         pic->pixels = np; pic->pix_bytes = nbytes;
         pic->width = nw; pic->height = nh;
+        return 1;
+    } else if (method == 2 /* PICMTHD_CROP */) {
+        ULONG cx = am_tag_get(tags, GGFX_Base + 6U, 0);
+        ULONG cy = am_tag_get(tags, GGFX_Base + 7U, 0);
+        ULONG cw = am_tag_get(tags, GGFX_DestWidth, pic->width);
+        ULONG ch = am_tag_get(tags, GGFX_DestHeight, pic->height);
+        if (cx >= pic->width || cy >= pic->height || !cw || !ch) return 0;
+        if (cx + cw > pic->width) cw = pic->width - cx;
+        if (cy + ch > pic->height) ch = pic->height - cy;
+        ULONG nbytes = cw * ch * 4U;
+        ULONG *np = (ULONG *)am_AllocMem(nbytes, MEMF_PUBLIC);
+        if (!np) return 0;
+        for (ULONG y = 0; y < ch; y++) {
+            memcpy(np + y * cw, pic->pixels + (cy + y) * pic->width + cx, cw * 4U);
+        }
+        am_FreeMem(pic->pixels, pic->pix_bytes);
+        pic->pixels = np; pic->pix_bytes = nbytes;
+        pic->width = cw; pic->height = ch;
+        return 1;
+    } else if (method == 3 /* PICMTHD_FLIPX */) {
+        for (ULONG y = 0; y < pic->height; y++) {
+            ULONG *row = pic->pixels + y * pic->width;
+            for (ULONG x = 0; x < pic->width / 2U; x++) {
+                ULONG t = row[x]; row[x] = row[pic->width - 1U - x]; row[pic->width - 1U - x] = t;
+            }
+        }
+        return 1;
+    } else if (method == 4 /* PICMTHD_FLIPY */) {
+        for (ULONG y = 0; y < pic->height / 2U; y++) {
+            ULONG *r1 = pic->pixels + y * pic->width;
+            ULONG *r2 = pic->pixels + (pic->height - 1U - y) * pic->width;
+            for (ULONG x = 0; x < pic->width; x++) {
+                ULONG t = r1[x]; r1[x] = r2[x]; r2[x] = t;
+            }
+        }
+        return 1;
+    } else if (method == 5 /* PICMTHD_NEGATIVE */) {
+        ULONG n = pic->width * pic->height;
+        for (ULONG i = 0; i < n; i++) {
+            ULONG p = pic->pixels[i];
+            pic->pixels[i] = (p & 0xFF000000U) | ((~p) & 0x00FFFFFFU);
+        }
+        return 1;
+    } else if (method == 6 /* PICMTHD_TINT */) {
+        ULONG rgb = am_tag_get(tags, GGFX_Base + 8U, 0x00808080U);
+        ULONG ratio = am_tag_get(tags, GGFX_Base + 9U, 128U);
+        if (ratio > 256U) ratio = 256U;
+        ULONG inv = 256U - ratio;
+        ULONG tr = (rgb >> 16) & 0xFFU, tg = (rgb >> 8) & 0xFFU, tb = rgb & 0xFFU;
+        ULONG n = pic->width * pic->height;
+        for (ULONG i = 0; i < n; i++) {
+            ULONG p = pic->pixels[i];
+            ULONG r = (tr * ratio + ((p >> 16) & 0xFFU) * inv) >> 8;
+            ULONG g = (tg * ratio + ((p >> 8) & 0xFFU) * inv) >> 8;
+            ULONG b = (tb * ratio + (p & 0xFFU) * inv) >> 8;
+            pic->pixels[i] = (p & 0xFF000000U) | (r << 16) | (g << 8) | b;
+        }
         return 1;
     }
     return 1;
@@ -216,26 +273,70 @@ void c_UnLockPicture(ggfx_pic_t *pic, ULONG mode) {
     if (pic && pic->lock_count > 0) pic->lock_count--;
 }
 
+typedef struct {
+    ggfx_dh_t *dh;
+    ULONG sw, sh, dw, dh_h;
+} ggfx_ddh_t;
+
+APTR c_CreateDirectDrawHandleA(ggfx_dh_t *dh, ULONG sw, ULONG sh, ULONG dw, ULONG dh_h, const struct TagItem *tags) {
+    (void)tags;
+    if (!dh || !sw || !sh || !dw || !dh_h) return NULL;
+    ggfx_ddh_t *ddh = (ggfx_ddh_t *)am_AllocMem(sizeof(*ddh), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!ddh) return NULL;
+    ddh->dh = dh; ddh->sw = sw; ddh->sh = sh; ddh->dw = dw; ddh->dh_h = dh_h;
+    return ddh;
+}
+void c_DeleteDirectDrawHandle(ggfx_ddh_t *ddh) {
+    if (ddh) am_FreeMem(ddh, sizeof(*ddh));
+}
+BOOL c_DirectDrawTrueColorA(ggfx_ddh_t *ddh, const ULONG *array, LONG x, LONG y, const struct TagItem *tags) {
+    (void)tags;
+    if (!ddh || !ddh->dh || !array) return FALSE;
+    ggfx_ensure_libs();
+    if (!g_cgx) return FALSE;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[0] = (ULONG)(uintptr_t)array;
+    r.d[0] = 0; r.d[1] = 0; r.d[2] = ddh->sw * 4UL;
+    r.a[1] = (ULONG)(uintptr_t)ddh->dh->rp;
+    r.d[3] = (ULONG)x; r.d[4] = (ULONG)y;
+    r.d[5] = ddh->dw; r.d[6] = ddh->dh_h;
+    r.d[7] = RECTFMT_ARGB;
+    (void)__amiga_lvo_call(g_cgx, -126 /* WritePixelArray */, &r);
+    return TRUE;
+}
+ULONG c_SetPictureAttrsA(ggfx_pic_t *pic, const struct TagItem *tags) {
+    if (!pic || !tags) return 0;
+    ULONG cnt = 0;
+    for (const struct TagItem *t = tags; t->ti_Tag != TAG_DONE && cnt < 32; t++) {
+        if (t->ti_Tag == GGFX_PixFmt) { pic->pixfmt = t->ti_Data; cnt++; }
+    }
+    return cnt;
+}
+
 AMINET_LIB_BASE_STUBS(ggfx, ggfx_init)
-LVO_FN4(_gg_makepic,  c_MakePictureA,        "%a0", "%d0", "%d1", "%a1")
-LVO_FN2(_gg_loadpic,  c_LoadPictureA,        "%a0", "%a1")
-LVO_FN6(_gg_readpic,  c_ReadPictureA,        "%a0", "%a1", "%d0", "%d1", "%d2", "%d3")
-LVO_FN2(_gg_clonepic, c_ClonePictureA,       "%a0", "%a1")
-LVO_FN1(_gg_delpic,   c_DeletePicture,       "%a0")
-LVO_FN3(_gg_addpic,   c_AddPictureA,         "%a0", "%a1", "%a2")
-LVO_FN3(_gg_addpal,   c_AddPaletteA,         "%a0", "%a1", "%a2")
-LVO_FN5(_gg_addarr,   c_AddPixelArrayA,      "%a0", "%a1", "%d0", "%d1", "%a2")
-LVO_FN1(_gg_remch,    c_RemColorHandle,      "%a0")
-LVO_FN1(_gg_crpsm,    c_CreatePenShareMapA,  "%a0")
-LVO_FN1(_gg_delpsm,   c_DeletePenShareMap,   "%a0")
-LVO_FN4(_gg_obtdh,    c_ObtainDrawHandleA,   "%a0", "%a1", "%a2", "%a3")
-LVO_FN1(_gg_reldh,    c_ReleaseDrawHandle,   "%a0")
-LVO_FN5(_gg_drawpic,  c_DrawPictureA,        "%a0", "%a1", "%d0", "%d1", "%a2")
-LVO_FN3(_gg_crbm,     c_CreatePictureBitMapA,"%a0", "%a1", "%a2")
-LVO_FN3(_gg_dopic,    c_DoPictureMethodA,    "%a0", "%d0", "%a1")
-LVO_FN2(_gg_getattrs, c_GetPictureAttrsA,    "%a0", "%a1")
-LVO_FN3(_gg_lockpic,  c_LockPictureA,        "%a0", "%d0", "%a1")
-LVO_FN2(_gg_unlkpic,  c_UnLockPicture,       "%a0", "%d0")
+LVO_FN4(_gg_makepic,  c_MakePictureA,           "%a0", "%d0", "%d1", "%a1")
+LVO_FN2(_gg_loadpic,  c_LoadPictureA,           "%a0", "%a1")
+LVO_FN6(_gg_readpic,  c_ReadPictureA,           "%a0", "%a1", "%d0", "%d1", "%d2", "%d3")
+LVO_FN2(_gg_clonepic, c_ClonePictureA,          "%a0", "%a1")
+LVO_FN1(_gg_delpic,   c_DeletePicture,          "%a0")
+LVO_FN3(_gg_addpic,   c_AddPictureA,            "%a0", "%a1", "%a2")
+LVO_FN3(_gg_addpal,   c_AddPaletteA,            "%a0", "%a1", "%a2")
+LVO_FN5(_gg_addarr,   c_AddPixelArrayA,         "%a0", "%a1", "%d0", "%d1", "%a2")
+LVO_FN1(_gg_remch,    c_RemColorHandle,         "%a0")
+LVO_FN1(_gg_crpsm,    c_CreatePenShareMapA,     "%a0")
+LVO_FN1(_gg_delpsm,   c_DeletePenShareMap,      "%a0")
+LVO_FN4(_gg_obtdh,    c_ObtainDrawHandleA,      "%a0", "%a1", "%a2", "%a3")
+LVO_FN1(_gg_reldh,    c_ReleaseDrawHandle,      "%a0")
+LVO_FN5(_gg_drawpic,  c_DrawPictureA,           "%a0", "%a1", "%d0", "%d1", "%a2")
+LVO_FN3(_gg_crbm,     c_CreatePictureBitMapA,   "%a0", "%a1", "%a2")
+LVO_FN3(_gg_dopic,    c_DoPictureMethodA,       "%a0", "%d0", "%a1")
+LVO_FN2(_gg_getattrs, c_GetPictureAttrsA,       "%a0", "%a1")
+LVO_FN3(_gg_lockpic,  c_LockPictureA,           "%a0", "%d0", "%a1")
+LVO_FN2(_gg_unlkpic,  c_UnLockPicture,          "%a0", "%d0")
+LVO_FN6(_gg_crddh,    c_CreateDirectDrawHandleA,"%a0", "%d0", "%d1", "%d2", "%d3", "%a1")
+LVO_FN1(_gg_delddh,   c_DeleteDirectDrawHandle, "%a0")
+LVO_FN5(_gg_ddtc,     c_DirectDrawTrueColorA,   "%a0", "%a1", "%d0", "%d1", "%a2")
+LVO_FN2(_gg_setattrs, c_SetPictureAttrsA,       "%a0", "%a1")
 
 static const ULONG g_ggfx_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_ggfx_open_entry, (ULONG)_ggfx_close_entry, (ULONG)_ggfx_expunge_entry, (ULONG)_ggfx_extfunc_entry,
@@ -258,6 +359,10 @@ static const ULONG g_ggfx_functable[] __attribute__((used, section(".text.romtag
     (ULONG)_gg_getattrs, /* -126 */
     (ULONG)_gg_lockpic,  /* -132 */
     (ULONG)_gg_unlkpic,  /* -138 */
+    (ULONG)_gg_crddh,    /* -144 CreateDirectDrawHandleA */
+    (ULONG)_gg_delddh,   /* -150 DeleteDirectDrawHandle */
+    (ULONG)_gg_ddtc,     /* -156 DirectDrawTrueColorA */
+    (ULONG)_gg_setattrs, /* -162 SetPictureAttrsA */
     0xFFFFFFFFUL
 };
 AMINET_LIB_ROMTAG(ggfx, "guigfx.library", "guigfx 20.0 (Clean-Room)", 20)

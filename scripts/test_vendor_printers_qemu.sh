@@ -324,7 +324,7 @@ def main():
     full_log = []
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
-        log, ok = read_until(p, "Ai XBench 64 v0.7 active!", 120, log_buf=full_log)
+        log, ok = read_until(p, "AmI x64 v0.7 active!", 120, log_buf=full_log)
         if not ok or "[NET] Online:" not in log:
             print("FAIL: Workbench 3.2 or network did not come online")
             sys.exit(1)

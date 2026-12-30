@@ -792,6 +792,7 @@ lvo_bsd_inet_ntoa:
     movem.l %d2-%d7/%a2-%a6, -(%sp)
     move.l  %d0, -(%sp)
     jsr     bsd_inet_ntoa
+    move.l  %a0, %d0
     addq.l  #4, %sp
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts
@@ -810,6 +811,7 @@ lvo_bsd_gethostbyname:
     movem.l %d2-%d7/%a2-%a6, -(%sp)
     move.l  %a0, -(%sp)
     jsr     bsd_gethostbyname
+    move.l  %a0, %d0
     addq.l  #4, %sp
     movem.l (%sp)+, %d2-%d7/%a2-%a6
     rts

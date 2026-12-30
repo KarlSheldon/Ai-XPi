@@ -16,47 +16,789 @@
 #include "rtg/rtg_api.h"
 #include "k68_net.h"
 
-/* ==================== Shared Clipboard Storage (clipboard.device + iffparse) ==================== */
-#define CLIP_MAX_UNITS 4
-#define CLIP_MAX_SIZE  16384U
+/* ==================== Enhanced System-Wide Clipboard Engine ====================
+ * 16 units (0..15), dynamic buffers up to 4 MiB, 64-entry history ring,
+ * EA IFF-85 FTXT wrap/unwrap, MIME/content sniffing, pinning, deduplication,
+ * sensitive auto-expiry, ignored apps, pause toggle, and ENVARC:Clipboard/ persistence. */
+#define CLIP_PREFS_DIR  "/sys/Prefs/Env-Archive/Clipboard"
+#define CLIP_PREFS_PATH "/sys/Prefs/Env-Archive/Clipboard/prefs.ini"
+#define CLIP_HIST_PATH  "/sys/Prefs/Env-Archive/Clipboard/history.bin"
 
-static uint8_t *g_clip_buf[CLIP_MAX_UNITS];
-static ULONG    g_clip_len[CLIP_MAX_UNITS];
-static LONG     g_clip_id[CLIP_MAX_UNITS];
-static void   (*g_clip_hook)(int unit, const void *data, ULONG len) = NULL;
+typedef struct sys_clip_unit {
+    uint8_t *buf;
+    ULONG    cap;
+    ULONG    len;
+    LONG     clip_id;
+    uint32_t format;
+    uint32_t flags;
+    uint32_t timestamp;
+    char     mime[32];
+    char     source_app[32];
+    char     preview[96];
+} sys_clip_unit_t;
+
+typedef struct sys_clip_hist_slot {
+    BOOL     used;
+    uint32_t entry_id;
+    uint32_t unit;
+    uint8_t *buf;
+    ULONG    len;
+    uint32_t format;
+    uint32_t flags;
+    uint32_t timestamp;
+    uint32_t expires_sec;
+    char     mime[32];
+    char     source_app[32];
+    char     preview[96];
+} sys_clip_hist_slot_t;
+
+static sys_clip_unit_t      g_clip_units[CLIP_MAX_UNITS];
+static sys_clip_hist_slot_t g_clip_hist[CLIP_HIST_MAX];
+static int                  g_clip_hist_cnt = 0;
+static uint32_t             g_clip_next_id = 1U;
+static struct SysClipPrefs  g_clip_prefs;
+static BOOL                 g_clip_inited = FALSE;
+static void               (*g_clip_hook)(int unit, const void *data, ULONG len) = NULL;
 
 void sys_clip_set_hook(void (*fn)(int unit, const void *data, ULONG len)) {
     g_clip_hook = fn;
 }
 
-static void clip_ensure(int unit) {
-    if (unit < 0 || unit >= CLIP_MAX_UNITS) return;
-    if (!g_clip_buf[unit]) {
-        g_clip_buf[unit] = (uint8_t *)exec_alloc_mem(CLIP_MAX_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+static uint32_t clip_now_sec(void) {
+    return k68_rtc_now_sec();
+}
+
+static void clip_prefs_defaults(struct SysClipPrefs *p) {
+    k68_memset(p, 0, sizeof(*p));
+    p->enabled = 1U;
+    p->max_history = 64U;
+    p->max_item_kb = 1024U;
+    p->default_unit = 0U;
+    p->monitor_all_units = 1U;
+    p->persist_history = 1U;
+    p->dedupe = 1U;
+    p->auto_ftxt_wrap = 0U;
+    p->auto_ftxt_unwrap = 1U;
+    p->strip_formatting = 0U;
+    p->trim_whitespace = 0U;
+    p->sync_posix_x11 = 1U;
+    p->paused = 0U;
+    p->clear_sensitive_sec = 0U;
+    p->theme = 0U;
+    k68_strncpy(p->hotkey, "ctrl alt v", sizeof(p->hotkey) - 1);
+    k68_strncpy(p->ignored_apps, "Keychain,PasswordMgr", sizeof(p->ignored_apps) - 1);
+}
+
+static void clip_make_preview(const uint8_t *data, ULONG len, uint32_t fmt, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!data || len == 0) return;
+    if (fmt == CLIP_FMT_PNG) {
+        k68_snprintf(out, cap, "[PNG Image %lu bytes]", (unsigned long)len);
+        return;
+    }
+    if (fmt == CLIP_FMT_JPEG) {
+        k68_snprintf(out, cap, "[JPEG Image %lu bytes]", (unsigned long)len);
+        return;
+    }
+    if (fmt == CLIP_FMT_ILBM) {
+        k68_snprintf(out, cap, "[IFF/ILBM Picture %lu bytes]", (unsigned long)len);
+        return;
+    }
+    if (fmt == CLIP_FMT_AUDIO) {
+        k68_snprintf(out, cap, "[Audio Clip %lu bytes]", (unsigned long)len);
+        return;
+    }
+    if (fmt == CLIP_FMT_PDF) {
+        k68_snprintf(out, cap, "[PDF Document %lu bytes]", (unsigned long)len);
+        return;
+    }
+    if (fmt == CLIP_FMT_BINARY) {
+        k68_snprintf(out, cap, "[Binary Data %lu bytes]", (unsigned long)len);
+        return;
+    }
+    /* Skip FTXT header for preview if present */
+    const uint8_t *p = data;
+    ULONG plen = len;
+    if (fmt == CLIP_FMT_FTXT && len >= 20U &&
+        k68_memcmp(data, "FORM", 4) == 0 && k68_memcmp(data + 8, "FTXT", 4) == 0) {
+        ULONG off = 12U;
+        while (off + 8U <= len) {
+            ULONG csz = ((ULONG)data[off + 4] << 24) | ((ULONG)data[off + 5] << 16) |
+                        ((ULONG)data[off + 6] << 8) | (ULONG)data[off + 7];
+            if (k68_memcmp(data + off, "CHRS", 4) == 0) {
+                p = data + off + 8U;
+                plen = (off + 8U + csz <= len) ? csz : (len - off - 8U);
+                break;
+            }
+            off += 8U + csz + (csz & 1U);
+        }
+    }
+    size_t oi = 0;
+    for (ULONG i = 0; i < plen && oi + 1 < cap; i++) {
+        uint8_t c = p[i];
+        if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+        if (c == ' ' && oi > 0 && out[oi - 1] == ' ') continue;
+        if (c < 0x20U || c > 0x7EU) c = '.';
+        out[oi++] = (char)c;
+    }
+    while (oi > 0 && out[oi - 1] == ' ') oi--;
+    out[oi] = '\0';
+}
+
+static uint32_t clip_detect_format(const uint8_t *data, ULONG len, char *mime_out, size_t mime_sz) {
+    if (!data || len == 0) {
+        if (mime_out && mime_sz) k68_strncpy(mime_out, "empty", mime_sz - 1);
+        return CLIP_FMT_EMPTY;
+    }
+    if (len >= 12U && k68_memcmp(data, "FORM", 4) == 0) {
+        if (k68_memcmp(data + 8, "FTXT", 4) == 0) {
+            if (mime_out && mime_sz) k68_strncpy(mime_out, "application/x-iff-ftxt", mime_sz - 1);
+            return CLIP_FMT_FTXT;
+        }
+        if (k68_memcmp(data + 8, "ILBM", 4) == 0 || k68_memcmp(data + 8, "ANIM", 4) == 0) {
+            if (mime_out && mime_sz) k68_strncpy(mime_out, "image/x-ilbm", mime_sz - 1);
+            return CLIP_FMT_ILBM;
+        }
+        if (k68_memcmp(data + 8, "8SVX", 4) == 0 || k68_memcmp(data + 8, "AIFF", 4) == 0) {
+            if (mime_out && mime_sz) k68_strncpy(mime_out, "audio/x-8svx", mime_sz - 1);
+            return CLIP_FMT_AUDIO;
+        }
+    }
+    if (len >= 8U && data[0] == 0x89U && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') {
+        if (mime_out && mime_sz) k68_strncpy(mime_out, "image/png", mime_sz - 1);
+        return CLIP_FMT_PNG;
+    }
+    if (len >= 3U && data[0] == 0xFFU && data[1] == 0xD8U && data[2] == 0xFFU) {
+        if (mime_out && mime_sz) k68_strncpy(mime_out, "image/jpeg", mime_sz - 1);
+        return CLIP_FMT_JPEG;
+    }
+    if (len >= 4U && k68_memcmp(data, "RIFF", 4) == 0) {
+        if (mime_out && mime_sz) k68_strncpy(mime_out, "audio/wav", mime_sz - 1);
+        return CLIP_FMT_AUDIO;
+    }
+    if (len >= 4U && k68_memcmp(data, "%PDF", 4) == 0) {
+        if (mime_out && mime_sz) k68_strncpy(mime_out, "application/pdf", mime_sz - 1);
+        return CLIP_FMT_PDF;
+    }
+    /* Check text vs binary */
+    ULONG scan = (len < 256U) ? len : 256U;
+    ULONG bad = 0U;
+    for (ULONG i = 0; i < scan; i++) {
+        uint8_t c = data[i];
+        if (c == 0U) { bad = scan; break; }
+        if (c < 0x09U || (c > 0x0DU && c < 0x20U)) bad++;
+    }
+    if (bad > scan / 8U) {
+        if (mime_out && mime_sz) k68_strncpy(mime_out, "application/octet-stream", mime_sz - 1);
+        return CLIP_FMT_BINARY;
+    }
+    /* HTML snippet check */
+    if (len >= 6U) {
+        ULONG hlen = (len < 128U) ? len : 128U;
+        for (ULONG i = 0; i + 4U <= hlen; i++) {
+            if (data[i] == '<' && (k68_strnicmp((const char *)data + i, "<html", 5) == 0 ||
+                                   k68_strnicmp((const char *)data + i, "<div", 4) == 0 ||
+                                   k68_strnicmp((const char *)data + i, "<p>", 3) == 0 ||
+                                   k68_strnicmp((const char *)data + i, "<a ", 3) == 0 ||
+                                   k68_strnicmp((const char *)data + i, "<body", 5) == 0 ||
+                                   k68_strnicmp((const char *)data + i, "<span", 5) == 0)) {
+                if (mime_out && mime_sz) k68_strncpy(mime_out, "text/html", mime_sz - 1);
+                return CLIP_FMT_HTML;
+            }
+        }
+    }
+    /* File path / Amiga assign detection */
+    if ((len >= 4U && data[0] == '/' && (k68_strnicmp((const char *)data, "/sys/", 5) == 0 ||
+                                         k68_strnicmp((const char *)data, "/ram/", 5) == 0 ||
+                                         k68_strnicmp((const char *)data, "/usr/", 5) == 0)) ||
+        (len >= 4U && (k68_strnicmp((const char *)data, "SYS:", 4) == 0 ||
+                       k68_strnicmp((const char *)data, "RAM:", 4) == 0 ||
+                       k68_strnicmp((const char *)data, "DH0:", 4) == 0))) {
+        if (mime_out && mime_sz) k68_strncpy(mime_out, "text/uri-list", mime_sz - 1);
+        return CLIP_FMT_FILES;
+    }
+    if (mime_out && mime_sz) k68_strncpy(mime_out, "text/plain", mime_sz - 1);
+    return CLIP_FMT_TEXT;
+}
+
+static ULONG clip_unwrap_ftxt(const uint8_t *src, ULONG len, uint8_t *dst, ULONG cap) {
+    if (!src || len < 12U || !dst || cap == 0U) return 0U;
+    if (k68_memcmp(src, "FORM", 4) != 0 || k68_memcmp(src + 8, "FTXT", 4) != 0) return 0U;
+    ULONG off = 12U, out = 0U;
+    while (off + 8U <= len && out < cap) {
+        ULONG csz = ((ULONG)src[off + 4] << 24) | ((ULONG)src[off + 5] << 16) |
+                    ((ULONG)src[off + 6] << 8) | (ULONG)src[off + 7];
+        if (k68_memcmp(src + off, "CHRS", 4) == 0) {
+            ULONG avail = (off + 8U + csz <= len) ? csz : (len - off - 8U);
+            ULONG take = (avail < cap - out) ? avail : (cap - out);
+            k68_memcpy(dst + out, src + off + 8U, take);
+            out += take;
+        }
+        off += 8U + csz + (csz & 1U);
+    }
+    return out;
+}
+
+static uint8_t *clip_wrap_ftxt(const uint8_t *src, ULONG len, ULONG *out_len) {
+    ULONG pad = len & 1U;
+    ULONG total = 20U + len + pad;
+    ULONG form_sz = 12U + len + pad;
+    uint8_t *b = (uint8_t *)exec_alloc_mem(total, MEMF_PUBLIC);
+    if (!b) return NULL;
+    b[0] = 'F'; b[1] = 'O'; b[2] = 'R'; b[3] = 'M';
+    b[4] = (uint8_t)(form_sz >> 24); b[5] = (uint8_t)(form_sz >> 16);
+    b[6] = (uint8_t)(form_sz >> 8);  b[7] = (uint8_t)form_sz;
+    b[8] = 'F'; b[9] = 'T'; b[10] = 'X'; b[11] = 'T';
+    b[12] = 'C'; b[13] = 'H'; b[14] = 'R'; b[15] = 'S';
+    b[16] = (uint8_t)(len >> 24); b[17] = (uint8_t)(len >> 16);
+    b[18] = (uint8_t)(len >> 8);  b[19] = (uint8_t)len;
+    k68_memcpy(b + 20, src, len);
+    if (pad) b[20 + len] = 0;
+    *out_len = total;
+    return b;
+}
+
+static BOOL clip_is_ignored_app(const char *app) {
+    if (!app || !app[0] || !g_clip_prefs.ignored_apps[0]) return FALSE;
+    const char *p = g_clip_prefs.ignored_apps;
+    size_t al = k68_strlen(app);
+    while (*p) {
+        while (*p == ' ' || *p == ',') p++;
+        if (!*p) break;
+        const char *s = p;
+        while (*p && *p != ',') p++;
+        size_t tl = (size_t)(p - s);
+        while (tl > 0 && s[tl - 1] == ' ') tl--;
+        if (tl == al && k68_strnicmp(s, app, tl) == 0) return TRUE;
+    }
+    return FALSE;
+}
+
+static void clip_sweep_expired(void) {
+    uint32_t now = clip_now_sec();
+    for (int i = 0; i < g_clip_hist_cnt; ) {
+        sys_clip_hist_slot_t *s = &g_clip_hist[i];
+        if (s->used && (s->flags & CLIPF_SENSITIVE) && s->expires_sec > 0U && now >= s->expires_sec) {
+            if (s->buf && s->len > 0U) exec_free_mem(s->buf, s->len);
+            for (int j = i; j + 1 < g_clip_hist_cnt; j++) g_clip_hist[j] = g_clip_hist[j + 1];
+            k68_memset(&g_clip_hist[g_clip_hist_cnt - 1], 0, sizeof(g_clip_hist[0]));
+            g_clip_hist_cnt--;
+            continue;
+        }
+        i++;
     }
 }
 
+static void clip_hist_push_internal(int unit, const uint8_t *data, ULONG len, uint32_t fmt,
+                                    const char *mime, uint32_t flags, const char *src_app, BOOL allow_dedupe) {
+    if (!g_clip_prefs.enabled || g_clip_prefs.paused) return;
+    if (flags & CLIPF_NO_HISTORY) return;
+    if (!g_clip_prefs.monitor_all_units && unit != (int)g_clip_prefs.default_unit) return;
+    if (clip_is_ignored_app(src_app)) return;
+    if (!data || len == 0U) return;
+
+    clip_sweep_expired();
+    int max_h = (int)g_clip_prefs.max_history;
+    if (max_h < 4) max_h = 4;
+    if (max_h > CLIP_HIST_MAX) max_h = CLIP_HIST_MAX;
+
+    /* Deduplication against existing history */
+    if (allow_dedupe && g_clip_prefs.dedupe) {
+        for (int i = 0; i < g_clip_hist_cnt; i++) {
+            sys_clip_hist_slot_t *s = &g_clip_hist[i];
+            if (s->used && s->len == len && s->buf && k68_memcmp(s->buf, data, len) == 0) {
+                if (i == 0) {
+                    s->timestamp = clip_now_sec();
+                    return;
+                }
+                sys_clip_hist_slot_t keep = *s;
+                keep.timestamp = clip_now_sec();
+                for (int j = i; j > 0; j--) g_clip_hist[j] = g_clip_hist[j - 1];
+                g_clip_hist[0] = keep;
+                return;
+            }
+        }
+    }
+
+    /* Evict oldest unpinned entry if full */
+    while (g_clip_hist_cnt >= max_h) {
+        int ev = -1;
+        for (int i = g_clip_hist_cnt - 1; i >= 0; i--) {
+            if (!(g_clip_hist[i].flags & CLIPF_PINNED)) { ev = i; break; }
+        }
+        if (ev < 0) ev = g_clip_hist_cnt - 1;
+        if (g_clip_hist[ev].buf && g_clip_hist[ev].len > 0U) {
+            exec_free_mem(g_clip_hist[ev].buf, g_clip_hist[ev].len);
+        }
+        for (int j = ev; j + 1 < g_clip_hist_cnt; j++) g_clip_hist[j] = g_clip_hist[j + 1];
+        k68_memset(&g_clip_hist[g_clip_hist_cnt - 1], 0, sizeof(g_clip_hist[0]));
+        g_clip_hist_cnt--;
+    }
+
+    uint8_t *copy = (uint8_t *)exec_alloc_mem(len, MEMF_PUBLIC);
+    if (!copy) return;
+    k68_memcpy(copy, data, len);
+
+    for (int j = g_clip_hist_cnt; j > 0; j--) g_clip_hist[j] = g_clip_hist[j - 1];
+    g_clip_hist_cnt++;
+    sys_clip_hist_slot_t *ns = &g_clip_hist[0];
+    k68_memset(ns, 0, sizeof(*ns));
+    ns->used = TRUE;
+    ns->entry_id = g_clip_next_id++;
+    ns->unit = (uint32_t)unit;
+    ns->buf = copy;
+    ns->len = len;
+    ns->format = fmt;
+    ns->flags = flags | ((fmt == CLIP_FMT_FTXT || fmt == CLIP_FMT_ILBM) ? CLIPF_IFF : 0U);
+    ns->timestamp = clip_now_sec();
+    if ((flags & CLIPF_SENSITIVE) && g_clip_prefs.clear_sensitive_sec > 0U) {
+        ns->expires_sec = ns->timestamp + g_clip_prefs.clear_sensitive_sec;
+    }
+    if (mime) k68_strncpy(ns->mime, mime, sizeof(ns->mime) - 1);
+    k68_strncpy(ns->source_app, (src_app && src_app[0]) ? src_app : "System", sizeof(ns->source_app) - 1);
+    clip_make_preview(data, len, fmt, ns->preview, sizeof(ns->preview));
+}
+
+static void clip_seed_defaults(void) {
+    static const char *const s_txt1 = "Welcome to AmI x64 OS Enhanced System Clipboard (16 units, up to 4 MiB, IFF FTXT + DataTypes)";
+    static const char *const s_txt2 = "SYS:Tools/ClipManager  |  SYS:Prefs/Clipboard  |  CLIP:0..15";
+    static const char *const s_html = "<div class=\"badge\"><b>AmI x64 Clipboard</b> supports <i>HTML</i>, FTXT, PNG &amp; WAV!</div>";
+    static const char *const s_ftxt_body = "EA IFF-85 FTXT Clipboard Chunk (CHRS) shared with 68k apps!";
+
+    ULONG blen = (ULONG)k68_strlen(s_ftxt_body);
+    ULONG flen = 0U;
+    uint8_t *fbuf = clip_wrap_ftxt((const uint8_t *)s_ftxt_body, blen, &flen);
+    if (fbuf) {
+        clip_hist_push_internal(1, fbuf, flen, CLIP_FMT_FTXT, "application/x-iff-ftxt", CLIPF_IFF, "iffparse", FALSE);
+        exec_free_mem(fbuf, flen);
+    }
+    clip_hist_push_internal(0, (const uint8_t *)s_html, (ULONG)k68_strlen(s_html), CLIP_FMT_HTML, "text/html", 0U, "AmigaWeb", FALSE);
+    clip_hist_push_internal(0, (const uint8_t *)s_txt2, (ULONG)k68_strlen(s_txt2), CLIP_FMT_FILES, "text/uri-list", CLIPF_PINNED, "Workbench", FALSE);
+    (void)sys_clip_write_ex(0, 0, s_txt1, (ULONG)k68_strlen(s_txt1), 0U, "AmI x64 OS");
+}
+
+static void clip_load_prefs_disk(void) {
+    uint8_t *raw = (uint8_t *)exec_alloc_mem(2048U, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!raw) return;
+    uint32_t got = 0U;
+    if (vfs_read_all(CLIP_PREFS_PATH, raw, 2047U, &got) == 0 && got > 0U) {
+        raw[got] = '\0';
+        char *p = (char *)raw;
+        while (*p) {
+            char line[200];
+            size_t li = 0;
+            while (*p && *p != '\n' && *p != '\r' && li + 1 < sizeof(line)) line[li++] = *p++;
+            line[li] = '\0';
+            while (*p == '\n' || *p == '\r') p++;
+            if (!line[0] || line[0] == '#' || line[0] == '[') continue;
+            char *eq = k68_strchr(line, '=');
+            if (!eq) continue;
+            *eq++ = '\0';
+            uint32_t val = 0U;
+            for (const char *vp = eq; *vp >= '0' && *vp <= '9'; vp++) {
+                val = val * 10U + (uint32_t)(*vp - '0');
+            }
+            if (k68_strcmp(line, "enabled") == 0) g_clip_prefs.enabled = val ? 1U : 0U;
+            else if (k68_strcmp(line, "max_history") == 0 && val >= 4U && val <= CLIP_HIST_MAX) g_clip_prefs.max_history = val;
+            else if (k68_strcmp(line, "max_item_kb") == 0 && val >= 64U && val <= 4096U) g_clip_prefs.max_item_kb = val;
+            else if (k68_strcmp(line, "default_unit") == 0 && val < CLIP_MAX_UNITS) g_clip_prefs.default_unit = val;
+            else if (k68_strcmp(line, "monitor_all_units") == 0) g_clip_prefs.monitor_all_units = val ? 1U : 0U;
+            else if (k68_strcmp(line, "persist_history") == 0) g_clip_prefs.persist_history = val ? 1U : 0U;
+            else if (k68_strcmp(line, "dedupe") == 0) g_clip_prefs.dedupe = val ? 1U : 0U;
+            else if (k68_strcmp(line, "auto_ftxt_wrap") == 0) g_clip_prefs.auto_ftxt_wrap = val ? 1U : 0U;
+            else if (k68_strcmp(line, "auto_ftxt_unwrap") == 0) g_clip_prefs.auto_ftxt_unwrap = val ? 1U : 0U;
+            else if (k68_strcmp(line, "strip_formatting") == 0) g_clip_prefs.strip_formatting = val ? 1U : 0U;
+            else if (k68_strcmp(line, "trim_whitespace") == 0) g_clip_prefs.trim_whitespace = val ? 1U : 0U;
+            else if (k68_strcmp(line, "sync_posix_x11") == 0) g_clip_prefs.sync_posix_x11 = val ? 1U : 0U;
+            else if (k68_strcmp(line, "clear_sensitive_sec") == 0) g_clip_prefs.clear_sensitive_sec = val;
+            else if (k68_strcmp(line, "theme") == 0 && val <= 2U) g_clip_prefs.theme = val;
+            else if (k68_strcmp(line, "hotkey") == 0) k68_strncpy(g_clip_prefs.hotkey, eq, sizeof(g_clip_prefs.hotkey) - 1);
+            else if (k68_strcmp(line, "ignored_apps") == 0) k68_strncpy(g_clip_prefs.ignored_apps, eq, sizeof(g_clip_prefs.ignored_apps) - 1);
+        }
+    }
+    exec_free_mem(raw, 2048U);
+}
+
+static int clip_save_prefs_disk(void) {
+    (void)vfs_mkdir("/sys/Prefs/Env-Archive");
+    (void)vfs_mkdir(CLIP_PREFS_DIR);
+    char *buf = (char *)exec_alloc_mem(1024U, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!buf) return -1;
+    k68_snprintf(buf, 1024U,
+                 "[clipboard]\n"
+                 "enabled=%lu\nmax_history=%lu\nmax_item_kb=%lu\ndefault_unit=%lu\n"
+                 "monitor_all_units=%lu\npersist_history=%lu\ndedupe=%lu\n"
+                 "auto_ftxt_wrap=%lu\nauto_ftxt_unwrap=%lu\nstrip_formatting=%lu\n"
+                 "trim_whitespace=%lu\nsync_posix_x11=%lu\nclear_sensitive_sec=%lu\n"
+                 "theme=%lu\nhotkey=%s\nignored_apps=%s\n",
+                 (unsigned long)g_clip_prefs.enabled,
+                 (unsigned long)g_clip_prefs.max_history,
+                 (unsigned long)g_clip_prefs.max_item_kb,
+                 (unsigned long)g_clip_prefs.default_unit,
+                 (unsigned long)g_clip_prefs.monitor_all_units,
+                 (unsigned long)g_clip_prefs.persist_history,
+                 (unsigned long)g_clip_prefs.dedupe,
+                 (unsigned long)g_clip_prefs.auto_ftxt_wrap,
+                 (unsigned long)g_clip_prefs.auto_ftxt_unwrap,
+                 (unsigned long)g_clip_prefs.strip_formatting,
+                 (unsigned long)g_clip_prefs.trim_whitespace,
+                 (unsigned long)g_clip_prefs.sync_posix_x11,
+                 (unsigned long)g_clip_prefs.clear_sensitive_sec,
+                 (unsigned long)g_clip_prefs.theme,
+                 g_clip_prefs.hotkey,
+                 g_clip_prefs.ignored_apps);
+    int rc = vfs_write_all(CLIP_PREFS_PATH, buf, (uint32_t)k68_strlen(buf));
+    exec_free_mem(buf, 1024U);
+    return rc;
+}
+
+int sys_clip_sync_disk(BOOL save) {
+    if (!g_clip_inited) return -1;
+    if (save) {
+        (void)vfs_mkdir("/sys/Prefs/Env-Archive");
+        (void)vfs_mkdir(CLIP_PREFS_DIR);
+        /* Persist compact binary history (entries up to 32 KiB each, max 256 KiB total) */
+        ULONG cap = 262144U;
+        uint8_t *out = (uint8_t *)exec_alloc_mem(cap, MEMF_PUBLIC | MEMF_CLEAR);
+        if (!out) return -1;
+        ULONG pos = 8U;
+        uint32_t saved = 0U;
+        for (int i = g_clip_hist_cnt - 1; i >= 0; i--) {
+            sys_clip_hist_slot_t *s = &g_clip_hist[i];
+            if (!s->used || !s->buf || s->len == 0U || s->len > 32768U) continue;
+            if ((s->flags & CLIPF_SENSITIVE) != 0U) continue;
+            if (pos + 20U + 64U + s->len > cap) break;
+            uint32_t hdr[5];
+            hdr[0] = s->unit; hdr[1] = s->format; hdr[2] = s->flags; hdr[3] = s->timestamp; hdr[4] = s->len;
+            k68_memcpy(out + pos, hdr, 20U); pos += 20U;
+            k68_memcpy(out + pos, s->mime, 32U); pos += 32U;
+            k68_memcpy(out + pos, s->source_app, 32U); pos += 32U;
+            k68_memcpy(out + pos, s->buf, s->len); pos += s->len;
+            saved++;
+        }
+        uint32_t magic = 0x434C5031U; /* CLP1 */
+        k68_memcpy(out, &magic, 4U);
+        k68_memcpy(out + 4U, &saved, 4U);
+        int rc = vfs_write_all(CLIP_HIST_PATH, out, pos);
+        exec_free_mem(out, cap);
+        return rc;
+    } else {
+        uint8_t *raw = (uint8_t *)exec_alloc_mem(262144U, MEMF_PUBLIC | MEMF_CLEAR);
+        if (!raw) return -1;
+        uint32_t got = 0U;
+        if (vfs_read_all(CLIP_HIST_PATH, raw, 262144U, &got) != 0 || got < 8U) {
+            exec_free_mem(raw, 262144U);
+            return -1;
+        }
+        uint32_t magic = 0U, cnt = 0U;
+        k68_memcpy(&magic, raw, 4U);
+        k68_memcpy(&cnt, raw + 4U, 4U);
+        if (magic != 0x434C5031U) { exec_free_mem(raw, 262144U); return -1; }
+        ULONG pos = 8U;
+        for (uint32_t i = 0; i < cnt && pos + 84U <= got; i++) {
+            uint32_t hdr[5];
+            k68_memcpy(hdr, raw + pos, 20U); pos += 20U;
+            char mime[32], src[32];
+            k68_memcpy(mime, raw + pos, 32U); mime[31] = '\0'; pos += 32U;
+            k68_memcpy(src, raw + pos, 32U); src[31] = '\0'; pos += 32U;
+            if (pos + hdr[4] > got) break;
+            clip_hist_push_internal((int)hdr[0], raw + pos, hdr[4], hdr[1], mime, hdr[2], src, TRUE);
+            pos += hdr[4];
+        }
+        exec_free_mem(raw, 262144U);
+        return 0;
+    }
+}
+
+static void clip_ensure_init(void) {
+    if (g_clip_inited) return;
+    g_clip_inited = TRUE;
+    k68_memset(g_clip_units, 0, sizeof(g_clip_units));
+    k68_memset(g_clip_hist, 0, sizeof(g_clip_hist));
+    g_clip_hist_cnt = 0;
+    g_clip_next_id = 1U;
+    clip_prefs_defaults(&g_clip_prefs);
+    clip_load_prefs_disk();
+    if (g_clip_prefs.persist_history) (void)sys_clip_sync_disk(FALSE);
+    if (g_clip_hist_cnt == 0) clip_seed_defaults();
+}
+
+ULONG sys_clip_size(int unit) {
+    clip_ensure_init();
+    if (unit < 0 || unit >= CLIP_MAX_UNITS) return 0U;
+    return g_clip_units[unit].len;
+}
+
+ULONG sys_clip_write_ex(int unit, ULONG offset, const void *data, ULONG len, ULONG flags, const char *source_app) {
+    clip_ensure_init();
+    if (unit < 0 || unit >= CLIP_MAX_UNITS || !data) return 0U;
+    ULONG max_b = g_clip_prefs.max_item_kb * 1024U;
+    if (max_b < 65536U) max_b = 65536U;
+    if (max_b > CLIP_HARD_MAX_BYTES) max_b = CLIP_HARD_MAX_BYTES;
+    if (offset >= max_b) return 0U;
+
+    const uint8_t *wdata = (const uint8_t *)data;
+    ULONG wlen = len;
+    uint8_t *wrapped = NULL;
+    if (offset == 0U && ((flags & CLIPF_WRAP_FTXT) || g_clip_prefs.auto_ftxt_wrap)) {
+        char tmime[32];
+        if (clip_detect_format(wdata, wlen, tmime, sizeof(tmime)) == CLIP_FMT_TEXT) {
+            ULONG flen = 0U;
+            wrapped = clip_wrap_ftxt(wdata, wlen, &flen);
+            if (wrapped) { wdata = wrapped; wlen = flen; flags |= CLIPF_IFF; }
+        }
+    }
+    if (offset + wlen > max_b) wlen = max_b - offset;
+
+    sys_clip_unit_t *u = &g_clip_units[unit];
+    ULONG need = offset + wlen;
+    if (need > u->cap || !u->buf) {
+        ULONG ncap = u->cap ? u->cap : 4096U;
+        while (ncap < need && ncap < max_b) ncap <<= 1;
+        if (ncap < need) ncap = need;
+        if (ncap > max_b) ncap = max_b;
+        uint8_t *nb = (uint8_t *)exec_alloc_mem(ncap, MEMF_PUBLIC | MEMF_CLEAR);
+        if (!nb) {
+            if (wrapped) exec_free_mem(wrapped, wlen);
+            return 0U;
+        }
+        if (u->buf && offset > 0U && u->len > 0U) {
+            ULONG cp = (u->len < offset) ? u->len : offset;
+            k68_memcpy(nb, u->buf, cp);
+        }
+        if (u->buf && u->cap > 0U) exec_free_mem(u->buf, u->cap);
+        u->buf = nb;
+        u->cap = ncap;
+    }
+
+    if (wlen > 0U) k68_memcpy(u->buf + offset, wdata, wlen);
+    if (offset == 0U) u->len = wlen;
+    else if (offset + wlen > u->len) u->len = offset + wlen;
+    if (wrapped) exec_free_mem(wrapped, wlen);
+
+    u->clip_id++;
+    u->timestamp = clip_now_sec();
+    u->flags = flags;
+    u->format = clip_detect_format(u->buf, u->len, u->mime, sizeof(u->mime));
+    if (u->format == CLIP_FMT_FTXT || u->format == CLIP_FMT_ILBM) u->flags |= CLIPF_IFF;
+    k68_strncpy(u->source_app, (source_app && source_app[0]) ? source_app : "System", sizeof(u->source_app) - 1);
+    clip_make_preview(u->buf, u->len, u->format, u->preview, sizeof(u->preview));
+
+    if (offset == 0U && u->len > 0U) {
+        clip_hist_push_internal(unit, u->buf, u->len, u->format, u->mime, u->flags, u->source_app, TRUE);
+    }
+    if (g_clip_hook && wlen > 0U) g_clip_hook(unit, data, len);
+    return wlen;
+}
+
 ULONG sys_clip_write(int unit, ULONG offset, const void *data, ULONG len) {
-    if (unit < 0 || unit >= CLIP_MAX_UNITS || !data) return 0;
-    clip_ensure(unit);
-    if (!g_clip_buf[unit] || offset >= CLIP_MAX_SIZE) return 0;
+    return sys_clip_write_ex(unit, offset, data, len, 0U, "System");
+}
+
+ULONG sys_clip_read_ex(int unit, ULONG offset, void *data, ULONG len, ULONG flags, struct SysClipInfo *out_info) {
+    clip_ensure_init();
+    if (unit < 0 || unit >= CLIP_MAX_UNITS || !data) return 0U;
+    sys_clip_unit_t *u = &g_clip_units[unit];
+    if (out_info) (void)sys_clip_get_info(unit, out_info);
+    if (!u->buf || u->len == 0U) return 0U;
+
+    if (offset == 0U && u->format == CLIP_FMT_FTXT &&
+        ((flags & CLIPF_UNWRAP_FTXT) || g_clip_prefs.auto_ftxt_unwrap)) {
+        ULONG got = clip_unwrap_ftxt(u->buf, u->len, (uint8_t *)data, len);
+        if (got > 0U) return got;
+    }
+    if (offset >= u->len) return 0U;
     ULONG n = len;
-    if (offset + n > CLIP_MAX_SIZE) n = CLIP_MAX_SIZE - offset;
-    k68_memcpy(g_clip_buf[unit] + offset, data, n);
-    if (offset + n > g_clip_len[unit]) g_clip_len[unit] = offset + n;
-    g_clip_id[unit]++;
-    if (g_clip_hook && n > 0) g_clip_hook(unit, data, n);
+    if (offset + n > u->len) n = u->len - offset;
+    k68_memcpy(data, u->buf + offset, n);
     return n;
 }
 
 ULONG sys_clip_read(int unit, ULONG offset, void *data, ULONG len) {
-    if (unit < 0 || unit >= CLIP_MAX_UNITS || !data) return 0;
-    clip_ensure(unit);
-    if (!g_clip_buf[unit] || offset >= g_clip_len[unit]) return 0;
-    ULONG n = len;
-    if (offset + n > g_clip_len[unit]) n = g_clip_len[unit] - offset;
-    k68_memcpy(data, g_clip_buf[unit] + offset, n);
-    return n;
+    return sys_clip_read_ex(unit, offset, data, len, 0U, NULL);
+}
+
+void sys_clip_clear(int unit) {
+    clip_ensure_init();
+    int lo = (unit < 0) ? 0 : unit;
+    int hi = (unit < 0) ? (CLIP_MAX_UNITS - 1) : unit;
+    if (lo >= CLIP_MAX_UNITS || hi < 0) return;
+    for (int i = lo; i <= hi; i++) {
+        g_clip_units[i].len = 0U;
+        g_clip_units[i].format = CLIP_FMT_EMPTY;
+        g_clip_units[i].flags = 0U;
+        g_clip_units[i].clip_id++;
+        g_clip_units[i].mime[0] = '\0';
+        g_clip_units[i].preview[0] = '\0';
+    }
+}
+
+int sys_clip_get_info(int unit, struct SysClipInfo *out) {
+    clip_ensure_init();
+    if (!out || unit < 0 || unit >= CLIP_MAX_UNITS) return -1;
+    clip_sweep_expired();
+    k68_memset(out, 0, sizeof(*out));
+    sys_clip_unit_t *u = &g_clip_units[unit];
+    out->unit = (uint32_t)unit;
+    out->clip_id = (int32_t)u->clip_id;
+    out->len = (uint32_t)u->len;
+    out->format = u->format;
+    out->flags = u->flags;
+    out->timestamp = u->timestamp;
+    out->hist_count = (uint32_t)g_clip_hist_cnt;
+    out->paused = g_clip_prefs.paused;
+    ULONG mem = 0U;
+    for (int i = 0; i < CLIP_MAX_UNITS; i++) mem += g_clip_units[i].cap;
+    for (int i = 0; i < g_clip_hist_cnt; i++) mem += g_clip_hist[i].len;
+    out->total_mem_bytes = (uint32_t)mem;
+    k68_strncpy(out->mime, u->mime, sizeof(out->mime) - 1);
+    k68_strncpy(out->source_app, u->source_app, sizeof(out->source_app) - 1);
+    k68_strncpy(out->preview, u->preview, sizeof(out->preview) - 1);
+    return 0;
+}
+
+int sys_clip_hist_count(void) {
+    clip_ensure_init();
+    clip_sweep_expired();
+    return g_clip_hist_cnt;
+}
+
+int sys_clip_hist_get_meta(int idx, struct SysClipHistEntry *out) {
+    clip_ensure_init();
+    clip_sweep_expired();
+    if (!out || idx < 0 || idx >= g_clip_hist_cnt) return -1;
+    sys_clip_hist_slot_t *s = &g_clip_hist[idx];
+    k68_memset(out, 0, sizeof(*out));
+    out->entry_id = s->entry_id;
+    out->unit = s->unit;
+    out->len = (uint32_t)s->len;
+    out->format = s->format;
+    out->flags = s->flags;
+    out->timestamp = s->timestamp;
+    out->expires_sec = s->expires_sec;
+    k68_strncpy(out->mime, s->mime, sizeof(out->mime) - 1);
+    k68_strncpy(out->source_app, s->source_app, sizeof(out->source_app) - 1);
+    k68_strncpy(out->preview, s->preview, sizeof(out->preview) - 1);
+    return 0;
+}
+
+static int clip_find_hist_idx(uint32_t entry_id) {
+    for (int i = 0; i < g_clip_hist_cnt; i++) {
+        if (g_clip_hist[i].used && g_clip_hist[i].entry_id == entry_id) return i;
+    }
+    return -1;
+}
+
+ULONG sys_clip_hist_read_data(uint32_t entry_id, void *dst, ULONG cap) {
+    clip_ensure_init();
+    int i = clip_find_hist_idx(entry_id);
+    if (i < 0 || !dst || cap == 0U || !g_clip_hist[i].buf) return 0U;
+    ULONG take = (g_clip_hist[i].len < cap) ? g_clip_hist[i].len : cap;
+    k68_memcpy(dst, g_clip_hist[i].buf, take);
+    return take;
+}
+
+int sys_clip_hist_activate(uint32_t entry_id, int target_unit) {
+    clip_ensure_init();
+    int i = clip_find_hist_idx(entry_id);
+    if (i < 0 || !g_clip_hist[i].buf) return -1;
+    if (target_unit < 0 || target_unit >= CLIP_MAX_UNITS) target_unit = (int)g_clip_prefs.default_unit;
+    sys_clip_hist_slot_t *s = &g_clip_hist[i];
+    (void)sys_clip_write_ex(target_unit, 0, s->buf, s->len, s->flags | CLIPF_NO_HISTORY, s->source_app);
+    return 0;
+}
+
+int sys_clip_hist_set_pin(uint32_t entry_id, BOOL pinned) {
+    clip_ensure_init();
+    int i = clip_find_hist_idx(entry_id);
+    if (i < 0) return -1;
+    if (pinned) g_clip_hist[i].flags |= CLIPF_PINNED;
+    else g_clip_hist[i].flags &= ~CLIPF_PINNED;
+    return 0;
+}
+
+int sys_clip_hist_delete(int32_t entry_id) {
+    clip_ensure_init();
+    if (entry_id == -2) {
+        for (int i = 0; i < g_clip_hist_cnt; i++) {
+            if (g_clip_hist[i].buf && g_clip_hist[i].len > 0U) exec_free_mem(g_clip_hist[i].buf, g_clip_hist[i].len);
+        }
+        k68_memset(g_clip_hist, 0, sizeof(g_clip_hist));
+        g_clip_hist_cnt = 0;
+        return 0;
+    }
+    if (entry_id == -1) {
+        for (int i = 0; i < g_clip_hist_cnt; ) {
+            if (!(g_clip_hist[i].flags & CLIPF_PINNED)) {
+                if (g_clip_hist[i].buf && g_clip_hist[i].len > 0U) exec_free_mem(g_clip_hist[i].buf, g_clip_hist[i].len);
+                for (int j = i; j + 1 < g_clip_hist_cnt; j++) g_clip_hist[j] = g_clip_hist[j + 1];
+                k68_memset(&g_clip_hist[g_clip_hist_cnt - 1], 0, sizeof(g_clip_hist[0]));
+                g_clip_hist_cnt--;
+                continue;
+            }
+            i++;
+        }
+        return 0;
+    }
+    int i = clip_find_hist_idx((uint32_t)entry_id);
+    if (i < 0) return -1;
+    if (g_clip_hist[i].buf && g_clip_hist[i].len > 0U) exec_free_mem(g_clip_hist[i].buf, g_clip_hist[i].len);
+    for (int j = i; j + 1 < g_clip_hist_cnt; j++) g_clip_hist[j] = g_clip_hist[j + 1];
+    k68_memset(&g_clip_hist[g_clip_hist_cnt - 1], 0, sizeof(g_clip_hist[0]));
+    g_clip_hist_cnt--;
+    return 0;
+}
+
+void sys_clip_get_prefs(struct SysClipPrefs *out) {
+    clip_ensure_init();
+    if (out) *out = g_clip_prefs;
+}
+
+int sys_clip_set_prefs(const struct SysClipPrefs *in, BOOL save_envarc) {
+    clip_ensure_init();
+    if (!in) return -1;
+    g_clip_prefs = *in;
+    if (g_clip_prefs.max_history < 4U) g_clip_prefs.max_history = 4U;
+    if (g_clip_prefs.max_history > CLIP_HIST_MAX) g_clip_prefs.max_history = CLIP_HIST_MAX;
+    if (g_clip_prefs.max_item_kb < 64U) g_clip_prefs.max_item_kb = 64U;
+    if (g_clip_prefs.max_item_kb > 4096U) g_clip_prefs.max_item_kb = 4096U;
+    if (g_clip_prefs.default_unit >= CLIP_MAX_UNITS) g_clip_prefs.default_unit = 0U;
+    g_clip_prefs.hotkey[sizeof(g_clip_prefs.hotkey) - 1] = '\0';
+    g_clip_prefs.ignored_apps[sizeof(g_clip_prefs.ignored_apps) - 1] = '\0';
+    if (save_envarc) (void)clip_save_prefs_disk();
+    return 0;
+}
+
+int sys_clip_format_status(char *out, size_t cap) {
+    clip_ensure_init();
+    if (!out || cap == 0) return -1;
+    int used_units = 0;
+    ULONG mem = 0U;
+    for (int i = 0; i < CLIP_MAX_UNITS; i++) {
+        if (g_clip_units[i].len > 0U) used_units++;
+        mem += g_clip_units[i].cap;
+    }
+    for (int i = 0; i < g_clip_hist_cnt; i++) mem += g_clip_hist[i].len;
+    k68_snprintf(out, cap,
+                 "Clipboard:   AmI x64 Enhanced System Clipboard v47.2\n"
+                 "Units:       %d/%d active (max %lu KiB/item)\n"
+                 "History:     %d/%lu entries (%s)\n"
+                 "MemoryUsed:  %lu bytes\n"
+                 "AutoFTXT:    wrap=%lu unwrap=%lu dedupe=%lu persist=%lu\n"
+                 "Hotkey:      %s\n"
+                 "IgnoredApps: %s\n",
+                 used_units, CLIP_MAX_UNITS, (unsigned long)g_clip_prefs.max_item_kb,
+                 g_clip_hist_cnt, (unsigned long)g_clip_prefs.max_history,
+                 g_clip_prefs.paused ? "Paused" : (g_clip_prefs.enabled ? "Active" : "Disabled"),
+                 (unsigned long)mem,
+                 (unsigned long)g_clip_prefs.auto_ftxt_wrap,
+                 (unsigned long)g_clip_prefs.auto_ftxt_unwrap,
+                 (unsigned long)g_clip_prefs.dedupe,
+                 (unsigned long)g_clip_prefs.persist_history,
+                 g_clip_prefs.hotkey,
+                 g_clip_prefs.ignored_apps[0] ? g_clip_prefs.ignored_apps : "(none)");
+    return 0;
 }
 
 /* ==================== timer.device LVOs (-42..-66) ==================== */
@@ -581,7 +1323,7 @@ void sys_dev_init_base(const char *devName, struct Device *dev) {
             seg->ps_runAlert = 0x70004E75U; /* MOVEQ #0,D0 ; RTS */
             seg->ps_Version = 47U;
             seg->ps_Revision = 2U;
-            seg->ps_PED.ped_PrinterName = (char *)"AiX PDF/PostScript";
+            seg->ps_PED.ped_PrinterName = (char *)"AmI x64 PDF/PostScript";
             seg->ps_PED.ped_PrinterClass = (UBYTE)(PPC_COLORGFX | PPCF_EXTENDED);
             seg->ps_PED.ped_ColorClass = (UBYTE)PCC_YMCB;
             seg->ps_PED.ped_MaxColumns = 80U;
@@ -856,33 +1598,34 @@ LONG sys_dev_dispatch(const char *devName, struct IORequest *ior) {
         struct IOClipReq *cr = (struct IOClipReq *)ior;
         int unit = (int)sys_dev_unit_num(ior->io_Unit);
         if (unit < 0 || unit >= CLIP_MAX_UNITS) unit = 0;
+        clip_ensure_init();
         switch (raw_cmd) {
             case CMD_WRITE:
-                io->io_Actual = sys_clip_write(unit, io->io_Offset, io->io_Data, io->io_Length);
+                io->io_Actual = sys_clip_write_ex(unit, io->io_Offset, io->io_Data, io->io_Length, 0U, "clipboard.device");
                 io->io_Offset += io->io_Actual;
-                cr->io_ClipID = g_clip_id[unit];
+                cr->io_ClipID = g_clip_units[unit].clip_id;
                 return 0;
             case CMD_READ:
                 io->io_Actual = sys_clip_read(unit, io->io_Offset, io->io_Data, io->io_Length);
                 io->io_Offset += io->io_Actual;
                 return 0;
             case CMD_UPDATE:
-                g_clip_id[unit]++;
-                cr->io_ClipID = g_clip_id[unit];
+                g_clip_units[unit].clip_id++;
+                cr->io_ClipID = g_clip_units[unit].clip_id;
                 return 0;
             case CMD_RESET:
             case CMD_FLUSH:
                 return 0;
             case CMD_CLEAR:
-                g_clip_len[unit] = 0;
+                sys_clip_clear(unit);
                 return 0;
             case CBD_POST:
-                g_clip_id[unit]++;
-                cr->io_ClipID = g_clip_id[unit];
+                g_clip_units[unit].clip_id++;
+                cr->io_ClipID = g_clip_units[unit].clip_id;
                 return 0;
             case CBD_CURRENTREADID:
             case CBD_CURRENTWRITEID:
-                cr->io_ClipID = g_clip_id[unit];
+                cr->io_ClipID = g_clip_units[unit].clip_id;
                 return 0;
             case CBD_CHANGEHOOK:
                 if (io->io_Length == 0U) {
@@ -2840,7 +3583,7 @@ struct FileSysResource *sys_get_filesysres(void) {
     if (!g_fsr.fsr_Creator) {
         g_fsr.fsr_Node.ln_Type = NT_RESOURCE;
         g_fsr.fsr_Node.ln_Name = "FileSystem.resource";
-        g_fsr.fsr_Creator = "Ai X Rom v.07 (KS 40.68 compat)";
+        g_fsr.fsr_Creator = "AmI x64 Rom v.07 (KS 40.68 compat)";
         exec_new_list(&g_fsr.fsr_FileSysEntries, NT_RESOURCE);
     }
     return &g_fsr;

@@ -9,6 +9,7 @@
  *   Net / Media     : INET: (via TCP:), HTTPS:, URL:, FTP:, AHI: (via AUDIO:), MIDI:
  */
 #include "dos_aminet_handlers.h"
+#include "dos_aminet_handlers_ext.h"
 #include "k68_net.h"
 #include "devices/midi_api.h"
 
@@ -155,13 +156,13 @@ int dos_ext_is_nonfs(const char *name) {
     static const char *const k_nonfs[] = {
         "KCON:", "KRAW:", "VNC:", "VCON:", "VRAW:", "NEWCON:",
         "APIPE:", "AWNPIPE:", "DEV:", "MEM:", "ID:", "NOP:",
-        "INET:", "HTTPS:", "URL:", "FTP:", "AHI:", "MIDI:",
+        "INET:", "HTTPS:", "URL:", "FTP:", "SSL:", "TLS:", "NET:", "AHI:", "MIDI:",
         "SPOOL:", "PS:", "PDF:", NULL
     };
     for (int i = 0; k_nonfs[i]; i++) {
         if (ext_starts_with(name, k_nonfs[i])) return 1;
     }
-    return 0;
+    return dos_ext2_is_nonfs(name);
 }
 
 int dos_ext_device_class(const char *dev) {
@@ -174,14 +175,14 @@ int dos_ext_device_class(const char *dev) {
     }
     static const char *const k_fs[] = {
         "APIPE", "AWNPIPE", "DEV", "MEM", "ID",
-        "INET", "HTTPS", "URL", "FTP", "AHI", "MIDI",
+        "INET", "HTTPS", "URL", "FTP", "SSL", "TLS", "NET", "AHI", "MIDI",
         "SPOOL", "PS", "PDF", "ROOT", "FIFO", "ZERO", "RANDOM", "CLIP", "AUDIO", "TCP", "HTTP",
         NULL
     };
     for (int i = 0; k_fs[i]; i++) {
         if (k68_stricmp(dev, k_fs[i]) == 0) return 3;
     }
-    return 0;
+    return dos_ext2_device_class(dev);
 }
 
 void dos_ext_push_doslist(void (*push_fn)(const char *name, LONG type, APTR task, BPTR startup),
@@ -192,7 +193,7 @@ void dos_ext_push_doslist(void (*push_fn)(const char *name, LONG type, APTR task
         { "KCON", 2 }, { "KRAW", 2 }, { "VNC", 2 }, { "VCON", 2 }, { "VRAW", 2 }, { "NEWCON", 2 },
         { "NOP", 1 },
         { "APIPE", 3 }, { "AWNPIPE", 3 }, { "DEV", 3 }, { "MEM", 3 }, { "ID", 3 },
-        { "INET", 3 }, { "HTTPS", 3 }, { "URL", 3 }, { "FTP", 3 },
+        { "INET", 3 }, { "HTTPS", 3 }, { "URL", 3 }, { "FTP", 3 }, { "SSL", 3 }, { "TLS", 3 }, { "NET", 3 },
         { "AHI", 3 }, { "MIDI", 3 }, { "SPOOL", 3 }, { "PS", 3 }, { "PDF", 3 },
         { "ROOT", 3 }, { "FIFO", 3 }, { "ZERO", 3 }, { "RANDOM", 3 },
         { "CLIP", 3 }, { "AUDIO", 3 }, { "TCP", 3 }, { "HTTP", 3 },
@@ -204,6 +205,7 @@ void dos_ext_push_doslist(void (*push_fn)(const char *name, LONG type, APTR task
             push_fn(k_ext_devs[i].name, 0L, t, 0);
         }
     }
+    dos_ext2_push_doslist(push_fn, has_fn, con_t, fs_t);
 }
 
 /* ==================== ROOT: Virtual Directory ==================== */
@@ -211,6 +213,16 @@ void dos_ext_push_doslist(void (*push_fn)(const char *name, LONG type, APTR task
 int dos_ext_is_root_path(const char *name) {
     if (!name) return 0;
     return (k68_stricmp(name, "ROOT:") == 0 || k68_stricmp(name, "ROOT:/") == 0);
+}
+
+int dos_ext_is_vdir_path(const char *name) {
+    if (dos_ext_is_root_path(name)) return 1;
+    return dos_ext2_is_vdir_path(name);
+}
+
+int dos_ext_vdir_fill_entries(const char *path, fs_dirent_t *ents, int max_ents) {
+    if (dos_ext_is_root_path(path)) return dos_ext_root_fill_entries(ents, max_ents);
+    return dos_ext2_vdir_fill_entries(path, ents, max_ents);
 }
 
 static int ext_has_dirent(const fs_dirent_t *ents, int n, const char *name) {
@@ -652,8 +664,9 @@ int dos_ext_open(const char *name, LONG mode,
         return id;
     }
 
-    /* HTTPS: / URL: handler */
-    if (ext_starts_with(name, "HTTPS:") || ext_starts_with(name, "URL:")) {
+    /* HTTPS: / SSL: / TLS: / URL: handler */
+    if (ext_starts_with(name, "HTTPS:") || ext_starts_with(name, "SSL:") ||
+        ext_starts_with(name, "TLS:")   || ext_starts_with(name, "URL:")) {
         char url[224];
         if (ext_starts_with(name, "URL:")) {
             const char *u = name + 4;
@@ -663,7 +676,7 @@ int dos_ext_open(const char *name, LONG mode,
                 k68_snprintf(url, sizeof(url), "http://%s", u);
             }
         } else {
-            const char *hp = name + 6;
+            const char *hp = ext_starts_with(name, "HTTPS:") ? (name + 6) : (name + 4);
             if (hp[0] == '/' && hp[1] == '/') hp += 2;
             k68_snprintf(url, sizeof(url), "https://%s", hp);
         }
@@ -724,10 +737,16 @@ int dos_ext_open(const char *name, LONG mode,
         return id;
     }
 
-    return -1;
+    /* Wave 2 Aminet handlers in .extrom (returned as ext_id 100+) */
+    {
+        int id2 = dos_ext2_open(name, mode, is_con_out, is_raw_out, is_nil_out, is_prt_out, size_out);
+        if (id2 >= 0) return 100 + id2;
+        return id2;
+    }
 }
 
 LONG dos_ext_read(int ext_id, void *buf, LONG len, uint64_t *pos, int *eof) {
+    if (ext_id >= 100) return dos_ext2_read(ext_id - 100, buf, len, pos, eof);
     if (ext_id < 0 || ext_id >= DOS_EXT_MAX || !g_ext[ext_id].in_use || !buf || len < 0) {
         dos_set_ioerr(ERR_OBJECT_NOT_FOUND);
         return -1;
@@ -816,6 +835,7 @@ LONG dos_ext_read(int ext_id, void *buf, LONG len, uint64_t *pos, int *eof) {
 }
 
 LONG dos_ext_write(int ext_id, const void *buf, LONG len, uint64_t *pos) {
+    if (ext_id >= 100) return dos_ext2_write(ext_id - 100, buf, len, pos);
     if (ext_id < 0 || ext_id >= DOS_EXT_MAX || !g_ext[ext_id].in_use || !buf || len < 0) {
         dos_set_ioerr(ERR_OBJECT_NOT_FOUND);
         return -1;
@@ -929,6 +949,7 @@ LONG dos_ext_write(int ext_id, const void *buf, LONG len, uint64_t *pos) {
 }
 
 LONG dos_ext_seek(int ext_id, LONG offset, LONG mode, uint64_t *pos, uint64_t size) {
+    if (ext_id >= 100) return dos_ext2_seek(ext_id - 100, offset, mode, pos, size);
     if (ext_id < 0 || ext_id >= DOS_EXT_MAX || !g_ext[ext_id].in_use) {
         dos_set_ioerr(ERR_OBJECT_NOT_FOUND);
         return -1;
@@ -948,6 +969,7 @@ LONG dos_ext_seek(int ext_id, LONG offset, LONG mode, uint64_t *pos, uint64_t si
 }
 
 void dos_ext_close(int ext_id) {
+    if (ext_id >= 100) { dos_ext2_close(ext_id - 100); return; }
     if (ext_id < 0 || ext_id >= DOS_EXT_MAX || !g_ext[ext_id].in_use) return;
     dos_ext_handle_t *h = &g_ext[ext_id];
     if (h->kind == EXT_KIND_APIPE && h->mode == MODE_NEWFILE && h->cmd[0]) {

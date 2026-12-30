@@ -14,7 +14,7 @@
 
 /* ==================== CyberGraphX v41 Constants & Structs ==================== */
 #define CYBERGFXNAME              "cybergraphics.library"
-#define CYBERGFX_INCLUDE_VERSION  41UL
+#define CYBERGFX_INCLUDE_VERSION  52UL
 
 #define CYBRMATTR_XMOD         0x80000001UL
 #define CYBRMATTR_BPPIX        0x80000002UL
@@ -25,6 +25,7 @@
 #define CYBRMATTR_DEPTH        0x80000007UL
 #define CYBRMATTR_ISCYBERGFX   0x80000008UL
 #define CYBRMATTR_ISLINEARMEM  0x80000009UL
+#define CYBRMATTR_COLORMAP     0x8000000AUL
 
 #define CYBRIDATTR_PIXFMT      0x80000001UL
 #define CYBRIDATTR_WIDTH       0x80000002UL
@@ -54,6 +55,7 @@
 
 #define PIXFMT_LUT8     0UL
 #define PIXFMT_RGB15    1UL
+#define PIXFMT_RGB15X   2UL
 #define PIXFMT_BGR15    2UL
 #define PIXFMT_RGB15PC  3UL
 #define PIXFMT_BGR15PC  4UL
@@ -72,6 +74,7 @@
 #define RECTFMT_ARGB    2UL
 #define RECTFMT_LUT8    3UL
 #define RECTFMT_GREY8   4UL
+#define RECTFMT_RAW     5UL
 
 #define CTABFMT_XRGB8   0UL
 
@@ -92,11 +95,74 @@
 #define UBMI_UPDATERECTS  0x85001001UL
 #define UBMI_REALLYUNLOCK 0x85001002UL
 
+struct RectList {
+    struct RectList *rl_next;
+    ULONG            rl_num;
+    struct Rectangle rect[1];
+};
+
+#ifndef BMB_ROOTMAP
+#define BMB_ROOTMAP 5UL
+#define BMF_ROOTMAP (1UL << BMB_ROOTMAP)
+#endif
 #ifndef BMF_SPECIALFMT
 #define BMB_SPECIALFMT 7UL
 #define BMF_SPECIALFMT (1UL << BMB_SPECIALFMT)
 #endif
+#ifndef BMB_3DTARGET
+#define BMB_3DTARGET 8UL
+#define BMF_3DTARGET (1UL << BMB_3DTARGET)
+#endif
 #define SHIFT_PIXFMT(fmt) (((ULONG)(fmt)) << 24UL)
+#define BMF_REQUESTVMEM   (BMF_MINPLANES | BMF_DISPLAYABLE)
+
+/* ProcessPixelArray() operations & tags (v50) */
+#define POP_BRIGHTEN   0UL
+#define POP_DARKEN     1UL
+#define POP_SETALPHA   2UL
+#define POP_TINT       3UL
+#define POP_BLUR       4UL
+#define POP_COLOR2GREY 5UL
+#define POP_NEGATIVE   6UL
+#define POP_NEGFADE    7UL
+#define POP_TINTFADE   8UL
+#define POP_GRADIENT   9UL
+#define POP_SHIFTRGB   10UL
+
+#define RGBSHIFT_BGR 1UL
+#define RGBSHIFT_BRG 2UL
+#define RGBSHIFT_GBR 3UL
+#define RGBSHIFT_GRB 4UL
+#define RGBSHIFT_RBG 5UL
+
+#define PPAOPTAG_FADEFULLSCALE 0x85231020UL
+#define PPAOPTAG_FADEOFFSET    0x85231021UL
+#define PPAOPTAG_GRADIENTTYPE  0x85231022UL
+
+#define GRADTYPE_HORIZONTAL   0UL
+#define GRADTYPE_VERTICAL     1UL
+#define GRADTYPE_RECTANGLE    2UL
+#define GRADTYPE_LINEAR_ANGLE 3UL
+#define GRADTYPE_RADIAL       4UL
+#define GRADIENT_NUMTYPES     2UL
+
+#define PPAOPTAG_GRADCOLOR1    0x85231023UL
+#define PPAOPTAG_GRADCOLOR2    0x85231024UL
+#define PPAOPTAG_GRADFULLSCALE PPAOPTAG_FADEFULLSCALE
+#define PPAOPTAG_GRADOFFSET    PPAOPTAG_FADEOFFSET
+#define PPAOPTAG_RGBMASK       0x85231025UL
+#define PPAOPTAG_GRADSYMCENTER 0x85231026UL
+
+/* BltBitMap(RastPort)Alpha() tags (v50) */
+#define BLTBMA_MIXLEVEL       0x88802000UL
+#define BLTBMA_USESOURCEALPHA 0x88802001UL
+#define BLTBMA_GLOBALALPHA    BLTBMA_MIXLEVEL
+#define BLTBMA_DESTALPHAVALUE 0x88802002UL
+
+#define DESTALPHAVALUE_UNDEFINED 0UL
+#define DESTALPHAVALUE_ONE       1UL
+#define DESTALPHAVALUE_USESOURCE 2UL
+#define DESTALPHAVALUE_USEDEST   3UL
 
 struct CyberModeNode {
     struct Node     Node;
@@ -312,15 +378,16 @@ struct TrueColorInfo {
 #define PICASSOIV_VRAM_BASE 0x40000000UL
 #define PICASSOIV_VRAM_SIZE (16UL * 1024UL * 1024UL)
 
-/* Internal hook called by graphics.library AllocBitMap */
+/* Internal hooks called by graphics.library AllocBitMap / FreeBitMap */
 void rtg_attach_bitmap_from_alloc(struct BitMap *bm, ULONG flags, struct BitMap *friend_bm);
+void rtg_detach_bitmap_on_free(struct BitMap *bm);
 void rtg_seed_picasso_modes(void);
 const char *rtg_rgbformat_name(RGBFTYPE fmt);
 ULONG rtg_pixfmt_to_rgbfb(ULONG pixfmt);
 ULONG rtg_rgbfb_to_pixfmt(RGBFTYPE fmt);
 UBYTE rtg_rgbfb_bpp(RGBFTYPE fmt);
 
-/* CyberGraphX v41.20 (22 functions) */
+/* CyberGraphX v52.0 (29 public functions) */
 BOOL         CGX_IsCyberModeID(ULONG displayID);
 ULONG        CGX_BestCModeIDTagList(const struct TagItem *tags);
 ULONG        CGX_CModeRequestTagList(APTR requester, const struct TagItem *tags);
@@ -348,6 +415,7 @@ ULONG        CGX_FillPixelArray(struct RastPort *rp, UWORD destX, UWORD destY,
 void         CGX_DoCDrawMethodTagList(struct Hook *hook, struct RastPort *rp,
                                       const struct TagItem *tags);
 void         CGX_CVideoCtrlTagList(struct ViewPort *vp, const struct TagItem *tags);
+ULONG        CGX_GetDPMSLevel(struct ViewPort *vp);
 APTR         CGX_LockBitMapTagList(APTR bm, const struct TagItem *tags);
 void         CGX_UnLockBitMap(APTR handle);
 void         CGX_UnLockBitMapTagList(APTR handle, const struct TagItem *tags);
@@ -357,6 +425,29 @@ ULONG        CGX_WriteLUTPixelArray(APTR srcRect, UWORD srcX, UWORD srcY, UWORD 
                                     struct RastPort *rp, APTR colorTab,
                                     UWORD destX, UWORD destY, UWORD sizeX, UWORD sizeY,
                                     UBYTE ctFormat);
+/* V43-V52 extended functions */
+ULONG        CGX_WritePixelArrayAlpha(APTR srcRect, UWORD srcX, UWORD srcY, UWORD srcMod,
+                                      struct RastPort *rp, UWORD destX, UWORD destY,
+                                      UWORD sizeX, UWORD sizeY, ULONG globalAlpha);
+void         CGX_BltTemplateAlpha(UBYTE *srcTemplate, LONG srcX, LONG srcMod,
+                                  struct RastPort *rp, LONG destX, LONG destY,
+                                  LONG sizeX, LONG sizeY);
+void         CGX_ProcessPixelArray(struct RastPort *rp, ULONG destX, ULONG destY,
+                                   ULONG sizeX, ULONG sizeY, ULONG operation,
+                                   LONG value, const struct TagItem *tags);
+ULONG        CGX_BltBitMapAlpha(struct BitMap *srcBM, WORD srcX, WORD srcY,
+                                struct BitMap *dstBM, WORD dstX, WORD dstY,
+                                WORD sizeX, WORD sizeY, const struct TagItem *tags);
+ULONG        CGX_BltBitMapRastPortAlpha(struct BitMap *srcBM, WORD srcX, WORD srcY,
+                                        struct RastPort *dstRP, WORD dstX, WORD dstY,
+                                        WORD sizeX, WORD sizeY, const struct TagItem *tags);
+LONG         CGX_ScalePixelArrayAlpha(APTR srcRect, UWORD srcW, UWORD srcH, UWORD srcMod,
+                                      struct RastPort *rp, UWORD destX, UWORD destY,
+                                      UWORD destW, UWORD destH, ULONG globalAlpha);
+LONG         CGX_ScaleMapRastPortAlpha(struct BitMap *srcBM, ULONG srcX, ULONG srcY,
+                                       ULONG srcW, ULONG srcH, struct RastPort *rp,
+                                       ULONG destX, ULONG destY, ULONG destW, ULONG destH,
+                                       const struct TagItem *tags);
 
 /* Picasso96API v2.40 (28 functions) */
 struct BitMap *P96_AllocBitMap(ULONG sizeX, ULONG sizeY, ULONG depth, ULONG flags,

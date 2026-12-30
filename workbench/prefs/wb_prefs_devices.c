@@ -5,7 +5,7 @@
 #include "intuition/intuition.h"
 #include "k68_net.h"
 
-/* Clean-room Ai XBench 64 v0.7 Device & Network Sharing Preferences:
+/* Clean-room AmI x64 v0.7 Device & Network Sharing Preferences:
  *   1. Bluetooth Prefs        (ENVARC:Sys/bluetooth.ini)
  *   2. Joypad / Controller    (ENVARC:Sys/joypad.ini)
  *   3. Share / Net Announce   (ENVARC:Sys/shares.ini)
@@ -861,7 +861,7 @@ static void x86_ev(struct Window *w, struct IntuiMessage *im) {
             x86_push_policy(st, i);
         } else if ((gid == 8 || gid == 9) && i < st->cnt) { /* Test Port Msg / Test ARexx PING */
             char buf[224];
-            const char *msg = (gid == 8) ? "AiXBench-01" : "PING";
+            const char *msg = (gid == 8) ? "AmI x64-01" : "PING";
             wb_strcpy(buf, msg);
             pv_x64_w32(KPV_X64_ARG0, (uint32_t)i);
             pv_x64_w32(KPV_X64_ARG1, 0U);

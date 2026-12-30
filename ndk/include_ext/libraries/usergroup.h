@@ -1,4 +1,4 @@
-/* Clean-room usergroup.h for Ai XBench 64 v0.7 (usergroup.library v4.5) */
+/* Clean-room usergroup.h for AmI x64 v0.7 (usergroup.library v4.5) */
 #ifndef LIBRARIES_USERGROUP_H
 #define LIBRARIES_USERGROUP_H
 #include <exec/types.h>

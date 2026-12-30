@@ -262,7 +262,7 @@ typedef struct VkFenceCreateInfo { VkStructureType sType; const void *pNext; VkF
 typedef struct VkSemaphoreCreateInfo { VkStructureType sType; const void *pNext; VkFlags flags; } VkSemaphoreCreateInfo;
 typedef struct VkBufferCopy { VkDeviceSize srcOffset, dstOffset, size; } VkBufferCopy;
 
-/* AiX Vertex struct for direct Vulkan triangle submission helper */
+/* AmI x64 Vertex struct for direct Vulkan triangle submission helper */
 typedef struct AiXVkVertex {
     int32_t  sx, sy;
     uint32_t sz;

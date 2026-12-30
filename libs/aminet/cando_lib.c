@@ -791,7 +791,7 @@ LONG c_CanDoRunDeck(LONG arglen, STRPTR argptr, APTR wb_msg, struct CanDoBase *c
     if (win) {
         cd_GT_RefreshWindow(win);
         char status[64];
-        am_strcpy(status, "CanDo v3 Deck Ready (Ai-X Clean-Room)");
+        am_strcpy(status, "CanDo v3 Deck Ready (AmI x64 Clean-Room)");
         cd_render_deck_panel(win, deck, status);
 
         ULONG wsig = (win->UserPort) ? (1UL << win->UserPort->mp_SigBit) : 0UL;
@@ -1023,5 +1023,5 @@ static const ULONG g_cando_functable[] __attribute__((used, section(".text.romta
 };
 
 AMINET_LIB_ROMTAG_EX(cando, "cando.library",
-                     "cando 3.0 (28.12.2026) Ai-X Clean-Room\r\n",
+                     "cando 3.0 (28.12.2026) AmI x64 Clean-Room\r\n",
                      3, sizeof(struct CanDoBase))

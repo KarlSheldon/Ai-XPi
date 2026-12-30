@@ -342,7 +342,7 @@ int main(int argc, char **argv) {
         pdf_doc_close(doc);
     }
 
-    const char *queries[] = {"toolbar.library", "amigaconv", "GDrive", "SetCPU", "Ai XBench"};
+    const char *queries[] = {"toolbar.library", "amigaconv", "GDrive", "SetCPU", "AmI x64"};
     for (int q = 0; q < 5; q++) {
         pdf_search_hit_t hits[64];
         int nh = pdf_catalog_search(&cat, queries[q], hits, 64);

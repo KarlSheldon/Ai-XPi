@@ -30,6 +30,20 @@ def read_vdi_uuid(vdi_path):
         raise RuntimeError(f"Invalid VDI signature: 0x{sig:08X} (expected 0xBEDA107F)")
     return str(uuid.UUID(bytes_le=hdr[0x188:0x198]))
 
+def set_vdi_uuid(vdi_path, create_uuid, modify_uuid=None):
+    with open(vdi_path, "r+b") as f:
+        hdr = bytearray(f.read(512))
+        if len(hdr) < 0x1A8:
+            raise RuntimeError(f"VDI header too short: {len(hdr)} bytes")
+        sig = struct.unpack_from("<I", hdr, 0x40)[0]
+        if sig != 0xBEDA107F:
+            raise RuntimeError(f"Invalid VDI signature: 0x{sig:08X} (expected 0xBEDA107F)")
+        hdr[0x188:0x198] = uuid.UUID(create_uuid).bytes_le
+        if modify_uuid:
+            hdr[0x198:0x1A8] = uuid.UUID(modify_uuid).bytes_le
+        f.seek(0)
+        f.write(hdr)
+
 def vbox_machine_xml_inner(name, vm_uuid, disk_uuid, ram_mb, cpus, indent="      "):
     i = indent
     return (
@@ -89,7 +103,7 @@ def build_ovf(name, vm_uuid, ova_disk_uuid, raw_bytes, vmdk_name, vmdk_bytes, ra
         f'vbox:uuid="{ova_disk_uuid}"/>\n'
         '  </DiskSection>\n'
         '  <VirtualSystem ovf:id="' + name + '">\n'
-        '    <Info>Ai XBench 64 v0.7 / Ai X Rom v.07 (compatible with Kickstart 3.1/3.2, Workbench 3.1/3.2, AmigaDOS, MC68060 + POSIX glibc 2.39)</Info>\n'
+        '    <Info>AmI x64 v0.7 / AmI x64 Rom v.07 (compatible with Kickstart 3.1/3.2, Workbench 3.1/3.2, AmigaDOS, MC68060 + POSIX glibc 2.39)</Info>\n'
         '    <OperatingSystemSection ovf:id="102" vbox:ostype="Other_64">\n'
         '      <Info>The kind of installed guest operating system</Info>\n'
         '      <Description>Other/Unknown (64-bit)</Description>\n'
@@ -161,7 +175,7 @@ def build_vbox(name, vm_uuid, vdi_uuid, vdi_name, ram_mb, cpus):
         f'        <HardDisk uuid="{{{vdi_uuid}}}" location="{vdi_name}" format="VDI" type="Normal"/>\n'
         '      </HardDisks>\n'
         '    </MediaRegistry>\n'
-        '    <Description>Ai XBench 64 v0.7 / Ai X Rom v.07 (compatible with Kickstart 3.1/3.2, Workbench 3.1/3.2, AmigaDOS, MC68060 + POSIX glibc 2.39)</Description>\n'
+        '    <Description>AmI x64 v0.7 / AmI x64 Rom v.07 (compatible with Kickstart 3.1/3.2, Workbench 3.1/3.2, AmigaDOS, MC68060 + POSIX glibc 2.39)</Description>\n'
         '    <Hardware>\n'
         f'{hw_inner}'
         '    </Hardware>\n'
@@ -177,6 +191,7 @@ def main():
     ap.add_argument("--ram-mb", type=int, default=2048)
     ap.add_argument("--cpus", type=int, default=2)
     ap.add_argument("--readme", default=None)
+    ap.add_argument("--vdi-uuid", default=None, help="Optional fixed VDI UUID (defaults to deterministic UUIDv5)")
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -193,10 +208,13 @@ def main():
     ova_path = os.path.join(args.out_dir, f"{name}.ova")
     zip_path = os.path.join(args.out_dir, f"{name}-VBoxVM.zip")
 
-    # 1. Convert raw GPT UEFI image -> dynamic VirtualBox VDI
+    # 1. Convert raw GPT UEFI image -> dynamic VirtualBox VDI with stable UUID
     if os.path.exists(vdi_path):
         os.unlink(vdi_path)
     subprocess.check_call(["qemu-img", "convert", "-f", "raw", "-O", "vdi", args.raw_img, vdi_path])
+    vdi_uuid = args.vdi_uuid or str(uuid.uuid5(uuid.NAMESPACE_DNS, f"amigaos68k.vbox.vdi.{name}"))
+    vdi_mod_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"amigaos68k.vbox.vdi.mod.{name}.{raw_bytes}"))
+    set_vdi_uuid(vdi_path, vdi_uuid, vdi_mod_uuid)
     vdi_uuid = read_vdi_uuid(vdi_path)
     print(f"[mkvbox] Built VDI: {vdi_path} ({os.path.getsize(vdi_path) // (1024*1024)} MiB, uuid={vdi_uuid})")
 

@@ -2665,6 +2665,8 @@ int dt_archive_extract_mem(const UBYTE *d, ULONG len, const char *name_hint, con
         return tar_walk(d, len, NULL, dest_dir, out_files);
     if (len >= 22 && d[2] == '-' && d[3] == 'l' && d[4] == 'h' && d[6] == '-')
         return lha_walk(d, len, NULL, dest_dir, out_files);
+    if (len >= 10 && wb_memcmp(d, "LZX\0", 4) == 0)
+        return dt_lzx_extract(d, len, dest_dir, out_files);
     if (dt_retro_arc_extract(d, len, name_hint, dest_dir, out_files) == 0)
         return 0;
     if (dt_pcunix_arc_extract(d, len, name_hint, dest_dir, out_files) == 0)

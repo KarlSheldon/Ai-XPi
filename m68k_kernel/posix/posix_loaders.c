@@ -9,6 +9,8 @@
 #include "rexx/storage.h"
 #include "libraries/scanner_vendors.h"
 #include "libraries/toolbar.h"
+#include "libraries/ribbon.h"
+#include "devices/amiga_devices.h"
 
 extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
 extern void            exec_delete_port(struct MsgPort *mp);
@@ -680,7 +682,7 @@ extern int      k68_exec_hunk_entry_ex(void *entry, const char *arg_ptr, uint32_
 #define MAX_SYSV_MSG    16
 #define SYSV_MSG_MAX    32U
 #define PIPE_BUF_SZ  32768U
-#define USOCK_RX_CAP 16384U
+#define USOCK_RX_CAP 65536U
 
 #define PROC_FREE       0
 #define PROC_RUNNABLE   1
@@ -923,6 +925,8 @@ typedef struct {
     char    *vdata;         /* /proc virtual file, OF_MEMFD, netlink reply, or detached OF_FILE */
     uint32_t vlen;
     uint32_t vcap;
+    uint32_t *shm_frames;   /* zero-copy physical frames for OF_MEMFD MAP_SHARED */
+    uint32_t shm_npages;
 } ofile_t;
 
 /* Compact 16-byte VMA entry (allocated dynamically per process so KRAM BSS stays small) */
@@ -1878,16 +1882,20 @@ static void usock_close(int uid) {
 
 static int usock_find_by_addr(const char *addr, uint8_t len) {
     if (!addr || len == 0) return -1;
+    int non_listen_match = -1;
     for (int i = 0; i < MAX_UNIX_SOCKS; i++) {
         if (g_unix_socks[i].used && g_unix_socks[i].path_len == len) {
             bool eq = true;
             for (uint8_t k = 0; k < len; k++) {
                 if (g_unix_socks[i].path[k] != addr[k]) { eq = false; break; }
             }
-            if (eq) return i;
+            if (eq) {
+                if (g_unix_socks[i].listening) return i;
+                if (non_listen_match < 0) non_listen_match = i;
+            }
         }
     }
-    return -1;
+    return non_listen_match;
 }
 
 static uint8_t usock_parse_sa(const uint8_t *sa, uint32_t al, char out[108]) {
@@ -2273,6 +2281,14 @@ static void ofile_put(int idx) {
             if (pp->buf) k68_free(pp->buf);
             k68_memset(pp, 0, sizeof(*pp));
         }
+    }
+    if (of->shm_frames) {
+        for (uint32_t i = 0; i < of->shm_npages; i++) {
+            if (of->shm_frames[i]) mmu68_free_frame(of->shm_frames[i]);
+        }
+        k68_free(of->shm_frames);
+        of->shm_frames = NULL;
+        of->shm_npages = 0;
     }
     if (of->vdata) k68_free(of->vdata);
     k68_memset(of, 0, sizeof(*of));
@@ -4674,8 +4690,56 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
     }
 
     bool eager = !prot_none && ((!is_anon) || is_shared || (plen <= 1024U * 1024U));
+    bool mapped_memfd_shm = false;
+    if (!is_anon && is_shared && fd >= 0 && !prot_none) {
+        ofile_t *of = proc_get_of(p, fd);
+        if (of && of->kind == OF_MEMFD) {
+            uint64_t end_off = (uint64_t)off + (uint64_t)plen;
+            if (end_off > 8U * 1024U * 1024U) return -ENOMEM;
+            uint32_t need_pages = (uint32_t)((end_off + PAGE_SZ - 1U) / PAGE_SZ);
+            if (need_pages == 0) need_pages = 1;
+            if (need_pages > of->shm_npages) {
+                uint32_t *nf = (uint32_t *)k68_zalloc(need_pages * sizeof(uint32_t));
+                if (!nf) return -ENOMEM;
+                for (uint32_t i = 0; i < of->shm_npages; i++) nf[i] = of->shm_frames[i];
+                uint32_t old_np = of->shm_npages;
+                for (uint32_t i = old_np; i < need_pages; i++) {
+                    uint32_t pa = mmu68_alloc_frame();
+                    if (!pa) {
+                        for (uint32_t j = old_np; j < i; j++) mmu68_free_frame(nf[j]);
+                        k68_free(nf);
+                        return -ENOMEM;
+                    }
+                    if (of->vdata && (i * PAGE_SZ) < of->vlen) {
+                        uint32_t avail = of->vlen - (i * PAGE_SZ);
+                        if (avail > PAGE_SZ) avail = PAGE_SZ;
+                        k68_memcpy(k68_phys_to_kva(pa), of->vdata + (i * PAGE_SZ), avail);
+                    }
+                    nf[i] = pa;
+                }
+                if (of->shm_frames) k68_free(of->shm_frames);
+                of->shm_frames = nf;
+                of->shm_npages = need_pages;
+            }
+            uint32_t start_pg = (uint32_t)(off / PAGE_SZ);
+            uint32_t np = plen / PAGE_SZ;
+            for (uint32_t i = 0; i < np; i++) {
+                uint32_t pa = of->shm_frames[start_pg + i];
+                mmu68_ref_frame(pa);
+                if (mmu68_map_user_page_shared(p->urp, base + i * PAGE_SZ, pa, writable) != 0) {
+                    mmu68_free_frame(pa);
+                    for (uint32_t j = 0; j < i; j++) {
+                        mmu68_unmap_user_page(p->urp, base + j * PAGE_SZ);
+                    }
+                    return -ENOMEM;
+                }
+            }
+            mapped_memfd_shm = true;
+            eager = false;
+        }
+    }
     if (eager) {
-        if (is_shared && plen > 4U * 1024U * 1024U) return -ENOMEM;
+        if (is_shared && plen > 8U * 1024U * 1024U) return -ENOMEM;
         for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
             uint32_t pa = mmu68_alloc_frame();
             if (!pa) return -ENOMEM;
@@ -4684,7 +4748,7 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
         }
     }
 
-    if (!is_anon && fd >= 0 && !prot_none) {
+    if (!mapped_memfd_shm && !is_anon && fd >= 0 && !prot_none) {
         ofile_t *of = proc_get_of(p, fd);
         if (of->kind == OF_FILE && !of->detached) {
             uint8_t *io = (uint8_t *)k68_malloc(32768);
@@ -4698,6 +4762,20 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
                 done += rd;
             }
             k68_free(io);
+        } else if (of->kind == OF_MEMFD && of->shm_frames && off < of->vlen) {
+            uint32_t cp = of->vlen - (uint32_t)off;
+            if (cp > len) cp = len;
+            uint32_t done = 0;
+            while (done < cp) {
+                uint32_t pos = (uint32_t)off + done;
+                uint32_t pg = pos / PAGE_SZ;
+                uint32_t po = pos % PAGE_SZ;
+                if (pg >= of->shm_npages) break;
+                uint32_t ch = PAGE_SZ - po;
+                if (ch > cp - done) ch = cp - done;
+                copy_to_user(p->urp, base + done, (const char *)k68_phys_to_kva(of->shm_frames[pg]) + po, ch);
+                done += ch;
+            }
         } else if ((of->kind == OF_MEMFD || (of->kind == OF_FILE && of->detached)) && of->vdata && off < of->vlen) {
             uint32_t cp = of->vlen - (uint32_t)off;
             if (cp > len) cp = len;
@@ -4705,7 +4783,7 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
         }
     }
 
-    if (eager && !writable) {
+    if ((eager || mapped_memfd_shm) && !writable) {
         for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
             mmu68_protect_user_page_prot(p->urp, va, readable, false);
         }
@@ -6738,6 +6816,7 @@ typedef struct ext_wb_ev {
 
 typedef struct wb_ext_win {
     bool              used;
+    bool              scaled;
     uint32_t          owner_pid;
     struct Window    *win;
     ULONG            *buf;
@@ -6756,7 +6835,10 @@ static wb_ext_win_t g_ext_wins[MAX_EXT_WINS];
 static void ext_win_free_tb_edge(ext_win_chrome_t *ch, ULONG edge) {
     if (!ch || edge > 3U) return;
     if (ch->tb_strips[edge]) {
-        win_tb_dispose(ch->tb_strips[edge]);
+        if (win_rb_is_ribbon(ch->tb_strips[edge]))
+            win_rb_dispose(ch->tb_strips[edge]);
+        else
+            win_tb_dispose(ch->tb_strips[edge]);
         ch->tb_strips[edge] = NULL;
     }
     for (int i = 0; i < 24; i++) {
@@ -6778,7 +6860,37 @@ static void ext_win_push_ev(wb_ext_win_t *ew, const ext_wb_ev_t *ev) {
 static void ext_win_on_redraw(struct Window *w, struct RastPort *rp) {
     wb_ext_win_t *ew = w ? (wb_ext_win_t *)w->UserData : NULL;
     if (!ew || !ew->used || !ew->buf || !ew->w || !ew->h) return;
-    gfx_blit_argb_opaque(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
+    LONG cw = (LONG)w->Width - (LONG)w->BorderLeft - (LONG)w->BorderRight;
+    LONG ch = (LONG)w->Height - (LONG)w->BorderTop - (LONG)w->BorderBottom;
+    if (cw <= 0 || ch <= 0) return;
+    if (!ew->scaled || (cw == (LONG)ew->w && ch == (LONG)ew->h)) {
+        gfx_blit_argb_opaque(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
+        return;
+    }
+    if (cw > 1280) cw = 1280;
+    ULONG *row_buf = (ULONG *)k68_malloc((size_t)cw * 4U);
+    if (!row_buf) {
+        gfx_blit_argb_opaque(rp, 0, 0, (LONG)ew->w, (LONG)ew->h, ew->buf, (LONG)ew->w);
+        return;
+    }
+    uint32_t sx_step = (uint32_t)(((uint32_t)ew->w << 16) / (uint32_t)cw);
+    uint32_t sy_step = (uint32_t)(((uint32_t)ew->h << 16) / (uint32_t)ch);
+    uint32_t sy_fp = 0;
+    for (LONG dy = 0; dy < ch; dy++) {
+        uint32_t sy = sy_fp >> 16;
+        if (sy >= ew->h) sy = ew->h - 1U;
+        const ULONG *src_row = ew->buf + sy * ew->w;
+        uint32_t sx_fp = 0;
+        for (LONG dx = 0; dx < cw; dx++) {
+            uint32_t sx = sx_fp >> 16;
+            if (sx >= ew->w) sx = ew->w - 1U;
+            row_buf[dx] = src_row[sx];
+            sx_fp += sx_step;
+        }
+        gfx_blit_argb_opaque(rp, 0, dy, cw, 1, row_buf, cw);
+        sy_fp += sy_step;
+    }
+    k68_free(row_buf);
 }
 
 static void ext_win_on_event(struct Window *w, struct IntuiMessage *m) {
@@ -6792,6 +6904,14 @@ static void ext_win_on_event(struct Window *w, struct IntuiMessage *m) {
     ev.qual = (uint32_t)m->Qualifier;
     ev.w = (uint32_t)(w->Width > (w->BorderLeft + w->BorderRight) ? (w->Width - w->BorderLeft - w->BorderRight) : 0);
     ev.h = (uint32_t)(w->Height > (w->BorderTop + w->BorderBottom) ? (w->Height - w->BorderTop - w->BorderBottom) : 0);
+    if (ew->scaled && ev.w > 0 && ev.h > 0 && ew->w > 0 && ew->h > 0) {
+        if (ev.x < 0) ev.x = 0;
+        if (ev.y < 0) ev.y = 0;
+        ev.x = (ev.x * (int32_t)ew->w) / (int32_t)ev.w;
+        ev.y = (ev.y * (int32_t)ew->h) / (int32_t)ev.h;
+        if (ev.x >= (int32_t)ew->w) ev.x = (int32_t)ew->w - 1;
+        if (ev.y >= (int32_t)ew->h) ev.y = (int32_t)ew->h - 1;
+    }
     if (m->Class == IDCMP_CLOSEWINDOW) {
         ev.type = EXT_EV_CLOSE;
     } else if (m->Class == IDCMP_MOUSEBUTTONS) {
@@ -11105,6 +11225,9 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ULONG req_h = d3 & 0xFFFFU;
                 int borderless = (d4 & 1U) != 0;
                 int has_pos    = (d4 & 2U) != 0;
+                int fixed_sz   = (d4 & 0x0008U) != 0;
+                int scaled_sz  = (d4 & 0x0010U) != 0;
+                int raw_rmb    = (d4 & 0x0020U) != 0;
                 if (borderless) {
                     if (req_w < 64U) req_w = 64U;
                     if (req_h < 32U) req_h = 32U;
@@ -11134,6 +11257,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 wb_ext_win_t *ew = &g_ext_wins[slot];
                 k68_memset(ew, 0, sizeof(*ew));
                 ew->used = true;
+                ew->scaled = (scaled_sz != 0);
                 ew->owner_pid = p->tgid;
                 ew->w = req_w;
                 ew->h = req_h;
@@ -11141,16 +11265,20 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ew->buf = (ULONG *)exec_alloc_vec(ew->buf_cap, MEMF_PUBLIC);
                 if (!ew->buf) { ew->buf_cap = 0; ew->used = false; res = -ENOMEM; break; }
                 k68_memset(ew->buf, 0xFF, (size_t)(req_w * req_h * 4U));
+                ULONG bw_pad = borderless ? 0U : (fixed_sz ? 8U : 22U);
+                ULONG bh_pad = borderless ? 0U : (fixed_sz ? 24U : 36U);
+                ULONG wflags = borderless
+                    ? (WFLG_BORDERLESS | WFLG_ACTIVATE)
+                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_ACTIVATE | (fixed_sz ? 0U : WFLG_SIZEGADGET));
+                if (raw_rmb) wflags |= WFLG_RMBTRAP;
                 struct TagItem wt[9];
                 int wti = 0;
                 wt[wti].ti_Tag = WA_Left;   wt[wti].ti_Data = wx; wti++;
                 wt[wti].ti_Tag = WA_Top;    wt[wti].ti_Data = wy; wti++;
-                wt[wti].ti_Tag = WA_Width;  wt[wti].ti_Data = borderless ? req_w : (req_w + 22U); wti++;
-                wt[wti].ti_Tag = WA_Height; wt[wti].ti_Data = borderless ? req_h : (req_h + 36U); wti++;
+                wt[wti].ti_Tag = WA_Width;  wt[wti].ti_Data = req_w + bw_pad; wti++;
+                wt[wti].ti_Tag = WA_Height; wt[wti].ti_Data = req_h + bh_pad; wti++;
                 wt[wti].ti_Tag = WA_Title;  wt[wti].ti_Data = (ULONG)(uintptr_t)title; wti++;
-                wt[wti].ti_Tag = WA_Flags;  wt[wti].ti_Data = borderless
-                    ? (WFLG_BORDERLESS | WFLG_ACTIVATE)
-                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SIZEGADGET | WFLG_ACTIVATE); wti++;
+                wt[wti].ti_Tag = WA_Flags;  wt[wti].ti_Data = wflags; wti++;
                 wt[wti].ti_Tag = WA_IDCMP;  wt[wti].ti_Data = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_NEWSIZE | IDCMP_MENUPICK | IDCMP_GADGETUP; wti++;
                 if (d4 & 4U) { wt[wti].ti_Tag = WA_WindowMenu; wt[wti].ti_Data = 1; wti++; }
                 wt[wti].ti_Tag = TAG_DONE;  wt[wti].ti_Data = 0;
@@ -11843,7 +11971,10 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 } else if (subop == 2) {
                     uint32_t edge = (uint32_t)d5;
                     if (edge > TB_DOCK_RIGHT) { res = -EINVAL; break; }
-                    (void)win_tb_detach(ew->win, edge);
+                    if (ch->tb_strips[edge] && win_rb_is_ribbon(ch->tb_strips[edge]))
+                        (void)win_rb_detach(ew->win, edge);
+                    else
+                        (void)win_tb_detach(ew->win, edge);
                     ext_win_free_tb_edge(ch, edge);
                     res = 0;
                 } else if (subop == 3) {
@@ -11873,10 +12004,148 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     out4[0] = bx.Left; out4[1] = bx.Top; out4[2] = bx.Width; out4[3] = bx.Height;
                     if (!d4 || u_copy_to(p, d4, out4, sizeof(out4)) != 0) { res = -EFAULT; break; }
                     res = ok ? 0 : -ENOENT;
+                } else if (subop == 8) {
+                    /* Create & attach ribbon.library tabbed toolbar/ribbon from amiga_wb_ribbon_spec_t */
+                    typedef struct {
+                        uint16_t tab_id, flags;
+                        uint32_t accent_argb;
+                        char     label[24];
+                        char     tooltip[48];
+                    } rb_tab_k_t;
+                    typedef struct {
+                        uint16_t tab_id, group_id, flags, pad;
+                        char     label[24];
+                    } rb_grp_k_t;
+                    typedef struct {
+                        uint16_t tab_id, group_id, item_id, menu_code;
+                        uint16_t layout, flags, gfx_type, pad;
+                        uint32_t gfx_ptr;
+                        uint16_t gfx_w, gfx_h, min_w, radio_group;
+                        uint32_t accent_argb;
+                        char     label[24];
+                        char     tooltip[48];
+                    } rb_item_k_t;
+                    typedef struct {
+                        uint32_t    dock_edge, mode, display_style, bg_argb, accent_argb, flags;
+                        uint32_t    tab_count;
+                        rb_tab_k_t  tabs[8];
+                        uint32_t    group_count;
+                        rb_grp_k_t  groups[16];
+                        uint32_t    item_count;
+                        rb_item_k_t items[48];
+                    } rb_spec_k_t;
+                    if (!d4) { res = -EFAULT; break; }
+                    rb_spec_k_t *rspec = (rb_spec_k_t *)exec_alloc_vec(sizeof(rb_spec_k_t), MEMF_PUBLIC);
+                    if (!rspec) { res = -ENOMEM; break; }
+                    if (u_copy_from(p, rspec, d4, sizeof(*rspec)) != 0) {
+                        exec_free_vec(rspec);
+                        res = -EFAULT;
+                        break;
+                    }
+                    if (rspec->dock_edge > RB_DOCK_BOTTOM) {
+                        exec_free_vec(rspec);
+                        res = -EINVAL;
+                        break;
+                    }
+                    ext_win_free_tb_edge(ch, rspec->dock_edge);
+                    struct TagItem rtags[8];
+                    int rti = 0;
+                    rtags[rti].ti_Tag = RBA_Mode;         rtags[rti].ti_Data = rspec->mode; rti++;
+                    rtags[rti].ti_Tag = RBA_DockEdge;     rtags[rti].ti_Data = rspec->dock_edge; rti++;
+                    rtags[rti].ti_Tag = RBA_DisplayStyle; rtags[rti].ti_Data = rspec->display_style; rti++;
+                    if (rspec->bg_argb)     { rtags[rti].ti_Tag = RBA_BgColor;     rtags[rti].ti_Data = rspec->bg_argb; rti++; }
+                    if (rspec->accent_argb) { rtags[rti].ti_Tag = RBA_AccentColor; rtags[rti].ti_Data = rspec->accent_argb; rti++; }
+                    if (rspec->flags)       { rtags[rti].ti_Tag = RBA_Flags;       rtags[rti].ti_Data = rspec->flags; rti++; }
+                    rtags[rti].ti_Tag = TAG_DONE; rtags[rti].ti_Data = 0;
+                    APTR rb = win_rb_create(rtags);
+                    if (!rb) { exec_free_vec(rspec); res = -ENOMEM; break; }
+                    ch->tb_strips[rspec->dock_edge] = rb;
+                    uint32_t tc = rspec->tab_count > 8U ? 8U : rspec->tab_count;
+                    for (uint32_t i = 0; i < tc; i++) {
+                        struct TagItem tt[6];
+                        int ti = 0;
+                        rspec->tabs[i].label[23] = '\0';
+                        rspec->tabs[i].tooltip[47] = '\0';
+                        tt[ti].ti_Tag = RBT_ID;          tt[ti].ti_Data = rspec->tabs[i].tab_id; ti++;
+                        tt[ti].ti_Tag = RBT_Label;       tt[ti].ti_Data = (IPTR)rspec->tabs[i].label; ti++;
+                        tt[ti].ti_Tag = RBT_Flags;       tt[ti].ti_Data = rspec->tabs[i].flags; ti++;
+                        if (rspec->tabs[i].accent_argb) { tt[ti].ti_Tag = RBT_AccentColor; tt[ti].ti_Data = rspec->tabs[i].accent_argb; ti++; }
+                        if (rspec->tabs[i].tooltip[0])  { tt[ti].ti_Tag = RBT_Tooltip;     tt[ti].ti_Data = (IPTR)rspec->tabs[i].tooltip; ti++; }
+                        tt[ti].ti_Tag = TAG_DONE; tt[ti].ti_Data = 0;
+                        (void)win_rb_add_tab(rb, tt);
+                    }
+                    uint32_t gc = rspec->group_count > 16U ? 16U : rspec->group_count;
+                    for (uint32_t i = 0; i < gc; i++) {
+                        struct TagItem gt[4];
+                        int gi = 0;
+                        rspec->groups[i].label[23] = '\0';
+                        gt[gi].ti_Tag = RBG_ID;    gt[gi].ti_Data = rspec->groups[i].group_id; gi++;
+                        gt[gi].ti_Tag = RBG_Label; gt[gi].ti_Data = (IPTR)rspec->groups[i].label; gi++;
+                        gt[gi].ti_Tag = RBG_Flags; gt[gi].ti_Data = rspec->groups[i].flags; gi++;
+                        gt[gi].ti_Tag = TAG_DONE;  gt[gi].ti_Data = 0;
+                        (void)win_rb_add_group(rb, rspec->groups[i].tab_id, gt);
+                    }
+                    uint32_t ic = rspec->item_count > 48U ? 48U : rspec->item_count;
+                    uint32_t gfx_slot = 0U;
+                    for (uint32_t i = 0; i < ic; i++) {
+                        struct RibbonItem ri;
+                        k68_memset(&ri, 0, sizeof(ri));
+                        rspec->items[i].label[23] = '\0';
+                        rspec->items[i].tooltip[47] = '\0';
+                        ri.item_id     = rspec->items[i].item_id;
+                        ri.menu_code   = rspec->items[i].menu_code;
+                        ri.layout      = rspec->items[i].layout;
+                        ri.flags       = rspec->items[i].flags;
+                        ri.radio_group = rspec->items[i].radio_group;
+                        ri.gfx_type    = rspec->items[i].gfx_type;
+                        ri.gfx_w       = rspec->items[i].gfx_w;
+                        ri.gfx_h       = rspec->items[i].gfx_h;
+                        ri.min_w       = rspec->items[i].min_w;
+                        ri.accent_argb = rspec->items[i].accent_argb;
+                        ri.label       = rspec->items[i].label;
+                        ri.tooltip     = rspec->items[i].tooltip;
+                        if (ri.gfx_type == RBG_ARGB32 && rspec->items[i].gfx_ptr &&
+                            gfx_slot < 24U && ri.gfx_w > 0 && ri.gfx_h > 0 && ri.gfx_w <= 64 && ri.gfx_h <= 64) {
+                            uint32_t bytes = (uint32_t)ri.gfx_w * (uint32_t)ri.gfx_h * 4U;
+                            ULONG *kpx = (ULONG *)exec_alloc_vec(bytes, MEMF_PUBLIC);
+                            if (kpx && u_copy_from(p, kpx, rspec->items[i].gfx_ptr, bytes) == 0) {
+                                ch->tb_gfx[rspec->dock_edge][gfx_slot++] = kpx;
+                                ri.gfx_data = kpx;
+                            } else {
+                                if (kpx) exec_free_vec(kpx);
+                                ri.gfx_type = RBG_NONE;
+                            }
+                        } else if (ri.gfx_type == RBG_BUILTIN) {
+                            ri.gfx_data = (APTR)(uintptr_t)rspec->items[i].gfx_ptr;
+                        }
+                        (void)win_rb_add_item_struct(rb, rspec->items[i].tab_id, rspec->items[i].group_id, &ri);
+                    }
+                    res = win_rb_attach(ew->win, rb, rspec->dock_edge) ? 0 : -EINVAL;
+                    exec_free_vec(rspec);
+                } else if (subop == 9) {
+                    uint32_t edge = (uint32_t)d4;
+                    if (edge > RB_DOCK_BOTTOM || !ch->tb_strips[edge] || !win_rb_is_ribbon(ch->tb_strips[edge])) { res = -EINVAL; break; }
+                    res = win_rb_set_active_tab(ch->tb_strips[edge], (UWORD)d5) ? 0 : -ENOENT;
+                } else if (subop == 10) {
+                    uint32_t edge = ((uint32_t)d4 >> 16) & 0xFFFFU;
+                    uint16_t iid  = (uint16_t)((uint32_t)d4 & 0xFFFFU);
+                    if (edge > RB_DOCK_BOTTOM || !ch->tb_strips[edge] || !win_rb_is_ribbon(ch->tb_strips[edge])) { res = -EINVAL; break; }
+                    struct TagItem ut[2];
+                    ut[0].ti_Tag = RBI_Flags; ut[0].ti_Data = (ULONG)d5;
+                    ut[1].ti_Tag = TAG_DONE;  ut[1].ti_Data = 0;
+                    res = (int)win_rb_set_item_attrs(ch->tb_strips[edge], iid, ut);
+                } else if (subop == 11) {
+                    uint32_t edge = (uint32_t)d4;
+                    if (edge > RB_DOCK_BOTTOM || !ch->tb_strips[edge] || !win_rb_is_ribbon(ch->tb_strips[edge])) { res = -EINVAL; break; }
+                    res = win_rb_trigger_item(ew->win, edge, (UWORD)d5) ? 0 : -ENOENT;
+                } else if (subop == 12) {
+                    uint32_t edge = (uint32_t)d4;
+                    if (edge > RB_DOCK_BOTTOM || !ch->tb_strips[edge] || !win_rb_is_ribbon(ch->tb_strips[edge])) { res = -EINVAL; break; }
+                    res = (int)win_rb_get_active_tab(ch->tb_strips[edge]);
                 } else {
                     res = -EINVAL;
                 }
-                if (res == 0 && subop >= 0 && subop <= 3 && ew->win) {
+                if (res == 0 && ((subop >= 0 && subop <= 3) || subop == 8) && ew->win) {
                     ext_wb_ev_t rev;
                     k68_memset(&rev, 0, sizeof(rev));
                     rev.type = EXT_EV_RESIZE;
@@ -12099,6 +12368,39 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     res = gfx_scene_ctl(6, (uint32_t)(uintptr_t)kp, maxn, 0);
                     if (res > 0 && u_copy_to(p, d3, kp, (uint32_t)res * 88U) != 0) res = -EFAULT;
                     exec_free_vec(kp);
+                } else if (subop == 7) { /* AMIGA_GFX_SCR_POLL_EVENT: d3=out_ev*, d4=handle, d5=wait_ms */
+                    static int g_in_scr_pump = 0;
+                    if (!d3) { res = -EINVAL; break; }
+                    ext_wb_ev_t ev;
+                    k68_memset(&ev, 0, sizeof(ev));
+                    uint64_t t0 = k68_now_ms();
+                    int rc = 0;
+                    do {
+                        if (!g_in_scr_pump) {
+                            extern void wb_desktop_tick_bar(void);
+                            g_in_scr_pump = 1;
+                            intuition_poll_input();
+                            wb_desktop_tick_bar();
+                            intuition_process_tick();
+                            net_poll();
+                            g_in_scr_pump = 0;
+                        }
+                        rc = gfx_scene_ctl(7, (uint32_t)(uintptr_t)&ev, d4, 0);
+                        if (rc != 0) break;
+                        int other = pick_runnable_other(ci);
+                        if (other >= 0) {
+                            p->tf.d[0] = 0;
+                            switch_to_proc(other);
+                            return deliver_pending_signals(other);
+                        }
+                    } while (d5 > 0 && (k68_now_ms() - t0) < (uint64_t)d5);
+                    if (rc > 0) {
+                        res = (u_copy_to(p, d3, &ev, sizeof(ev)) == 0) ? 1 : -EFAULT;
+                    } else {
+                        res = rc;
+                    }
+                } else if (subop == 8) { /* AMIGA_GFX_SCR_IS_FRONT: d3=handle */
+                    res = gfx_scene_ctl(8, d3, 0, 0);
                 } else if (subop == 10) { /* SPR_ALLOC */
                     struct { int16_t rn; uint16_t w, h, d; uint32_t fl; int32_t sh; } rq;
                     if (!d3 || u_copy_from(p, &rq, d3, sizeof(rq)) != 0) { res = -EFAULT; break; }
@@ -12168,7 +12470,7 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     res = (int32_t)*(volatile uint32_t *)(MBASE + off);
                 } else if (subop == 1) {
                     uint32_t off = (uint32_t)d3 & 0xFCU;
-                    if (off == 0x14U || off == 0x18U || off == 0x1CU ||
+                    if (off == 0x14U || off == 0x18U || off == 0x1CU || off == 0x78U ||
                         (off >= 0x28U && off <= 0x4CU) || off == 0x20U) {
                         *(volatile uint32_t *)(MBASE + off) = (uint32_t)d4;
                         res = (off == 0x20U) ? (int32_t)*(volatile uint32_t *)(MBASE + 0x24U) : 0;
@@ -12203,6 +12505,11 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                         } else if (cmd == 7U) { /* PRESENT_FB */
                             uint32_t st = req[8] ? req[8] : req[4];
                             buf_sz = st * req[5] * 4U; buf_wr = 0;
+                        } else if (cmd == 12U) { /* MESA_CMD_X11WL_BLIT */
+                            uint32_t dw = (req[4] >> 16) & 0xFFFFU, dh = req[4] & 0xFFFFU;
+                            uint32_t sw = (req[5] >> 16) & 0xFFFFU, sh = req[5] & 0xFFFFU;
+                            buf_sz = dw * dh * 4U; buf_wr = 1;
+                            if (!(req[9] & 8U)) { pkt_sz = sw * sh * 4U; pkt_wr = 0; }
                         }
                         #define MESA_ENSURE(uva, sz, wr) do { \
                             if ((uva) && (sz)) { \
@@ -12238,18 +12545,259 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                             res = (int32_t)*(volatile uint32_t *)(MBASE + 0x24U);
                         }
                     }
-                } else if (subop == 3) { /* authorize/revoke mesa3d.x64 (idx=4) */
-                    *(volatile uint32_t *)(XBASE + 0x0CU) = 4U;
+                } else if (subop == 3 || subop == 4) { /* authorize/revoke mesa3d.x64 (4) or x11wayland.x64 (5) */
+                    uint32_t app_idx = (subop == 3) ? 4U : 5U;
+                    *(volatile uint32_t *)(XBASE + 0x0CU) = app_idx;
                     *(volatile uint32_t *)(XBASE + 0x10U) = d3 ? 1U : 0U;
                     *(volatile uint32_t *)(XBASE + 0x08U) = 2U; /* AUTH */
                     if (d3 && d4) {
-                        *(volatile uint32_t *)(XBASE + 0x0CU) = 4U;
+                        *(volatile uint32_t *)(XBASE + 0x0CU) = app_idx;
                         *(volatile uint32_t *)(XBASE + 0x10U) = (uint32_t)d4;
                         *(volatile uint32_t *)(XBASE + 0x08U) = 3U; /* CAPS */
                     }
                     res = (int32_t)*(volatile uint32_t *)(XBASE + 0x1CU);
                 } else {
                     res = -EINVAL;
+                }
+            } else if (d1 == 43) { /* AMIGA_LVO_WB_WIN_RESIZE: d2=handle, d3=inner_w, d4=inner_h */
+                int slot = (int)d2;
+                if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used || !g_ext_wins[slot].win) { res = -EBADF; break; }
+                wb_ext_win_t *ew = &g_ext_wins[slot];
+                if (ew->owner_pid != p->tgid) { res = -EPERM; break; }
+                ULONG nw = d3, nh = d4;
+                if (nw < 64U) nw = 64U;
+                if (nh < 32U) nh = 32U;
+                if (nw > 1002U) nw = 1002U;
+                if (nh > 712U) nh = 712U;
+                struct Window *w = ew->win;
+                LONG ow = (LONG)nw + (LONG)w->BorderLeft + (LONG)w->BorderRight;
+                LONG oh = (LONG)nh + (LONG)w->BorderTop + (LONG)w->BorderBottom;
+                ChangeWindowBox(w, w->LeftEdge, w->TopEdge, ow, oh);
+                intuition_redraw_all();
+                gfx_present();
+                res = 0;
+            } else if (d1 == 50) { /* AMIGA_LVO_DT_DECODE_MEM: d2 = amiga_dt_mem_req_t* */
+                if (!d2) { res = -EINVAL; break; }
+                struct {
+                    char     hint[64];
+                    uint32_t in_ptr, in_len, out_group;
+                    char     out_base[24], out_vcodec[24], out_acodec[24];
+                    char     out_title[64], out_artist[64];
+                    uint32_t out_w, out_h, out_orig_w, out_orig_h;
+                    uint32_t out_fps, out_duration_ms, out_frames;
+                    uint32_t out_pcm_rate, out_pcm_ch, out_pcm16_frames;
+                    uint32_t pix_buf, pix_cap, max_frames;
+                    uint32_t pcm_buf, pcm_cap;
+                    uint32_t out_frames_copied, out_pcm_bytes_copied;
+                } req;
+                if (u_copy_from(p, &req, d2, sizeof(req)) != 0) { res = -EFAULT; break; }
+                req.hint[sizeof(req.hint) - 1] = '\0';
+                if (!req.in_ptr || req.in_len == 0 || req.in_len > 4U * 1024U * 1024U) {
+                    res = -EINVAL; break;
+                }
+                UBYTE *kbuf = (UBYTE *)k68_malloc((size_t)req.in_len);
+                if (!kbuf) { res = -ENOMEM; break; }
+                if (u_copy_from(p, kbuf, req.in_ptr, (size_t)req.in_len) != 0) {
+                    k68_free(kbuf); res = -EFAULT; break;
+                }
+                dt_object_t *dto = dt_open_memory(req.hint[0] ? req.hint : "media.bin", kbuf, req.in_len);
+                k68_free(kbuf);
+                if (!dto) { res = -ENOENT; break; }
+                req.out_group = dto->dt_GroupID;
+                k68_strncpy(req.out_base, dto->dt_Type.dtn_Header.dth_BaseName, sizeof(req.out_base) - 1);
+                k68_strncpy(req.out_vcodec, dto->video_codec, sizeof(req.out_vcodec) - 1);
+                k68_strncpy(req.out_acodec, dto->audio_codec, sizeof(req.out_acodec) - 1);
+                k68_strncpy(req.out_title, dto->meta_title, sizeof(req.out_title) - 1);
+                k68_strncpy(req.out_artist, dto->meta_artist, sizeof(req.out_artist) - 1);
+                req.out_w = dto->pic_w;
+                req.out_h = dto->pic_h;
+                req.out_orig_w = dto->orig_w ? dto->orig_w : dto->pic_w;
+                req.out_orig_h = dto->orig_h ? dto->orig_h : dto->pic_h;
+                req.out_fps = dto->anim_fps;
+                req.out_duration_ms = dto->duration_ms;
+                req.out_frames = (uint32_t)(dto->anim_count > 0 ? dto->anim_count : 0);
+                req.out_pcm_rate = dto->pcm_rate;
+                req.out_pcm_ch = (uint32_t)(dto->pcm16_ch ? dto->pcm16_ch : (dto->pcm_ch ? dto->pcm_ch : 1U));
+                req.out_pcm16_frames = dto->pcm16_frames;
+                req.out_frames_copied = 0;
+                req.out_pcm_bytes_copied = 0;
+                int rrc = 0;
+                if (req.pix_buf && req.pix_cap >= 4U) {
+                    if (dto->anim_count > 0 && req.max_frames > 0) {
+                        uint32_t dst_off = 0;
+                        int maxf = dto->anim_count < (int)req.max_frames ? dto->anim_count : (int)req.max_frames;
+                        req.out_w = dto->anim_frames[0].w;
+                        req.out_h = dto->anim_frames[0].h;
+                        for (int fi = 0; fi < maxf; fi++) {
+                            if (!dto->anim_frames[fi].argb) break;
+                            ULONG fbytes = dto->anim_frames[fi].w * dto->anim_frames[fi].h * 4U;
+                            if (fbytes == 0 || dst_off + fbytes > req.pix_cap) break;
+                            if (u_copy_to(p, req.pix_buf + dst_off, dto->anim_frames[fi].argb, (size_t)fbytes) != 0) {
+                                rrc = -EFAULT; break;
+                            }
+                            dst_off += fbytes;
+                            req.out_frames_copied++;
+                        }
+                    } else if (dto->pic_argb && dto->pic_w && dto->pic_h) {
+                        ULONG pbytes = dto->pic_w * dto->pic_h * 4U;
+                        if (pbytes <= req.pix_cap) {
+                            if (u_copy_to(p, req.pix_buf, dto->pic_argb, (size_t)pbytes) == 0) {
+                                req.out_frames_copied = 1;
+                            } else rrc = -EFAULT;
+                        }
+                    }
+                }
+                if (rrc == 0 && req.pcm_buf && req.pcm_cap >= 2U && dto->pcm16 && dto->pcm16_frames > 0) {
+                    ULONG ch = (dto->pcm16_ch == 2) ? 2U : 1U;
+                    ULONG pbytes = dto->pcm16_frames * ch * 2U;
+                    if (pbytes > req.pcm_cap) pbytes = req.pcm_cap & ~(ch * 2U - 1U);
+                    if (pbytes > 0) {
+                        if (u_copy_to(p, req.pcm_buf, dto->pcm16, (size_t)pbytes) == 0) {
+                            req.out_pcm_bytes_copied = pbytes;
+                        } else rrc = -EFAULT;
+                    }
+                }
+                DisposeDTObject(dto);
+                if (u_copy_to(p, d2, &req, sizeof(req)) != 0) rrc = -EFAULT;
+                res = rrc;
+            } else if (d1 == 51) { /* AMIGA_LVO_AUD_PLAY: d2=pcm16_be_uva, d3=bytes, d4=rate, d5=ch */
+                if (!d2 || d3 == 0 || d3 > 1024U * 1024U) { res = -EINVAL; break; }
+                UBYTE *abuf = (UBYTE *)k68_malloc((size_t)d3);
+                if (!abuf) { res = -ENOMEM; break; }
+                if (u_copy_from(p, abuf, d2, (size_t)d3) != 0) { k68_free(abuf); res = -EFAULT; break; }
+                ULONG ch = (d5 == 2U) ? 2U : 1U;
+                ULONG rate = (d4 >= 8000U && d4 <= 96000U) ? d4 : 22050U;
+                dt_object_t aud_tmp;
+                k68_memset(&aud_tmp, 0, sizeof(aud_tmp));
+                aud_tmp.pcm16 = (int16_t *)abuf;
+                aud_tmp.pcm16_ch = (UBYTE)ch;
+                aud_tmp.pcm16_frames = d3 / (ch * 2U);
+                aud_tmp.pcm_rate = rate;
+                aud_tmp.pcm_bits = 16U;
+                dt_play_sound(&aud_tmp);
+                k68_free(abuf);
+                res = 0;
+            } else if (d1 == 52) { /* AMIGA_LVO_AUD_STOP */
+                dt_stop_sound();
+                res = 0;
+            } else if (d1 == 53) { /* AMIGA_LVO_CLIP_CTL: d2=subop, d3..d5=args */
+                typedef struct {
+                    int32_t  unit;
+                    uint32_t offset;
+                    uint32_t len;
+                    uint32_t flags;
+                    uint32_t buf_va;
+                    uint32_t info_va;
+                    char     source_app[32];
+                } kclip_rw_t;
+                switch (d2) {
+                    case 0: { /* WRITE */
+                        kclip_rw_t rw;
+                        if (!d3 || u_copy_from(p, &rw, d3, sizeof(rw)) != 0) { res = -EFAULT; break; }
+                        rw.source_app[sizeof(rw.source_app) - 1] = '\0';
+                        if (rw.unit < 0 || rw.unit >= CLIP_MAX_UNITS || !rw.buf_va || rw.len == 0U) { res = 0; break; }
+                        if (rw.len > CLIP_HARD_MAX_BYTES) rw.len = CLIP_HARD_MAX_BYTES;
+                        uint8_t *kbuf = (uint8_t *)exec_alloc_vec(rw.len, MEMF_PUBLIC);
+                        if (!kbuf) { res = -ENOMEM; break; }
+                        if (u_copy_from(p, kbuf, rw.buf_va, rw.len) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                        res = (long)sys_clip_write_ex(rw.unit, rw.offset, kbuf, rw.len, rw.flags, rw.source_app);
+                        exec_free_vec(kbuf);
+                        break;
+                    }
+                    case 1: { /* READ */
+                        kclip_rw_t rw;
+                        if (!d3 || u_copy_from(p, &rw, d3, sizeof(rw)) != 0) { res = -EFAULT; break; }
+                        if (rw.unit < 0 || rw.unit >= CLIP_MAX_UNITS) { res = -EINVAL; break; }
+                        struct SysClipInfo info;
+                        k68_memset(&info, 0, sizeof(info));
+                        if (!rw.buf_va || rw.len == 0U) {
+                            (void)sys_clip_get_info(rw.unit, &info);
+                            if (rw.info_va && u_copy_to(p, rw.info_va, &info, sizeof(info)) != 0) { res = -EFAULT; break; }
+                            res = 0;
+                            break;
+                        }
+                        ULONG cap = (rw.len > CLIP_HARD_MAX_BYTES) ? CLIP_HARD_MAX_BYTES : rw.len;
+                        uint8_t *kbuf = (uint8_t *)exec_alloc_vec(cap, MEMF_PUBLIC);
+                        if (!kbuf) { res = -ENOMEM; break; }
+                        ULONG got = sys_clip_read_ex(rw.unit, rw.offset, kbuf, cap, rw.flags, &info);
+                        if (got > 0U && u_copy_to(p, rw.buf_va, kbuf, got) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                        exec_free_vec(kbuf);
+                        if (rw.info_va && u_copy_to(p, rw.info_va, &info, sizeof(info)) != 0) { res = -EFAULT; break; }
+                        res = (long)got;
+                        break;
+                    }
+                    case 2: /* CLEAR */
+                        sys_clip_clear((int)d3);
+                        res = 0;
+                        break;
+                    case 3: { /* GET_INFO */
+                        struct SysClipInfo info;
+                        if (sys_clip_get_info((int)d3, &info) != 0) { res = -EINVAL; break; }
+                        if (!d4 || u_copy_to(p, d4, &info, sizeof(info)) != 0) { res = -EFAULT; break; }
+                        res = 0;
+                        break;
+                    }
+                    case 4: /* HIST_COUNT */
+                        res = (long)sys_clip_hist_count();
+                        break;
+                    case 5: { /* HIST_GET_META */
+                        struct SysClipHistEntry ent;
+                        if (sys_clip_hist_get_meta((int)d3, &ent) != 0) { res = -ENOENT; break; }
+                        if (!d4 || u_copy_to(p, d4, &ent, sizeof(ent)) != 0) { res = -EFAULT; break; }
+                        res = 0;
+                        break;
+                    }
+                    case 6: { /* HIST_READ_DATA */
+                        if (!d4 || d5 == 0U) { res = 0; break; }
+                        ULONG cap = (d5 > CLIP_HARD_MAX_BYTES) ? CLIP_HARD_MAX_BYTES : d5;
+                        uint8_t *kbuf = (uint8_t *)exec_alloc_vec(cap, MEMF_PUBLIC);
+                        if (!kbuf) { res = -ENOMEM; break; }
+                        ULONG got = sys_clip_hist_read_data((uint32_t)d3, kbuf, cap);
+                        if (got > 0U && u_copy_to(p, d4, kbuf, got) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                        exec_free_vec(kbuf);
+                        res = (long)got;
+                        break;
+                    }
+                    case 7: /* HIST_ACTIVATE */
+                        res = (long)sys_clip_hist_activate((uint32_t)d3, (int)d4);
+                        break;
+                    case 8: /* HIST_SET_PIN */
+                        res = (long)sys_clip_hist_set_pin((uint32_t)d3, d4 ? TRUE : FALSE);
+                        break;
+                    case 9: /* HIST_DELETE */
+                        res = (long)sys_clip_hist_delete((int32_t)d3);
+                        break;
+                    case 10: { /* GET_PREFS */
+                        struct SysClipPrefs pr;
+                        sys_clip_get_prefs(&pr);
+                        if (!d3 || u_copy_to(p, d3, &pr, sizeof(pr)) != 0) { res = -EFAULT; break; }
+                        res = 0;
+                        break;
+                    }
+                    case 11: { /* SET_PREFS */
+                        struct SysClipPrefs pr;
+                        if (!d3 || u_copy_from(p, &pr, d3, sizeof(pr)) != 0) { res = -EFAULT; break; }
+                        res = (long)sys_clip_set_prefs(&pr, d4 ? TRUE : FALSE);
+                        break;
+                    }
+                    case 12: { /* INJECT_TEXT */
+                        if (!d3 || d4 == 0U) { res = 0; break; }
+                        ULONG len = (d4 > 4095U) ? 4095U : d4;
+                        char *kbuf = (char *)exec_alloc_vec(len + 1U, MEMF_PUBLIC | MEMF_CLEAR);
+                        if (!kbuf) { res = -ENOMEM; break; }
+                        if (u_copy_from(p, kbuf, d3, len) != 0) { exec_free_vec(kbuf); res = -EFAULT; break; }
+                        kbuf[len] = '\0';
+                        wb_clip_inject_text(kbuf);
+                        exec_free_vec(kbuf);
+                        res = (long)len;
+                        break;
+                    }
+                    case 13: /* SYNC_DISK */
+                        res = (long)sys_clip_sync_disk(d3 ? TRUE : FALSE);
+                        break;
+                    default:
+                        res = -EINVAL;
+                        break;
                 }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;
@@ -14187,25 +14735,36 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
         uint32_t init_fn = ai[3];
         if (pos_sz < sizeof(struct Library)) pos_sz = sizeof(struct Library);
 
-        void *fns[512];
+        enum { HUNK_MAX_RESIDENT_LVOS = 6144 };
+        void **fns = (void **)k68_malloc(HUNK_MAX_RESIDENT_LVOS * sizeof(void *));
+        if (!fns) {
+            for (uint32_t i = 0; i < nhunks; i++) if (raws[i]) exec_free_mem(raws[i], fs_rd32be(raws[i]));
+            goto out;
+        }
         uint32_t nfn = 0;
         if (ft_ptr) {
             uint16_t *wft = (uint16_t *)(uintptr_t)ft_ptr;
             if (wft[0] == 0xFFFFU) {
-                for (uint32_t k = 1; nfn < 512 && wft[k] != 0xFFFFU; k++) {
+                for (uint32_t k = 1; nfn < HUNK_MAX_RESIDENT_LVOS && wft[k] != 0xFFFFU; k++) {
                     fns[nfn++] = (void *)((uint8_t *)(uintptr_t)ft_ptr + (int16_t)wft[k]);
                 }
             } else {
                 uint32_t *lft = (uint32_t *)(uintptr_t)ft_ptr;
-                for (uint32_t k = 0; nfn < 512 && lft[k] != 0xFFFFFFFFU; k++) {
+                for (uint32_t k = 0; nfn < HUNK_MAX_RESIDENT_LVOS && lft[k] != 0xFFFFFFFFU; k++) {
                     fns[nfn++] = (void *)(uintptr_t)lft[k];
                 }
             }
         }
         uint32_t neg_sz = (nfn * 6U + 3U) & ~3U;
         if (neg_sz < 36U) neg_sz = 36U;
+        if (neg_sz > 65532U) {
+            k68_free(fns);
+            for (uint32_t i = 0; i < nhunks; i++) if (raws[i]) exec_free_mem(raws[i], fs_rd32be(raws[i]));
+            goto out;
+        }
         uint8_t *raw = (uint8_t *)exec_alloc_mem(neg_sz + pos_sz, MEMF_PUBLIC | MEMF_CLEAR);
         if (!raw) {
+            k68_free(fns);
             for (uint32_t i = 0; i < nhunks; i++) if (raws[i]) exec_free_mem(raws[i], fs_rd32be(raws[i]));
             goto out;
         }
@@ -14215,6 +14774,7 @@ static struct Library *hunk_load_resident(const char *path, UBYTE expected_type)
             slot[0] = 0x4E; slot[1] = 0xF9; /* JMP abs.l */
             fs_wr32be(slot + 2, (uint32_t)(uintptr_t)fns[k]);
         }
+        k68_free(fns);
         if (st_init) {
             extern void exec_init_struct(const uint8_t *initTable, uint8_t *memory, ULONG size);
             exec_init_struct((const uint8_t *)(uintptr_t)st_init, (uint8_t *)lib, 0);

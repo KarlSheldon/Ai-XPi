@@ -981,7 +981,8 @@ static void ogg_parse_comments(const UBYTE *d, ULONG len, dt_object_t *out) {
 int dt_decode_ogg(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || !out || len < 28 || wb_memcmp(d, "OggS", 4) != 0) return -1;
     ULONG rate = 48000U; UBYTE ch = 2; ULONG last_gran = 0;
-    BOOL is_opus = FALSE, is_vorbis = FALSE;
+    BOOL is_opus = FALSE, is_vorbis = FALSE, is_flac = FALSE;
+    UBYTE *flac_buf = NULL; ULONG flac_len = 0, flac_cap = 0;
     ULONG pos = 0;
     while (pos + 27 <= len && wb_memcmp(d + pos, "OggS", 4) == 0) {
         ULONG gran_lo = wb_le32(d + pos + 6);
@@ -992,7 +993,21 @@ int dt_decode_ogg(const UBYTE *d, ULONG len, dt_object_t *out) {
         for (UBYTE i = 0; i < nseg; i++) body_sz += d[pos + 27 + i];
         ULONG body = pos + 27 + nseg;
         if (body + body_sz > len) break;
-        if (body_sz >= 19 && wb_memcmp(d + body, "OpusHead", 8) == 0) {
+        if (body_sz >= 9 && d[body] == 0x7FU && wb_memcmp(d + body + 1, "FLAC", 4) == 0 &&
+            body_sz >= 13 && wb_memcmp(d + body + 9, "fLaC", 4) == 0) {
+            is_flac = TRUE;
+            wb_strcpy(out->audio_codec, "FLAC");
+            flac_cap = len;
+            flac_buf = (UBYTE *)wb_malloc(flac_cap);
+            if (flac_buf) {
+                ULONG cp = body_sz - 9U;
+                wb_memcpy(flac_buf, d + body + 9U, cp);
+                flac_len = cp;
+            }
+        } else if (is_flac && flac_buf && flac_len + body_sz <= flac_cap) {
+            wb_memcpy(flac_buf + flac_len, d + body, body_sz);
+            flac_len += body_sz;
+        } else if (body_sz >= 19 && wb_memcmp(d + body, "OpusHead", 8) == 0) {
             is_opus = TRUE; ch = d[body + 9] ? d[body + 9] : 2; rate = 48000U;
             wb_strcpy(out->audio_codec, "Opus");
         } else if (body_sz >= 8 && wb_memcmp(d + body, "OpusTags", 8) == 0) {
@@ -1007,7 +1022,15 @@ int dt_decode_ogg(const UBYTE *d, ULONG len, dt_object_t *out) {
         }
         pos = body + body_sz;
     }
-    if (!is_opus && !is_vorbis) wb_strcpy(out->audio_codec, "Ogg");
+    if (is_flac && flac_buf) {
+        extern int dt_decode_flac(const UBYTE *data, ULONG len, dt_object_t *out);
+        int rc = dt_decode_flac(flac_buf, flac_len, out);
+        wb_free(flac_buf);
+        if (rc == 0) return 0;
+    } else if (flac_buf) {
+        wb_free(flac_buf);
+    }
+    if (!is_opus && !is_vorbis && !is_flac) wb_strcpy(out->audio_codec, "Ogg");
     out->duration_ms = (rate && last_gran) ? (ULONG)(((uint64_t)last_gran * 1000ULL) / rate) : 1000U;
     UBYTE och = (ch == 2) ? 2 : 1;
     ULONG nfr = 2048U;
@@ -1028,38 +1051,84 @@ int dt_decode_ogg(const UBYTE *d, ULONG len, dt_object_t *out) {
 }
 
 /* ==================== 10. WebM (EBML/Matroska) ==================== */
+static uint64_t ebml_read_vint(const UBYTE *d, ULONG len, ULONG *pos, BOOL keep_marker) {
+    if (*pos >= len) return 0;
+    UBYTE first = d[(*pos)++];
+    if (first == 0) return 0;
+    int width = 1;
+    UBYTE mask = 0x80U;
+    while (width <= 8 && !(first & mask)) { mask >>= 1; width++; }
+    if (width > 8) return 0;
+    uint64_t v = keep_marker ? (uint64_t)first : (uint64_t)(first & (mask - 1U));
+    for (int i = 1; i < width && *pos < len; i++) {
+        v = (v << 8) | (uint64_t)d[(*pos)++];
+    }
+    return v;
+}
+
 int dt_decode_webm(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || !out || len < 16) return -1;
     if (!(d[0] == 0x1A && d[1] == 0x45 && d[2] == 0xDF && d[3] == 0xA3)) return -1;
-    if (!dw_find_ci((const char *)d, (const char *)(d + (len < 64 ? len : 64)), "webm")) return -1;
-    ULONG w = 320, h = 180;
+    if (!dw_find_ci((const char *)d, (const char *)(d + (len < 64 ? len : 64)), "webm") &&
+        !dw_find_ci((const char *)d, (const char *)(d + (len < 64 ? len : 64)), "matroska")) return -1;
+    ULONG w = 320, h = 180, frame_cnt = 0;
+    uint64_t tc_scale = 1000000ULL, max_tc = 0;
     const char *vc = "VP8/VP9", *ac = "Opus";
     if (dw_find_ci((const char *)d, (const char *)(d + len), "V_VP9")) vc = "VP9";
     else if (dw_find_ci((const char *)d, (const char *)(d + len), "V_VP8")) vc = "VP8";
     else if (dw_find_ci((const char *)d, (const char *)(d + len), "V_AV1")) vc = "AV1";
     if (dw_find_ci((const char *)d, (const char *)(d + len), "A_VORBIS")) ac = "Vorbis";
-    for (ULONG i = 0; i + 4 < len; i++) {
-        if (d[i] == 0xB0 && (d[i + 1] == 0x82 || d[i + 1] == 0x81)) {
-            ULONG v = (d[i + 1] == 0x82) ? wb_be16(d + i + 2) : d[i + 2];
-            if (v >= 16 && v <= 4096) w = v;
-        } else if (d[i] == 0xBA && (d[i + 1] == 0x82 || d[i + 1] == 0x81)) {
-            ULONG v = (d[i + 1] == 0x82) ? wb_be16(d + i + 2) : d[i + 2];
-            if (v >= 16 && v <= 4096) h = v;
+    else if (dw_find_ci((const char *)d, (const char *)(d + len), "A_OPUS")) ac = "Opus";
+
+    /* Walk top-level EBML containers to extract real dimensions, Cluster count, and duration */
+    ULONG pos = 0;
+    while (pos < len) {
+        ULONG id_pos = pos;
+        uint64_t eid = ebml_read_vint(d, len, &pos, TRUE);
+        uint64_t esz = ebml_read_vint(d, len, &pos, FALSE);
+        if (eid == 0 || pos > len) break;
+        if (eid == 0x18538067ULL || eid == 0x1F43B675ULL || eid == 0x1654AE6BULL ||
+            eid == 0x1549A966ULL || eid == 0xAEULL || eid == 0xE0ULL) {
+            /* Enter master container */
+            continue;
         }
+        if (pos + esz > len) break;
+        if (eid == 0xB0ULL && (esz == 1 || esz == 2)) {
+            ULONG v = (esz == 2) ? wb_be16(d + pos) : d[pos];
+            if (v >= 16 && v <= 4096) w = v;
+        } else if (eid == 0xBAULL && (esz == 1 || esz == 2)) {
+            ULONG v = (esz == 2) ? wb_be16(d + pos) : d[pos];
+            if (v >= 16 && v <= 4096) h = v;
+        } else if (eid == 0x2AD7B1ULL && esz >= 1 && esz <= 8) {
+            uint64_t v = 0;
+            for (ULONG i = 0; i < esz; i++) v = (v << 8) | d[pos + i];
+            if (v > 0) tc_scale = v;
+        } else if (eid == 0xE7ULL && esz >= 1 && esz <= 8) {
+            uint64_t v = 0;
+            for (ULONG i = 0; i < esz; i++) v = (v << 8) | d[pos + i];
+            if (v > max_tc) max_tc = v;
+        } else if (eid == 0xA3ULL && esz > 4) {
+            frame_cnt++;
+            /* Detect real VP8 keyframe start code (0x9D 0x01 0x2A) */
+            ULONG bp = pos;
+            (void)ebml_read_vint(d, pos + (ULONG)esz, &bp, FALSE);
+            if (bp + 13 <= pos + (ULONG)esz && (d[bp + 3] & 1U) == 0U &&
+                d[bp + 6] == 0x9DU && d[bp + 7] == 0x01U && d[bp + 8] == 0x2AU) {
+                ULONG kw = (ULONG)(d[bp + 9] | ((d[bp + 10] & 0x3FU) << 8));
+                ULONG kh = (ULONG)(d[bp + 11] | ((d[bp + 12] & 0x3FU) << 8));
+                if (kw >= 16 && kw <= 4096 && kh >= 16 && kh <= 4096) { w = kw; h = kh; }
+            }
+        }
+        (void)id_pos;
+        pos += (ULONG)esz;
     }
     wb_strncpy(out->video_codec, vc, sizeof(out->video_codec) - 1);
     wb_strncpy(out->audio_codec, ac, sizeof(out->audio_codec) - 1);
     out->orig_w = w; out->orig_h = h;
-    out->anim_fps = 30; out->duration_ms = 1000U;
-    ULONG fw = w > 160U ? 160U : w, fh = h > 120U ? 120U : h;
-    ULONG *fr = (ULONG *)wb_malloc((size_t)(fw * fh * 4U));
-    if (fr) {
-        for (ULONG y = 0; y < fh; y++)
-            for (ULONG x = 0; x < fw; x++)
-                fr[y * fw + x] = 0xFF000000U | (((x * 255U) / fw) << 16) | (((y * 180U) / fh) << 8) | 0xA0U;
-        ULONG used = 0;
-        (void)dt_push_video_frame(out, fr, fw, fh, &used);
-    }
+    out->duration_ms = max_tc ? (ULONG)((max_tc * tc_scale) / 1000000ULL) : (frame_cnt ? frame_cnt * 40U : 1000U);
+    out->anim_fps = (out->duration_ms > 0 && frame_cnt > 1)
+                    ? (ULONG)((frame_cnt * 1000U) / out->duration_ms) : 30U;
+    if (out->anim_fps < 1 || out->anim_fps > 120) out->anim_fps = 30U;
     out->dt_GroupID = GID_MOVIE;
     return 0;
 }

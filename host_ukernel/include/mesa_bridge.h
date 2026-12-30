@@ -51,6 +51,18 @@
 #define PV_MESA_VK_OPS          0x6CU /* RO: Vulkan ops routed via Mesa bridge */
 #define PV_MESA_LAST_BENCH_US   0x70U /* RO: last bench elapsed microseconds (or loop ticks) */
 #define PV_MESA_LAST_TRIS_S     0x74U /* RO: last bench triangles/sec */
+#define PV_MESA_X11WL_CFG       0x78U /* RW: MESA_X11WL_* config flags + default modes */
+#define PV_MESA_X11WL_AUTH      0x7CU /* RO: 1 if x11wayland.x64 authorized with SCREEN|IPC */
+#define PV_MESA_X11_OPS         0x80U /* RO: x64-accelerated X11 blit/fill/composite ops */
+#define PV_MESA_WL_OPS          0x84U /* RO: x64-accelerated Wayland blit/alpha-composite ops */
+
+/* X11 / Wayland optional x64 bridge config bits (PV_MESA_X11WL_CFG) */
+#define MESA_X11WL_X11_X64      (1U << 0) /* Enable x64 offload for XaiX */
+#define MESA_X11WL_WL_X64       (1U << 1) /* Enable x64 offload for aixwayland */
+#define MESA_X11WL_X11_MODE_SH  2U        /* bits 2..3: 0=scaled, 1=fixed, 2=fullscreen */
+#define MESA_X11WL_WL_MODE_SH   4U        /* bits 4..5: 0=scaled, 1=fixed, 2=fullscreen */
+#define MESA_X11WL_MODE_MASK    3U
+#define MESA_X11WL_GLX_X64      (1U << 6) /* Prefer x64 bridge for GLX / Wayland-EGL */
 
 /* Display / Rendering modes */
 #define MESA_MODE_NORMAL_RTG    0U
@@ -96,6 +108,13 @@
 #define MESA_CMD_GET_STATS      9U /* Writes key=value telemetry into PKT_PA */
 #define MESA_CMD_VK_CLEAR       10U /* Vulkan-tagged clear into BUF_PA (increments vk_ops) */
 #define MESA_CMD_VK_DRAW_TRIS   11U /* Vulkan-tagged triangle draw batch (increments vk_ops) */
+#define MESA_CMD_X11WL_BLIT     12U /* X11/Wayland ARGB32 fill/copy/SRC_OVER/scale blit */
+
+/* Flags for MESA_CMD_X11WL_BLIT (ARG5) */
+#define MESA_BLIT_ALPHA         (1U << 0) /* Porter-Duff SRC_OVER alpha blend */
+#define MESA_BLIT_SCALE         (1U << 1) /* Nearest-neighbor scale src->blit_w*blit_h */
+#define MESA_BLIT_WL_TAG        (1U << 2) /* Increment wl_ops (else x11_ops) */
+#define MESA_BLIT_SOLID         (1U << 3) /* Solid ARGB32 fill using PKT_LEN as color */
 
 /* Triangle state flags */
 #define MESA_TRI_ZTEST          (1U << 0)
@@ -137,6 +156,8 @@ typedef struct mesa_bridge_state {
     char     drv_short[24];
     bool     hw_encoder_ready;
     bool     authorized;
+    bool     x11wl_authorized;
+    uint32_t x11wl_cfg;
     /* Telemetry */
     uint64_t frames;
     uint64_t tris;
@@ -146,6 +167,8 @@ typedef struct mesa_bridge_state {
     uint64_t wb_ops;
     uint64_t w3d_ops;
     uint64_t vk_ops;
+    uint64_t x11_ops;
+    uint64_t wl_ops;
     uint32_t last_bench_us;
     uint32_t last_tris_s;
     /* Internal ring buffers for real vendor encoder packet emission */
@@ -155,7 +178,9 @@ typedef struct mesa_bridge_state {
 /* Host-side API (implemented in host_ukernel/drivers/mesa_x64_bridge.c) */
 void mesa_bridge_init(void);
 void mesa_bridge_refresh_auth(bool authorized);
+void mesa_bridge_refresh_x11wl_auth(bool authorized);
 void mesa_bridge_set_config(uint32_t mode, uint32_t pref_drv, uint32_t flags);
+void mesa_bridge_set_x11wl_cfg(uint32_t cfg);
 const mesa_bridge_state_t *mesa_bridge_get_state(void);
 bool mesa_bridge_wb_should_route(void);
 
@@ -166,6 +191,12 @@ int  mesa_bridge_clear_argb_be(uint8_t *color_be, uint8_t *zbuf_be,
                                uint32_t argb, uint32_t clear_z, bool is_vk);
 int  mesa_bridge_fill_rect_be(uint8_t *color_be, uint32_t buf_w, uint32_t buf_h,
                               int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t argb);
+int  mesa_bridge_x11wl_blit_be(uint8_t *dst_be, uint32_t dst_w, uint32_t dst_h,
+                               const uint8_t *src_be, uint32_t src_w, uint32_t src_h,
+                               int32_t dst_x, int32_t dst_y,
+                               uint32_t blit_w, uint32_t blit_h,
+                               int32_t src_x, int32_t src_y,
+                               uint32_t flags, uint32_t solid_argb);
 int  mesa_bridge_draw_tris_be(uint8_t *color_be, uint8_t *zbuf_be,
                               uint32_t w, uint32_t h, uint32_t stride_px,
                               const uint8_t *pkt_be, uint32_t n_tris,

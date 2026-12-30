@@ -221,6 +221,97 @@ struct ClipHookMsg {
     LONG  chm_ClipID;
 };
 
+/* Enhanced System-Wide Clipboard (16 units, up to 4 MiB, 64-entry history, IFF FTXT/MIME) */
+#define CLIP_MAX_UNITS      16
+#define CLIP_HIST_MAX       64
+#define CLIP_HARD_MAX_BYTES (4U * 1024U * 1024U)
+
+#define CLIP_FMT_EMPTY      0U
+#define CLIP_FMT_TEXT       1U
+#define CLIP_FMT_FTXT       2U
+#define CLIP_FMT_HTML       3U
+#define CLIP_FMT_ILBM       4U
+#define CLIP_FMT_PNG        5U
+#define CLIP_FMT_JPEG       6U
+#define CLIP_FMT_AUDIO      7U
+#define CLIP_FMT_PDF        8U
+#define CLIP_FMT_FILES      9U
+#define CLIP_FMT_BINARY     10U
+
+#define CLIPF_PINNED        0x0001U
+#define CLIPF_SENSITIVE     0x0002U
+#define CLIPF_IFF           0x0004U
+#define CLIPF_UNWRAP_FTXT   0x0008U
+#define CLIPF_WRAP_FTXT     0x0010U
+#define CLIPF_NO_HISTORY    0x0020U
+
+struct SysClipPrefs {
+    uint32_t enabled;
+    uint32_t max_history;
+    uint32_t max_item_kb;
+    uint32_t default_unit;
+    uint32_t monitor_all_units;
+    uint32_t persist_history;
+    uint32_t dedupe;
+    uint32_t auto_ftxt_wrap;
+    uint32_t auto_ftxt_unwrap;
+    uint32_t strip_formatting;
+    uint32_t trim_whitespace;
+    uint32_t sync_posix_x11;
+    uint32_t paused;
+    uint32_t clear_sensitive_sec;
+    uint32_t theme;
+    char     hotkey[32];
+    char     ignored_apps[128];
+};
+
+struct SysClipInfo {
+    uint32_t unit;
+    int32_t  clip_id;
+    uint32_t len;
+    uint32_t format;
+    uint32_t flags;
+    uint32_t timestamp;
+    uint32_t hist_count;
+    uint32_t paused;
+    uint32_t total_mem_bytes;
+    char     mime[32];
+    char     source_app[32];
+    char     preview[96];
+};
+
+struct SysClipHistEntry {
+    uint32_t entry_id;
+    uint32_t unit;
+    uint32_t len;
+    uint32_t format;
+    uint32_t flags;
+    uint32_t timestamp;
+    uint32_t expires_sec;
+    char     mime[32];
+    char     source_app[32];
+    char     preview[96];
+};
+
+ULONG sys_clip_size(int unit);
+ULONG sys_clip_write(int unit, ULONG offset, const void *data, ULONG len);
+ULONG sys_clip_write_ex(int unit, ULONG offset, const void *data, ULONG len, ULONG flags, const char *source_app);
+ULONG sys_clip_read(int unit, ULONG offset, void *data, ULONG len);
+ULONG sys_clip_read_ex(int unit, ULONG offset, void *data, ULONG len, ULONG flags, struct SysClipInfo *out_info);
+void  sys_clip_clear(int unit);
+int   sys_clip_get_info(int unit, struct SysClipInfo *out);
+int   sys_clip_hist_count(void);
+int   sys_clip_hist_get_meta(int idx, struct SysClipHistEntry *out);
+ULONG sys_clip_hist_read_data(uint32_t entry_id, void *dst, ULONG cap);
+int   sys_clip_hist_activate(uint32_t entry_id, int target_unit);
+int   sys_clip_hist_set_pin(uint32_t entry_id, BOOL pinned);
+int   sys_clip_hist_delete(int32_t entry_id);
+void  sys_clip_get_prefs(struct SysClipPrefs *out);
+int   sys_clip_set_prefs(const struct SysClipPrefs *in, BOOL save_envarc);
+int   sys_clip_format_status(char *out, size_t cap);
+int   sys_clip_sync_disk(BOOL save);
+void  sys_clip_set_hook(void (*fn)(int unit, const void *data, ULONG len));
+
 /* ==================== console.device ==================== */
 #define CONU_LIBRARY             (-1L)
 #define CONU_STANDARD            0L

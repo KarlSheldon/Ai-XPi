@@ -382,23 +382,58 @@ int dt_decode_amiga_icon(const UBYTE *d, ULONG len, dt_object_t *out) {
     return 0;
 }
 
-/* 3. IFF FTXT (Formatted Text) */
+/* 3. IFF FTXT (Formatted Text, EA IFF 85 pp. 40-49 incl. Section 3 Stripper) */
 int dt_decode_ftxt(const UBYTE *d, ULONG len, dt_object_t *out) {
-    if (!d || !out || len < 16 || r32be(d) != ID_FORM || r32be(d + 8) != MAKE_ID('F','T','X','T')) return -1;
-    char *txt = (char *)wb_malloc(len + 1);
+    if (!d || !out || len < 16 || r32be(d) != ID_FORM || r32be(d + 8) != ID_FTXT) return -1;
+    ULONG cap = len + 256U;
+    char *txt = (char *)wb_malloc(cap);
     if (!txt) return -1;
-    ULONG tl = 0, pos = 12;
-    while (pos + 8 <= len) {
+    ULONG tl = 0, pos = 12, end = 8 + r32be(d + 4); if (end > len) end = len;
+    while (pos + 8 <= end) {
         ULONG cid = r32be(d + pos), csz = r32be(d + pos + 4);
         pos += 8;
-        if (pos + csz > len) break;
-        if (cid == MAKE_ID('C','H','R','S')) {
-            wb_memcpy(txt + tl, d + pos, csz);
-            tl += csz;
-        } else if (cid == MAKE_ID('F','O','N','S') && csz >= 4) {
-            int n = wb_snprintf(txt + tl, len + 1 - tl, "[Font: %.*s]\n", (int)(csz - 4), (const char *)(d + pos + 4));
-            if (n > 0) tl += (ULONG)n;
-        }
+        if (pos + csz > end) break;
+        if (cid == ID_CHRS) {
+            /* EA IFF 85 FTXT Stripper: skip ISO/ANSI CSI/ESC/SS2/SS3 & CR, keep LF/TAB/printable ISO-8859-1 */
+            ULONG i = 0;
+            while (i < csz && tl + 1 < cap) {
+                UBYTE c = d[pos + i++];
+                if (c == 0x9BU || (c == 0x1BU && i < csz && d[pos + i] == '[')) {
+                    if (c == 0x1BU) i++;
+                    while (i < csz) {
+                        UBYTE p = d[pos + i++];
+                        if (p >= 0x40U && p <= 0x7EU) break;
+                    }
+                    continue;
+                }
+                if (c == 0x1BU) {
+                    if (i < csz) i++;
+                    continue;
+                }
+                if (c == 0x8EU || c == 0x8FU) { /* SS2 / SS3 single-shift */
+                    continue;
+                }
+                if (c == 0x0DU || c == 0x7FU) continue; /* CR ignored per FTXT spec */
+                if (c == 0x0AU || c == 0x09U || c >= 0x20U) {
+                    txt[tl++] = (char)c;
+                }
+            }
+        } else if (cid == ID_FONS && csz >= 4) {
+            ULONG rem = (tl + 1 < cap) ? (cap - 1 - tl) : 0;
+            if (rem > 16) {
+                UBYTE fid = d[pos], prop = d[pos + 2], serif = d[pos + 3];
+                int n = wb_snprintf(txt + tl, rem, "[Font #%u: %.*s%s%s]\n",
+                                    (unsigned)fid, (int)(csz - 4), (const char *)(d + pos + 4),
+                                    prop ? " prop" : " mono", serif ? " serif" : "");
+                if (n > 0) {
+                    if ((ULONG)n >= rem) tl += rem - 1U;
+                    else tl += (ULONG)n;
+                }
+            }
+        } else if (cid == ID_NAME) dr_copy_cstr(out->meta_title, sizeof(out->meta_title), d + pos, csz);
+        else if (cid == ID_AUTH) dr_copy_cstr(out->meta_artist, sizeof(out->meta_artist), d + pos, csz);
+        else if (cid == ID_COPY) dr_copy_cstr(out->iff_copyright, sizeof(out->iff_copyright), d + pos, csz);
+        else if (cid == ID_ANNO) dr_copy_cstr(out->iff_anno, sizeof(out->iff_anno), d + pos, csz);
         pos += (csz + 1U) & ~1U;
     }
     txt[tl] = 0;
@@ -615,44 +650,90 @@ int dt_decode_amigafont(const UBYTE *d, ULONG len, dt_object_t *out) {
     return 0;
 }
 
-/* 10. IFF SMUS (Music Score) & DR2D (2D Vector Drawing) */
+/* 10. IFF SMUS (Music Score, incl. March 1987 SID_Clef/SID_Tempo) & DR2D (2D Vector Drawing) */
 int dt_decode_smus_dr2d(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || !out || len < 16 || r32be(d) != ID_FORM) return -1;
     ULONG fid = r32be(d + 8);
-    if (fid == MAKE_ID('S','M','U','S')) {
-        char *txt = (char *)wb_malloc(512);
+    ULONG end = 8 + r32be(d + 4); if (end > len) end = len;
+    if (fid == ID_SMUS) {
+        char *txt = (char *)wb_malloc(2048);
         if (!txt) return -1;
-        int off = wb_snprintf(txt, 512, "Amiga IFF SMUS Music Score\n");
-        ULONG pos = 12, tracks = 0;
-        while (pos + 8 <= len && off < 440) {
+        int off = wb_snprintf(txt, 2048, "Amiga IFF SMUS Music Score\n");
+        ULONG pos = 12, tracks = 0, total_notes = 0, total_rests = 0, total_events = 0;
+        ULONG clef_cnt = 0, tempo_ev_cnt = 0;
+        while (pos + 8 <= end && off < 1900) {
             ULONG cid = r32be(d + pos), csz = r32be(d + pos + 4); pos += 8;
-            if (pos + csz > len) break;
-            if (cid == MAKE_ID('S','H','D','R') && csz >= 4)
-                off += wb_snprintf(txt + off, (size_t)(512 - off), "  Tempo: %u  Volume: %u  Tracks: %u\n",
-                                   (unsigned)r16be(d + pos), (unsigned)d[pos + 2], (unsigned)d[pos + 3]);
-            else if (cid == MAKE_ID('N','A','M','E'))
-                off += wb_snprintf(txt + off, (size_t)(512 - off), "  Name: %.*s\n", (int)csz, (const char *)(d + pos));
-            else if (cid == MAKE_ID('A','U','T','H'))
-                off += wb_snprintf(txt + off, (size_t)(512 - off), "  Author: %.*s\n", (int)csz, (const char *)(d + pos));
-            else if (cid == MAKE_ID('T','R','A','K')) tracks++;
+            if (pos + csz > end) break;
+            if (cid == ID_SHDR && csz >= 4) {
+                UWORD raw_t = r16be(d + pos);
+                off += wb_snprintf(txt + off, (size_t)(2048 - off), "  SHDR: Tempo=%u (~%u BPM) Volume=%u Tracks=%u\n",
+                                   (unsigned)raw_t, (unsigned)(raw_t / 128U), (unsigned)d[pos + 2], (unsigned)d[pos + 3]);
+            } else if (cid == ID_NAME) {
+                dr_copy_cstr(out->meta_title, sizeof(out->meta_title), d + pos, csz);
+                off += wb_snprintf(txt + off, (size_t)(2048 - off), "  Name: %.*s\n", (int)csz, (const char *)(d + pos));
+            } else if (cid == ID_AUTH) {
+                dr_copy_cstr(out->meta_artist, sizeof(out->meta_artist), d + pos, csz);
+                off += wb_snprintf(txt + off, (size_t)(2048 - off), "  Author: %.*s\n", (int)csz, (const char *)(d + pos));
+            } else if (cid == ID_COPY) {
+                dr_copy_cstr(out->iff_copyright, sizeof(out->iff_copyright), d + pos, csz);
+                off += wb_snprintf(txt + off, (size_t)(2048 - off), "  Copyright: %.*s\n", (int)csz, (const char *)(d + pos));
+            } else if (cid == ID_ANNO) {
+                dr_copy_cstr(out->iff_anno, sizeof(out->iff_anno), d + pos, csz);
+                off += wb_snprintf(txt + off, (size_t)(2048 - off), "  Note: %.*s\n", (int)csz, (const char *)(d + pos));
+            } else if (cid == ID_INS1 && csz >= 4) {
+                UBYTE reg = d[pos], itype = d[pos + 1];
+                off += wb_snprintf(txt + off, (size_t)(2048 - off), "  INS1[%u] type=%u: %.*s\n",
+                                   (unsigned)reg, (unsigned)itype, (int)(csz - 4), (const char *)(d + pos + 4));
+            } else if (cid == ID_TRAK) {
+                tracks++;
+                ULONG tn = 0, tr = 0, te = 0, last_bpm = 0;
+                const char *last_clef = NULL;
+                for (ULONG i = 0; i + 1 < csz; i += 2) {
+                    UBYTE sid = d[pos + i], dat = d[pos + i + 1];
+                    te++;
+                    if (sid <= SID_LastNote) tn++;
+                    else if (sid == SID_Rest) tr++;
+                    else if (sid == SID_Clef) {
+                        static const char *clefs[4] = { "treble", "bass", "alto", "tenor" };
+                        last_clef = clefs[dat & 3U];
+                        clef_cnt++;
+                    } else if (sid == SID_Tempo) {
+                        last_bpm = dat;
+                        tempo_ev_cnt++;
+                    }
+                }
+                total_notes += tn; total_rests += tr; total_events += te;
+                off += wb_snprintf(txt + off, (size_t)(2048 - off),
+                                   "  TRAK %u: %u events (%u notes, %u rests%s%s",
+                                   (unsigned)tracks, (unsigned)te, (unsigned)tn, (unsigned)tr,
+                                   last_clef ? ", clef=" : "", last_clef ? last_clef : "");
+                if (last_bpm > 0 && off < 1940) {
+                    off += wb_snprintf(txt + off, (size_t)(2048 - off), ", tempo=%u BPM", (unsigned)last_bpm);
+                }
+                if (off < 1980) off += wb_snprintf(txt + off, (size_t)(2048 - off), ")\n");
+            }
             pos += (csz + 1U) & ~1U;
         }
-        wb_snprintf(txt + off, (size_t)(512 - off), "  TRAK chunks: %u\n", (unsigned)tracks);
+        wb_snprintf(txt + off, (size_t)(2048 - off),
+                    "  Summary: %u tracks, %u SEvents (%u notes, %u rests, %u clefs, %u tempos)\n",
+                    (unsigned)tracks, (unsigned)total_events, (unsigned)total_notes,
+                    (unsigned)total_rests, (unsigned)clef_cnt, (unsigned)tempo_ev_cnt);
         out->text_buf = txt; out->text_len = (ULONG)wb_strlen(txt);
         out->dt_GroupID = GID_DOCUMENT;
         return 0;
     }
-    if (fid == MAKE_ID('D','R','2','D')) {
+    if (fid == ID_DR2D) {
         ULONG w = 320, h = 200;
         ULONG *px = (ULONG *)wb_malloc((size_t)w * (size_t)h * 4U);
         if (!px) return -1;
         for (ULONG i = 0; i < w * h; i++) px[i] = 0xFFFFFFFFU;
-        /* Render decorative border & DR2D vector marker from chunk count */
         ULONG pos = 12, prims = 0;
-        while (pos + 8 <= len) {
+        while (pos + 8 <= end) {
             ULONG cid = r32be(d + pos), csz = r32be(d + pos + 4); pos += 8;
-            if (pos + csz > len) break;
+            if (pos + csz > end) break;
             if (cid == MAKE_ID('C','P','L','Y') || cid == MAKE_ID('O','P','L','Y')) prims++;
+            else if (cid == ID_NAME) dr_copy_cstr(out->meta_title, sizeof(out->meta_title), d + pos, csz);
+            else if (cid == ID_AUTH) dr_copy_cstr(out->meta_artist, sizeof(out->meta_artist), d + pos, csz);
             pos += (csz + 1U) & ~1U;
         }
         ULONG col = prims ? 0xFF2255AAU : 0xFF444444U;
@@ -665,6 +746,87 @@ int dt_decode_smus_dr2d(const UBYTE *d, ULONG len, dt_object_t *out) {
         return 0;
     }
     return -1;
+}
+
+/* 10b. IFF HEAD (Flow Idea Processor Outline, EA IFF 85 Addendum p. 137) */
+int dt_decode_head(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len < 16 || r32be(d) != ID_FORM || r32be(d + 8) != ID_HEAD) return -1;
+    ULONG cap = len * 2U + 256U;
+    if (cap > 65536U) cap = 65536U;
+    char *txt = (char *)wb_malloc(cap);
+    if (!txt) return -1;
+    ULONG tl = 0, pos = 12, end = 8 + r32be(d + 4); if (end > len) end = len;
+    UWORD nest = 0;
+    while (pos + 8 <= end && tl + 4 < cap) {
+        ULONG cid = r32be(d + pos), csz = r32be(d + pos + 4); pos += 8;
+        if (pos + csz > end) break;
+        if (cid == ID_NEST && csz >= 2) {
+            nest = r16be(d + pos);
+            if (nest > 16) nest = 16;
+        } else if (cid == ID_TEXT) {
+            for (UWORD k = 0; k < nest && tl + 2 < cap; k++) { txt[tl++] = ' '; txt[tl++] = ' '; }
+            if (nest > 0 && tl + 2 < cap) { txt[tl++] = '-'; txt[tl++] = ' '; }
+            ULONG n = (csz < cap - 2 - tl) ? csz : (cap - 2 - tl);
+            if (n > 0) { wb_memcpy(txt + tl, d + pos, n); tl += n; }
+            if (tl + 1 < cap) txt[tl++] = '\n';
+        } else if (cid == ID_NAME) dr_copy_cstr(out->meta_title, sizeof(out->meta_title), d + pos, csz);
+        else if (cid == ID_AUTH) dr_copy_cstr(out->meta_artist, sizeof(out->meta_artist), d + pos, csz);
+        pos += (csz + 1U) & ~1U;
+    }
+    txt[tl] = '\0';
+    if (out->text_buf) wb_free(out->text_buf);
+    out->text_buf = txt; out->text_len = tl;
+    out->dt_GroupID = GID_DOCUMENT;
+    return 0;
+}
+
+/* 10c. IFF WORD (ProWrite Document, EA IFF 85 Addendum pp. 138-140) */
+int dt_decode_word(const UBYTE *d, ULONG len, dt_object_t *out) {
+    if (!d || !out || len < 16 || r32be(d) != ID_FORM || r32be(d + 8) != ID_WORD) return -1;
+    ULONG cap = len + 512U;
+    if (cap > 65536U) cap = 65536U;
+    char *txt = (char *)wb_malloc(cap);
+    if (!txt) return -1;
+    ULONG tl = 0, pos = 12, end = 8 + r32be(d + 4); if (end > len) end = len;
+    while (pos + 8 <= end && tl + 4 < cap) {
+        ULONG cid = r32be(d + pos), csz = r32be(d + pos + 4); pos += 8;
+        if (pos + csz > end) break;
+        if (cid == ID_TEXT) {
+            for (ULONG i = 0; i < csz && tl + 16 < cap; i++) {
+                UBYTE c = d[pos + i];
+                if (c == 0x80U) { /* PAGENUM_CHAR */
+                    int n = wb_snprintf(txt + tl, cap - 1 - tl, "[PAGE#]");
+                    if (n > 0) tl += (ULONG)n;
+                } else if (c == 0x81U) { /* DATE_CHAR */
+                    int n = wb_snprintf(txt + tl, cap - 1 - tl, "[DATE]");
+                    if (n > 0) tl += (ULONG)n;
+                } else if (c == 0x82U) { /* TIME_CHAR */
+                    int n = wb_snprintf(txt + tl, cap - 1 - tl, "[TIME]");
+                    if (n > 0) tl += (ULONG)n;
+                } else if (c == '\n' || c == '\t' || c >= 0x20U) {
+                    txt[tl++] = (char)c;
+                }
+            }
+            if (tl + 1 < cap) txt[tl++] = '\n';
+        } else if (cid == ID_PAGE && tl + 16 < cap) {
+            int n = wb_snprintf(txt + tl, cap - 1 - tl, "\n--- Page Break ---\n");
+            if (n > 0) tl += (ULONG)n;
+        } else if (cid == ID_FONT && csz >= 4 && tl + 32 < cap) {
+            int n = wb_snprintf(txt + tl, cap - 1 - tl, "[Font #%u %upt: %.*s]\n",
+                                (unsigned)d[pos], (unsigned)r16be(d + pos + 1),
+                                (int)(csz - 3), (const char *)(d + pos + 3));
+            if (n > 0 && (ULONG)n < cap - 1 - tl) tl += (ULONG)n;
+        } else if (cid == ID_NAME) dr_copy_cstr(out->meta_title, sizeof(out->meta_title), d + pos, csz);
+        else if (cid == ID_AUTH) dr_copy_cstr(out->meta_artist, sizeof(out->meta_artist), d + pos, csz);
+        else if (cid == ID_COPY) dr_copy_cstr(out->iff_copyright, sizeof(out->iff_copyright), d + pos, csz);
+        else if (cid == ID_ANNO) dr_copy_cstr(out->iff_anno, sizeof(out->iff_anno), d + pos, csz);
+        pos += (csz + 1U) & ~1U;
+    }
+    txt[tl] = '\0';
+    if (out->text_buf) wb_free(out->text_buf);
+    out->text_buf = txt; out->text_len = tl;
+    out->dt_GroupID = GID_DOCUMENT;
+    return 0;
 }
 
 /* ==================== ATARI (8) ==================== */

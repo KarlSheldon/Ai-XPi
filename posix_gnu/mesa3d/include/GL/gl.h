@@ -110,7 +110,7 @@ typedef ptrdiff_t       GLsizeiptr;
 #define GL_SPECULAR                     0x1202
 #define GL_POSITION                     0x1203
 
-/* Context helper (OSMesa/AiX extension for direct ARGB32 surfaces) */
+/* Context helper (OSMesa/AmI x64 extension for direct ARGB32 surfaces) */
 void *aiXGLCreateContext(int w, int h, uint32_t *ext_argb);
 void  aiXGLDestroyContext(void *ctx);
 void  aiXGLMakeCurrent(void *ctx);

@@ -85,6 +85,143 @@ int      bsd_getdtablesize(void);
 void     bsd_set_errno_ptr(int *errno_p, int size);
 int      bsd_socket_base_tag_list(void *tags);
 
+/* Internal tcpip_stack.c <-> bsd_roadshow_ext.c hooks */
+void     bsd_int_set_errno(int e);
+void    *bsd_int_get_errno_ptr(void);
+void     bsd_int_get_sig_masks(uint32_t *intm, uint32_t *iom, uint32_t *urgm);
+void     bsd_int_set_sig_masks(uint32_t intm, uint32_t iom, uint32_t urgm);
+const char *bsd_int_get_hostname(void);
+int      bsd_int_sock_get_meta(int s, int *type, int *proto, int *state,
+                               uint32_t *local_ip, uint16_t *local_port,
+                               uint32_t *remote_ip, uint16_t *remote_port,
+                               uint32_t *rx_cnt, bool *peer_fin, bool *peer_rst);
+int      bsd_int_sock_is_used(int s);
+int      bsd_int_sock_dup(int old_s, int new_s);
+void     bsd_int_sock_reset_slot(int s);
+void     bsd_int_get_counts(uint32_t *rx_bytes, uint32_t *tx_bytes,
+                            uint32_t *rx_pkts, uint32_t *tx_pkts);
+int      bsd_ext_socket_base_tag_list(void *tags);
+int      bsd_ext_ioctl_if(int s, uint32_t req, void *argp);
+void     bsd_ext_bpf_tap(const uint8_t *frame, uint32_t len, bool is_tx);
+void     bsd_ext_init(void);
+
+/* Full Roadshow v4 / AmiTCP 4.3 / MiamiDX bsdsocket.library extensions
+ * Pointer-returning functions return uintptr_t so m68k returns in %d0 per AmigaOS ABI
+ * while remaining pointer-width safe on 64-bit host unit tests. */
+int       bsd_obtain_socket(int id, int domain, int type, int proto);
+int       bsd_release_socket(int sock, int id);
+int       bsd_release_copy_of_socket(int sock, int id);
+uint32_t  bsd_inet_lnaof(uint32_t in_be);
+uint32_t  bsd_inet_netof(uint32_t in_be);
+uint32_t  bsd_inet_makeaddr(uint32_t net, uint32_t host);
+uint32_t  bsd_inet_network(const char *cp);
+uintptr_t bsd_gethostbyaddr(const void *addr, int len, int type);
+uintptr_t bsd_getnetbyname(const char *name);
+uintptr_t bsd_getnetbyaddr(uint32_t net, int type);
+uintptr_t bsd_getservbyname(const char *name, const char *proto);
+uintptr_t bsd_getservbyport(int port, const char *proto);
+uintptr_t bsd_getprotobyname(const char *name);
+uintptr_t bsd_getprotobynumber(int proto);
+void      bsd_vsyslog(int pri, const char *msg, void *args);
+int       bsd_dup2_socket(int old_s, int new_s);
+int       bsd_sendmsg(int sock, const void *msg, uint32_t flags);
+int       bsd_recvmsg(int sock, void *msg, uint32_t flags);
+int       bsd_get_socket_events(uint32_t *event_ptr);
+
+/* Roadshow BPF (-366..-408) */
+int       bsd_bpf_open(int channel);
+int       bsd_bpf_close(int channel);
+int       bsd_bpf_read(int channel, void *buffer, int len);
+int       bsd_bpf_write(int channel, const void *buffer, int len);
+int       bsd_bpf_set_notify_mask(uint32_t signal_mask, int channel);
+int       bsd_bpf_set_interrupt_mask(int channel, uint32_t signal_mask);
+int       bsd_bpf_ioctl(int channel, uint32_t command, void *buffer);
+int       bsd_bpf_data_waiting(int channel);
+
+/* Roadshow Route Management (-414..-438) */
+int       bsd_add_route_tag_list(void *tags);
+int       bsd_delete_route_tag_list(void *tags);
+int       bsd_change_route_tag_list(void *tags);
+void      bsd_free_route_info(void *buf);
+uintptr_t bsd_get_route_info(int address_family, int flags);
+
+/* Roadshow Interface Management (-444..-492, -732) */
+int       bsd_add_interface_tag_list(const char *ifname, const char *devname, int unit, void *tags);
+int       bsd_configure_interface_tag_list(const char *ifname, void *tags);
+void      bsd_release_interface_list(void *list);
+uintptr_t bsd_obtain_interface_list(void);
+int       bsd_query_interface_tag_list(const char *ifname, void *tags);
+int       bsd_create_addr_alloc_message_a(int version, int proto, const char *ifname, void **res_ptr, void *tags);
+void      bsd_delete_addr_alloc_message(void *aam);
+void      bsd_begin_interface_config(void *aam);
+void      bsd_abort_interface_config(void *aam);
+int       bsd_remove_interface(const char *ifname, int force);
+
+/* Roadshow Monitor & Statistics (-498..-510) */
+int       bsd_add_net_monitor_hook_tag_list(int type, void *hook, void *tags);
+void      bsd_remove_net_monitor_hook(void *hook);
+int       bsd_get_network_statistics(int type, int version, void *dest, int size);
+
+/* Roadshow DNS Management (-516..-534, -702..-708) */
+int       bsd_add_dns(const char *address);
+int       bsd_remove_dns(const char *address);
+void      bsd_release_dns_list(void *list);
+uintptr_t bsd_obtain_dns_list(void);
+int       bsd_get_default_domain_name(char *buffer, int buffer_size);
+void      bsd_set_default_domain_name(const char *buffer);
+
+/* Roadshow Local DB Iterators (-540..-588) */
+void      bsd_setnetent(int stay_open);
+void      bsd_endnetent(void);
+uintptr_t bsd_getnetent(void);
+void      bsd_setprotoent(int stay_open);
+void      bsd_endprotoent(void);
+uintptr_t bsd_getprotoent(void);
+void      bsd_setservent(int stay_open);
+void      bsd_endservent(void);
+uintptr_t bsd_getservent(void);
+
+/* Address Conversion (-594..-618) */
+int       bsd_inet_aton(const char *cp, void *addr);
+uintptr_t bsd_inet_ntop(int af, const void *src, char *dst, int size);
+int       bsd_inet_pton(int af, const char *src, void *dst);
+int       bsd_in_local_addr(uint32_t address_be);
+int       bsd_in_can_forward(uint32_t address_be);
+
+/* Kernel Memory (mbuf) (-624..-684) */
+uintptr_t bsd_mbuf_copym(void *m, int off, int len);
+int       bsd_mbuf_copyback(void *m, int off, int len, const void *cp);
+int       bsd_mbuf_copydata(void *m, int off, int len, void *cp);
+uintptr_t bsd_mbuf_free(void *m);
+void      bsd_mbuf_freem(void *m);
+uintptr_t bsd_mbuf_get(void);
+uintptr_t bsd_mbuf_gethdr(void);
+uintptr_t bsd_mbuf_prepend(void *m, int len);
+int       bsd_mbuf_cat(void *m, void *n);
+int       bsd_mbuf_adj(void *mp, int req_len);
+uintptr_t bsd_mbuf_pullup(void *m, int len);
+
+/* Server / RoadshowData / Reentrant DNS / IPF / RFC3493 (-690..-822) */
+int       bsd_process_is_server(void *pr);
+int       bsd_obtain_server_socket(void);
+uintptr_t bsd_obtain_roadshow_data(int access);
+void      bsd_release_roadshow_data(void *list);
+int       bsd_change_roadshow_data(void *list, const char *name, uint32_t length, const void *data);
+uintptr_t bsd_gethostbyname_r(const char *name, void *hp, void *buf, uint32_t buflen, int *he);
+uintptr_t bsd_gethostbyaddr_r(const void *addr, int len, int type, void *hp, void *buf, uint32_t buflen, int *he);
+int       bsd_ipf_open(int channel);
+int       bsd_ipf_close(int channel);
+int       bsd_ipf_ioctl(int channel, uint32_t cmd, void *buf);
+int       bsd_ipf_log_read(int channel, void *buf, int len);
+int       bsd_ipf_log_data_waiting(int channel);
+int       bsd_ipf_set_notify_mask(int channel, uint32_t mask);
+int       bsd_ipf_set_interrupt_mask(int channel, uint32_t mask);
+void      bsd_freeaddrinfo(void *ai);
+int       bsd_getaddrinfo(const char *hostname, const char *servname, const void *hints, void **res);
+uintptr_t bsd_gai_strerror(int errnum);
+int       bsd_getnameinfo(const void *sa, uint32_t salen, char *host, uint32_t hostlen, char *serv, uint32_t servlen, uint32_t flags);
+
+
 /* AmigaDOS networking CLI commands */
 int cmd_ifconfig(const char *args);
 int cmd_ping(const char *args);

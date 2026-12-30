@@ -147,7 +147,7 @@ def build_hybrid_iso(build_dir, usb_img, out_iso):
 
         # ISO 9660 PVD (LBA 16), El Torito BRVD (17), VDST (18), Boot Catalog (19), Root Dir (20), README (21)
         readme = (
-            b"Ai XBench 64 v0.7 / Ai X Rom v.07 Hybrid UEFI Live ISO (Kickstart/Workbench 3.1/3.2 compatible)\r\n"
+            b"AmI x64 v0.7 / AmI x64 Rom v.07 Hybrid UEFI Live ISO (Kickstart/Workbench 3.1/3.2 compatible)\r\n"
             b"Boot via UEFI optical drive (SATAPI/ATAPI) or write raw to USB stick.\r\n"
             b"Use HDInstall from AmigaDOS shell to install onto an internal NVMe/SATA disk.\r\n"
         )

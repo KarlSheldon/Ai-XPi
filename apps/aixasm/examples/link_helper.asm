@@ -1,4 +1,4 @@
-; AiXAsm 1.0 Example 5b: Multi-Object Linker (helper module)
+; AmI x64 Asm 1.0 Example 5b: Multi-Object Linker (helper module)
         INCLUDE "dos/dos_lib.i"
         XDEF    print_banner
 
@@ -11,6 +11,6 @@ print_banner:
         rts
 
 banner_msg:
-        dc.b    "[LINKED] Two Hunk .o modules linked cleanly by AiXAsm 1.0!",10,0
+        dc.b    "[LINKED] Two Hunk .o modules linked cleanly by AmI x64 Asm 1.0!",10,0
         even
         END

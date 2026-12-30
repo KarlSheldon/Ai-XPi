@@ -596,7 +596,7 @@ def run_header_selftest(stage_dir, m68k_gcc):
         "locale", "keymap", "iffparse", "layers", "workbench", "rexxsyslib",
         "bullet", "expansion", "timer", "mathieeedoubbas", "bsdsocket",
         "cybergraphics", "Picasso96", "Picasso96API", "ahi", "ahi_sub", "camd",
-        "scanner", "colorwheel", "arexx", "muimaster", "highmem",
+        "scanner", "colorwheel", "arexx", "muimaster", "highmem", "ribbon",
     ]
     inc_h = os.path.join(stage_dir, "Include_H")
     lines = ["#include <amiga_compiler.h>"]
@@ -606,6 +606,7 @@ def run_header_selftest(stage_dir, m68k_gcc):
     lines += [
         "#include <cybergraphx/cybergraphics.h>",
         "#include <libraries/Picasso96.h>",
+        "#include <libraries/ribbon.h>",
         "#include <devices/ahi.h>",
         "#include <libraries/ahi_sub.h>",
         "#include <libraries/mui.h>",

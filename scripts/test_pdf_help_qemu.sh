@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Live MC68060 QEMU verification for AmigaPDF 2.0 (GUI + CLI + ARexx)
-and AiXHelp 1.0 PDF Documentation Center (GUI + CLI + cross-manual search + ARexx).
+and AmI x64 Help 1.0 PDF Documentation Center (GUI + CLI + cross-manual search + ARexx).
 Properly waits for 1.SYS:> after every command so serial output never drifts.
 Captures amigapdf2_gui.png, amigapdf2_spread.png, and aixhelp_gui.png with MMU_FAULTS=0.
 """
@@ -46,7 +46,7 @@ def main():
             print("FAIL: boot failed")
             return 1
 
-        # 1. AmigaPDF 2.0 & AiXHelp 1.0 CLI checks (strict prompt sync)
+        # 1. AmigaPDF 2.0 & AmI x64 Help 1.0 CLI checks (strict prompt sync)
         checks = [
             ("AmigaPDF sample --info",
              "AmigaPDF --info SYS:Samples/Web/sample.pdf",
@@ -96,14 +96,14 @@ def main():
         if not ok_p2:
             failures += 1
 
-        # 4. AiXHelp 1.0 GUI + Cross-manual search highlight
+        # 4. AmI x64 Help 1.0 GUI + Cross-manual search highlight
         q.send("AiXHelp --search toolbar.library --hold-ms 3500")
         out_h, ok_h = q.read_until("[AIXHELP-READY]", 120)
         time.sleep(1.0)
         q.screenshot(DEFAULT_PNG_DIR, "aixhelp_gui")
         q.read_until("1.SYS:>", 30)
         ok_h_all = ok_h and "[AIXHELP-AREXX] port='AIXHELP.1'" in out_h
-        print(f"[PDFHELP] {'AiXHelp 1.0 GUI + Search + ARexx':38s}: {'PASS' if ok_h_all else 'FAIL'}")
+        print(f"[PDFHELP] {'AmI x64 Help 1.0 GUI + Search + ARexx':38s}: {'PASS' if ok_h_all else 'FAIL'}")
         if not ok_h_all:
             failures += 1
 

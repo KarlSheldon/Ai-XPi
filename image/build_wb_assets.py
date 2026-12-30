@@ -760,6 +760,138 @@ def main():
         with open(os.path.join(sys_dir, "Fonts", "LomaWOFF.otag"), "wb") as f:
             f.write(build_otag("opentype", "LomaWOFF", "SYS:Fonts/_OpenType/Loma.woff", space_w=278, is_fixed=False))
 
+    # 1b. Microsoft TrueType Core Fonts for the Web (host-installed via ttf-mscorefonts-installer)
+    ms_dir = "/usr/share/fonts/truetype/msttcorefonts"
+    ms_fixed = {"Andale_Mono", "Courier_New", "Courier_New_Bold", "Courier_New_Italic", "Courier_New_Bold_Italic"}
+    ms_staged = []
+    if os.path.isdir(ms_dir):
+        for fn in sorted(os.listdir(ms_dir)):
+            src = os.path.join(ms_dir, fn)
+            if os.path.islink(src) or not os.path.isfile(src) or not fn.lower().endswith(".ttf"):
+                continue
+            stem = os.path.splitext(fn)[0]
+            shutil.copy2(src, os.path.join(sys_dir, "Fonts", "_TrueType", fn))
+            is_fix = stem in ms_fixed
+            with open(os.path.join(sys_dir, "Fonts", f"{stem}.otag"), "wb") as f:
+                f.write(build_otag("truetype", stem, f"SYS:Fonts/_TrueType/{fn}",
+                                   space_w=600 if is_fix else 278, is_fixed=is_fix))
+            ms_staged.append(fn)
+    if ms_staged:
+        with open(os.path.join(sys_dir, "Fonts", "Microsoft_Web_Fonts.txt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("Microsoft TrueType Core Fonts for the Web\n")
+            f.write("=========================================\n")
+            f.write("Families: Andale Mono, Arial, Arial Black, Comic Sans MS, Courier New,\n")
+            f.write("Georgia, Impact, Times New Roman, Trebuchet MS, Verdana, Webdings.\n\n")
+            f.write(f"Installed files ({len(ms_staged)}) in SYS:Fonts/_TrueType/ with .otag descriptors:\n")
+            for fn in ms_staged:
+                f.write(f"  {fn}\n")
+            f.write("\nNote: Installed on the build host via ttf-mscorefonts-installer (MS EULA).\n")
+
+    # 1c. Google Web Fonts Pack (OFL / Apache 2.0)
+    gf_candidates = [
+        # Metric-compatible Office replacements (Google Crosextra)
+        ("/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Carlito-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Carlito-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Carlito-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Caladea-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Caladea-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/crosextra/Caladea-BoldItalic.ttf", False),
+        # Roboto & Roboto Condensed
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoCondensed-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoCondensed-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoCondensed-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/roboto/unhinted/RobotoCondensed-BoldItalic.ttf", False),
+        # Open Sans, Lato, Montserrat
+        ("/usr/share/fonts/truetype/open-sans/OpenSans-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/open-sans/OpenSans-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/open-sans/OpenSans-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/open-sans/OpenSans-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/lato/Lato-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/lato/Lato-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/lato/Lato-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/lato/Lato-BoldItalic.ttf", False),
+        ("/usr/share/fonts/truetype/montserrat/Montserrat-Regular.ttf", False),
+        ("/usr/share/fonts/truetype/montserrat/Montserrat-Bold.ttf", False),
+        ("/usr/share/fonts/truetype/montserrat/Montserrat-Italic.ttf", False),
+        ("/usr/share/fonts/truetype/montserrat/Montserrat-BoldItalic.ttf", False),
+        # Ubuntu & Ubuntu Mono
+        ("/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf", False),
+        ("/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf", False),
+        ("/usr/share/fonts/truetype/ubuntu/Ubuntu-RI.ttf", False),
+        ("/usr/share/fonts/truetype/ubuntu/Ubuntu-BI.ttf", False),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf", True),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-B.ttf", True),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-RI.ttf", True),
+        ("/usr/share/fonts/truetype/ubuntu/UbuntuMono-BI.ttf", True),
+        # Developer & Noto Mono
+        ("/usr/share/fonts/truetype/firacode/FiraCode-Regular.ttf", True),
+        ("/usr/share/fonts/truetype/firacode/FiraCode-Bold.ttf", True),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf", True),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Bold.ttf", True),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Italic.ttf", True),
+        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-BoldItalic.ttf", True),
+        ("/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf", True),
+        ("/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf", True),
+        ("/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf", True),
+        # OpenType Google Web Fonts
+        ("/usr/share/fonts/opentype/inter/Inter-Regular.otf", False),
+        ("/usr/share/fonts/opentype/inter/Inter-Bold.otf", False),
+        ("/usr/share/fonts/opentype/inter/Inter-Italic.otf", False),
+        ("/usr/share/fonts/opentype/inter/Inter-BoldItalic.otf", False),
+        ("/usr/share/fonts/opentype/ebgaramond/EBGaramond12-Regular.otf", False),
+        ("/usr/share/fonts/opentype/ebgaramond/EBGaramond12-Bold.otf", False),
+        ("/usr/share/fonts/opentype/ebgaramond/EBGaramond12-Italic.otf", False),
+        ("/usr/share/fonts/truetype/inconsolata/Inconsolata.otf", True),
+    ]
+    # Add PT Sans / PT Serif if installed (fonts-paratype)
+    pt_dir = "/usr/share/fonts/truetype/paratype"
+    if os.path.isdir(pt_dir):
+        for fn in sorted(os.listdir(pt_dir)):
+            if fn.lower().endswith(".ttf") and fn.startswith(("PTS", "PTN")):
+                gf_candidates.append((os.path.join(pt_dir, fn), False))
+    # Add downloaded Google Fonts pack (/usr/local/share/fonts/google-web-fonts/)
+    gf_dl_dir = "/usr/local/share/fonts/google-web-fonts"
+    if os.path.isdir(gf_dl_dir):
+        for fn in sorted(os.listdir(gf_dl_dir)):
+            if fn.lower().endswith((".ttf", ".otf")):
+                gf_candidates.append((os.path.join(gf_dl_dir, fn), False))
+    gf_staged = []
+    seen_gf = set()
+    for src, is_fix in gf_candidates:
+        if not os.path.isfile(src):
+            continue
+        bn = os.path.basename(src)
+        if bn in seen_gf:
+            continue
+        seen_gf.add(bn)
+        ext = os.path.splitext(bn)[1].lower()
+        stem = os.path.splitext(bn)[0]
+        if ext == ".otf":
+            sub = "_OpenType"
+            eng = "opentype"
+        else:
+            sub = "_TrueType"
+            eng = "truetype"
+        shutil.copy2(src, os.path.join(sys_dir, "Fonts", sub, bn))
+        with open(os.path.join(sys_dir, "Fonts", f"{stem}.otag"), "wb") as f:
+            f.write(build_otag(eng, stem, f"SYS:Fonts/{sub}/{bn}",
+                               space_w=600 if is_fix else 278, is_fixed=is_fix))
+        gf_staged.append((bn, sub))
+    if gf_staged:
+        with open(os.path.join(sys_dir, "Fonts", "Google_Web_Fonts.txt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("Google Web Fonts Pack (OFL / Apache 2.0)\n")
+            f.write("========================================\n")
+            f.write(f"Installed files ({len(gf_staged)}) in SYS:Fonts/_TrueType/ and _OpenType/ with .otag descriptors:\n")
+            for bn, sub in gf_staged:
+                f.write(f"  {sub}/{bn}\n")
+    print(f"[build_wb_assets] Web fonts staged: MS Core={len(ms_staged)}, Google={len(gf_staged)}")
+
     # 2. ISO-8859-1 Clean-room Amiga Bitmap .font + AMBF size files (10/10 standard families + xen)
     bmp_specs = [
         ("topaz",     [8, 9, 11, 16],          "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", True),
@@ -845,7 +977,7 @@ def main():
             f.write(f"#!AMIGACMD {rn}\n$VER: {rn} 36.23 (25.12.2026) AmigaOS68k Clean-Room\n")
         os.chmod(rp, 0o755)
 
-    # 5. DataType descriptors in SYS:Devs/DataTypes/ (v47.4: 113 registered DataTypes)
+    # 5. DataType descriptors in SYS:Devs/DataTypes/ (v47.5: 171+ registered DataTypes)
     _dt_v474 = {
         "ACBM", "AmigaIcon", "FTXT", "MOD", "16SV", "DMS", "XPK", "Hunk", "AmigaFont", "SMUS",
         "DEGAS", "NEO", "GEMIMG", "YM", "AtariST", "ATR", "TOS", "AtariARC",
@@ -855,16 +987,26 @@ def main():
         "TIFF", "CUR", "WMF", "PE", "OLE2", "WinMeta", "VHD",
         "XPM", "ELF", "DEB", "RPM", "CPIO", "ZSTD", "LinuxDoc",
     }
+    _dt_v475 = {
+        "MAUD", "HEAD", "WORD", "PREF", "IFF",
+        "FAXX", "DEEP", "RGFX", "RGBX", "YUVN", "NAIL", "IFFPBM", "REKO",
+        "PSD", "DDS", "SunRaster", "SGI", "QRT", "MSP", "WBMP", "ZXSCR",
+        "RISCOSSprite", "QL", "PalmIMG", "PCD", "JP2", "AVIF", "HEIC", "JXL",
+        "CR2", "WPG", "BeScreen", "DXF", "XFig", "AMF", "PostScript", "VTX",
+        "QOA", "WavPack", "AMR", "AAC", "Bonk", "AUD", "SMP", "TX16W",
+        "HSN", "MacSND", "RSND", "CDXL", "FILM", "MNG", "DFA",
+        "Binary", "Directory", "DocDT", "LZX", "Catalog", "TTF", "Script",
+    }
     for dt in ["ILBM", "PNG", "BMP", "JPEG", "GIF", "WEBP", "TGA", "PNM", "QOI", "ICO",
                "ASCII", "AmigaGuide", "8SVX", "WAV", "MP3", "MP2", "FLAC", "AIFF", "AU", "MIDI",
                "ANIM", "AVI", "MPG", "MP4", "PDF", "ZIP", "7Z", "GZIP", "TAR", "LHA",
                "RAR", "BZIP2", "XZ", "LHZ", "ADF", "ADZ", "HDF", "ISO", "BINCUE", "DISKIMG",
                "HTML", "CSS", "JavaScript", "JSON", "XML", "SVG", "WOFF", "WOFF2", "Ogg",
                "WebM", "Brotli", "WASM", "MHTML",
-               "Markdown", "Office", "SQLite", "CSV", "YAML"] + sorted(_dt_v474):
+               "Markdown", "Office", "SQLite", "CSV", "YAML"] + sorted(_dt_v474) + sorted(_dt_v475):
         with open(os.path.join(sys_dir, "Devs", "DataTypes", dt), "w") as f:
-            ver = "47.4" if dt in _dt_v474 else ("47.3" if dt in ("Markdown", "Office", "SQLite", "CSV", "YAML") else "47.2")
-            f.write(f"DATATYPE={dt}\nVERSION={ver}\n$VER: {dt} {ver} (25.12.2026)\n")
+            ver = "47.5" if dt in _dt_v475 else ("47.4" if dt in _dt_v474 else ("47.3" if dt in ("Markdown", "Office", "SQLite", "CSV", "YAML") else "47.2"))
+            f.write(f"DATATYPE={dt}\nVERSION={ver}\n$VER: {dt} {ver} (29.12.2026)\n")
         with open(os.path.join(sys_dir, "Devs", "DataTypes", f"{dt}.info"), "wb") as f:
             f.write(build_info_bytes(4, (100,140,200)))
 
@@ -1446,11 +1588,11 @@ def main():
     guides = {
         "Workbench.guide": (
             "@database Workbench.guide\n"
-            "@node MAIN \"Ai XBench 64 v0.7 Reference\"\n"
-            "Welcome to Ai XBench 64 v0.7 (compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, AmigaDOS).\n\n"
+            "@node MAIN \"AmI x64 v0.7 Reference\"\n"
+            "Welcome to AmI x64 v0.7 (compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, AmigaDOS).\n\n"
             "Manuals:\n"
             "  @{\"AmigaDOS Commands\" link AmigaDOS.guide/MAIN}\n"
-            "  @{\"Ai X Shell Guide\" link Shell.guide/MAIN}\n"
+            "  @{\"AmI x64 Shell Guide\" link Shell.guide/MAIN}\n"
             "  @{\"Preferences\" link Prefs.guide/MAIN}\n"
             "  @{\"Utilities\" link Utilities.guide/MAIN}\n"
             "  @{\"Tools\" link Tools.guide/MAIN}\n"
@@ -1461,9 +1603,9 @@ def main():
         ),
         "AmigaDOS.guide": (
             "@database AmigaDOS.guide\n"
-            "@node MAIN \"Ai X Shell / AmigaDOS 3.1/3.2 Reference\"\n"
+            "@node MAIN \"AmI x64 Shell / AmigaDOS 3.1/3.2 Reference\"\n"
             "All C: commands reside in SYS:C/ and Rexxc:.\n"
-            "Use 'Help <Command>' in Ai X Shell for full per-command usage.\n"
+            "Use 'Help <Command>' in AmI x64 Shell for full per-command usage.\n"
             "New OS 3.2 utilities: DiskDoctor, FastMemFirst, CRC32, WBRun, Open, Flush.\n"
             "@endnode\n"
         ),
@@ -1543,8 +1685,8 @@ def main():
         ),
         "Shell.guide": (
             "@database Shell.guide\n"
-            "@node MAIN \"Ai X Shell Guide\"\n"
-            "Ai X Shell (AmigaDOS compatible) supports redirection (>, >>, <, >NIL:), aliases, scripts, history,\n"
+            "@node MAIN \"AmI x64 Shell Guide\"\n"
+            "AmI x64 Shell (AmigaDOS compatible) supports redirection (>, >>, <, >NIL:), aliases, scripts, history,\n"
             "and vertical/horizontal scrollbars. Type 'Help <cmd>' for command help.\n"
             "@endnode\n"
         ),
@@ -1575,7 +1717,7 @@ def main():
         "MD5Sum": ("FILE/M/A", "Computes RFC 1321 MD5 checksum(s) of file(s).", "MD5Sum S:Startup-Sequence"),
         "Compare": ("FILE1/A,FILE2/A,QUIET/S", "Compares two files byte-for-byte (RC=0 equal, RC=5 differ).", "Compare RAM:a.txt RAM:b.txt"),
         "Touch": ("FILE/M/A", "Updates timestamp or creates empty file(s).", "Touch RAM:stamp.txt"),
-        "Cls": ("", "Clears the Ai X Shell console screen.", "Cls"),
+        "Cls": ("", "Clears the AmI x64 Shell console screen.", "Cls"),
         "History": ("CLEAR/S", "Displays or clears interactive command history (!! / !<n>).", "History"),
         "SetEcho": ("ON/S,OFF/S", "Enables or disables command tracing during Execute scripts.", "SetEcho ON"),
         "Execute": ("FILE/A,ARGS/F", "Executes an AmigaDOS script (.KEY/.BRA/.KET/.DEF/.DOL/.DOT).", "Execute S:SPat Echo SYS:C/#?"),
@@ -1596,7 +1738,7 @@ def main():
         with open(os.path.join(help_dir, f"{hcmd}.help"), "w") as f:
             f.write(f"NAME\n  {hcmd}\n\nFORMAT\n  {hcmd} {fmt}\n\nDESCRIPTION\n  {desc}\n\nEXAMPLE\n  {ex}\n")
 
-    # 5e. Classes (all 120 DataTypes incl. cross-platform + all 39/39 ReAction/BOOPSI classes)
+    # 5e. Classes (all DataTypes incl. cross-platform + Aminet util/dtype v47.5 + all 39/39 ReAction/BOOPSI classes)
     _dt_cls_v474 = {
         "acbm", "amigaicon", "ftxt", "mod", "16sv", "dms", "xpk", "hunk", "amigafont", "smus",
         "degas", "neo", "gemimg", "ym", "atarist", "atr", "tos", "atariarc",
@@ -1606,6 +1748,16 @@ def main():
         "tiff", "cur", "wmf", "pe", "ole2", "winmeta", "vhd",
         "xpm", "elf", "deb", "rpm", "cpio", "zstd", "linuxdoc",
     }
+    _dt_cls_v475 = {
+        "maud", "head", "word", "pref", "iff",
+        "faxx", "deep", "rgfx", "rgbx", "yuvn", "nail", "iffpbm", "reko",
+        "psd", "dds", "sunraster", "sgi", "qrt", "msp", "wbmp", "zxscr",
+        "riscossprite", "ql", "palmimg", "pcd", "jp2", "avif", "heic", "jxl",
+        "cr2", "wpg", "bescreen", "dxf", "xfig", "amf", "postscript", "vtx",
+        "qoa", "wavpack", "amr", "aac", "bonk", "aud", "smp", "tx16w",
+        "hsn", "macsnd", "rsnd", "cdxl", "film", "mng", "dfa",
+        "binary", "directory", "docdt", "lzx", "catalog", "ttf", "script",
+    }
     for dt_c in ["ilbm", "png", "bmp", "jpeg", "gif", "webp", "tga", "pnm", "qoi", "ico",
                  "ascii", "amigaguide", "8svx", "wav", "mp3", "mp2", "flac", "aiff", "au", "midi",
                  "anim", "animation", "avi", "mpg", "mp4", "pdf", "zip", "7z", "gzip", "tar", "lha",
@@ -1613,10 +1765,10 @@ def main():
                  "html", "css", "js", "json", "xml", "svg", "woff", "woff2", "ogg",
                  "webm", "brotli", "wasm", "mhtml",
                  "markdown", "office", "sqlite", "csv", "yaml",
-                 "picture", "sound", "text", "movie", "archive", "diskimage"] + sorted(_dt_cls_v474):
+                 "picture", "sound", "text", "movie", "archive", "diskimage"] + sorted(_dt_cls_v474) + sorted(_dt_cls_v475):
         with open(os.path.join(sys_dir, "Classes", "DataTypes", f"{dt_c}.datatype"), "w") as f:
-            ver = "47.4" if dt_c in _dt_cls_v474 else ("47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml", "picture", "text", "sound", "animation", "amigaguide") else "47.2")
-            f.write(f"$VER: {dt_c}.datatype {ver} (25.12.2026) ROM-resident\n")
+            ver = "47.5" if dt_c in _dt_cls_v475 else ("47.4" if dt_c in _dt_cls_v474 else ("47.3" if dt_c in ("markdown", "office", "sqlite", "csv", "yaml", "picture", "text", "sound", "animation", "amigaguide") else "47.2"))
+            f.write(f"$VER: {dt_c}.datatype {ver} (29.12.2026) ROM-resident\n")
     for gc in [
         "button", "checkbox", "chooser", "clicktab", "colorwheel", "datebrowser",
         "fuelgauge", "getcolor", "getfile", "getfont", "getscreenmode", "gradientslider",
@@ -1647,9 +1799,20 @@ def main():
         "AHI-Handler", "MIDI-Handler", "Spool-Handler", "root-handler",
         "fat95", "SmartFileSystem", "NTFileSystem3G", "smb2-handler",
         "nfs-handler", "HappyENV-Handler",
+        "Debug-Handler", "Syslog-Handler", "Empty-Handler", "Tee-Handler",
+        "Crypt-Handler", "XFH-Handler", "XPK-Handler", "GZip-Handler",
+        "ARC-Handler", "TAR-Handler", "LHA-Handler", "ZIP-Handler", "XAD-Handler",
+        "Tape-Handler", "BTNtape-Handler", "MWTape-Handler",
+        "Plot-Handler", "PsPrt-Handler", "Play-Handler",
+        "TTY-Handler", "UDP-Handler", "WebDAV-Handler",
+        "Proc-Handler", "Hash-Handler", "Base64-Handler", "Sort-Handler",
+        "Time-Handler", "StdIO-Handler", "BLA-Handler", "CMD-Handler",
+        "RawDisk-Handler", "RCON-Handler", "AppCon-Handler", "Sphinx-Handler",
+        "DropBox-Handler", "Cloud-Handler", "NPAR-Handler", "AuxSupport-Handler",
+        "CacheCDFS", "AmiCDFS", "AsimCDFS",
     ]:
         with open(os.path.join(sys_dir, "L", lf), "w") as f:
-            f.write(f"$VER: {lf} 47.1 (25.12.2026) AmigaOS68k Handler\n")
+            f.write(f"$VER: {lf} 47.2 (29.12.2026) AmigaOS68k Handler\n")
     for xlat in ["INTL.crossdos", "MAC.crossdos"]:
         with open(os.path.join(sys_dir, "L", "FileSystem_Trans", xlat), "w") as f:
             f.write(f"$VER: {xlat} 47.1 (25.12.2026) CrossDOS Translation Table\n")
@@ -1659,7 +1822,7 @@ def main():
         ("mmu.library", "46.15"), ("version.library", "47.3"), ("workbench.library", "47.10"),
         ("expansion.library", "47.1"), ("dtclass.library", "47.3"), ("resource.library", "47.1"),
         ("icon.library", "47.4"), ("diskfont.library", "47.3"), ("bullet.library", "47.1"),
-        ("datatypes.library", "47.3"), ("asl.library", "47.2"), ("gadtools.library", "47.2"),
+        ("datatypes.library", "47.5"), ("asl.library", "47.2"), ("gadtools.library", "47.2"),
         ("commodities.library", "47.2"), ("amigaguide.library", "47.1"), ("locale.library", "47.2"),
         ("keymap.library", "47.1"), ("iffparse.library", "47.1"), ("rexxsyslib.library", "47.1"),
         ("rexxsupport.library", "34.2"), ("rexxmathlib.library", "1.31"),
@@ -1670,7 +1833,7 @@ def main():
         ("nonvolatile.library", "47.1"), ("realtime.library", "47.1"),
         ("translator.library", "47.1"), ("reqtools.library", "38.1436"),
         ("openurl.library", "7.11"), ("bsdsocket.library", "4.307"),
-        ("cybergraphics.library", "41.20"), ("Picasso96API.library", "2.40"),
+        ("cybergraphics.library", "52.0"), ("Picasso96API.library", "2.40"),
         ("rtg.library", "40.3994"), ("screennotify.library", "1.0"), ("camd.library", "40.1"),
     ]
     for libf, lver in lib_versions:
@@ -1741,7 +1904,7 @@ def main():
     mod_rm = os.path.join(sys_dir, "Modules", "README.txt")
     with open(mod_rm, "w") as f:
         f.write("SYS:Modules/ - Place disk/RAM-loadable Hunk .library/.device modules here.\n"
-                "Run 'LoadModule LIST' or 'LoadModule AUTO' in Ai X Shell.\n")
+                "Run 'LoadModule LIST' or 'LoadModule AUTO' in AmI x64 Shell.\n")
     with open(mod_rm + ".info", "wb") as f:
         f.write(build_info_bytes(4, (75, 120, 185), default_tool="SYS:Utilities/More"))
 
@@ -1750,7 +1913,7 @@ def main():
         "DPat": ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} DIRS NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:dpat_{$$}.tmp\nExecute T:dpat_{$$}.tmp\nDelete >NIL: T:dpat_{$$}.tmp\n",
         "PCD": ".key dir\n.bra {\n.ket }\nSet _pcd_cur \"`CD`\"\nIf \"{dir}\" EQ \"\"\n  If EXISTS ENV:OLDCD\n    CD \"$OLDCD\"\n  EndIf\nElse\n  CD \"{dir}\"\nEndIf\nSetEnv OLDCD \"$_pcd_cur\"\nUnSet _pcd_cur\n",
         "Ed-Startup": "; AmigaOS68k Ed Startup\n",
-        "Shell-Startup": "; Ai X Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n",
+        "Shell-Startup": "; AmI x64 Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n",
         "Network-Startup": "; AmigaOS68k Network Startup (DHCP auto-configured by e1000e)\n",
     }
     for sname, sbody in s_scripts.items():
@@ -2106,7 +2269,7 @@ def main():
     build_iconsets.build_all_iconsets(os.path.join(sys_dir, "Prefs", "Presets", "IconSets"))
     with open(os.path.join(sys_dir, "Locale", "Help", "english", "ICONSET.help"), "w") as f:
         f.write(
-            "ICONSET — Ai XBench 64 v0.7 Icon Set Selector\n"
+            "ICONSET — AmI x64 v0.7 Icon Set Selector\n"
             "Usage: ICONSET [LIST | SHOW | SET <slug|name|id> [SAVE] [BORDERLESS|FRAMED] | MATCH [SAVE] | RESCAN]\n"
             "Built-in clean-room sets: os13, os20, os31, os32, os4, mac, windows, beos, next.\n"
             "Custom packs placed in SYS:Prefs/Presets/IconSets/<Name>/ are auto-discovered.\n"
@@ -2172,7 +2335,7 @@ def main():
     with open(os.path.join(samp, "bounce.anim"), "wb") as f:
         f.write(b"FORM" + wbe32(4 + len(anim_body)) + b"ANIM" + anim_body)
     with open(os.path.join(samp, "readme.txt"), "w") as f:
-        f.write("Welcome to Ai XBench 64 v0.7 (Workbench 3.1/3.2 compatible)!\n"
+        f.write("Welcome to AmI x64 v0.7 (Workbench 3.1/3.2 compatible)!\n"
                 "All Kickstart/Workbench libraries, Intuition, Font engines\n"
                 "(Bitmap, Intellifont, TrueType, OpenType CFF), Icons, Datatypes,\n"
                 "Monitors (RTG_GOP, PAL, NTSC, Multiscan, DblPAL, A2024, Euro36/72),\n"
@@ -2181,7 +2344,7 @@ def main():
         f.write(
             "@database AmigaOS68k\n"
             "@node MAIN \"Welcome to AmigaOS68k Workbench 3.2\"\n"
-            "Ai X Rom v.07 / Ai XBench 64 v0.7 (compat. Kickstart 40.68 / Workbench 47.10) on MC68060\n"
+            "AmI x64 Rom v.07 / AmI x64 v0.7 (compat. Kickstart 40.68 / Workbench 47.10) on MC68060\n"
             "Explore topics:\n"
             "  @{\"Font Engines\" link FONTS}  @{\"Datatypes\" link DT}  @{\"GNU & POSIX\" link GNU}\n"
             "@endnode\n"
@@ -2200,7 +2363,7 @@ def main():
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
             "@node GNU \"POSIX + glibc 2.39 + Native GCC 13.3\"\n"
-            "Full native compilation inside Ai X Shell: gcc, g++, make, bash, coreutils.\n"
+            "Full native compilation inside AmI x64 Shell: gcc, g++, make, bash, coreutils.\n"
             "  @{\"Back to Main\" link MAIN}\n"
             "@endnode\n"
         )
@@ -2860,6 +3023,130 @@ def main():
                 "image_cache_mb: 4\n"
                 "js_runtime: quickjs-bounded\n"
                 "schemes: [http, https, ftp, irc, telnet, github, gdrive, about]\n")
+    # Aminet util/dtype v47.5 realistic sample files in SYS:Samples/AminetDT/
+    adt_dir = os.path.join(sys_dir, "Samples", "AminetDT")
+    os.makedirs(adt_dir, exist_ok=True)
+    # 1. spectrum.scr (6912B ZX Spectrum 256x192 colorful checkerboard + attributes)
+    _scr = bytearray(6912)
+    for _y in range(192):
+        _row_addr = ((_y & 0xC0) << 5) | ((_y & 0x07) << 8) | ((_y & 0x38) << 2)
+        for _cx in range(32):
+            _scr[_row_addr + _cx] = 0xAA if ((_y // 8 + _cx) & 1) else 0x55
+    for _cy in range(24):
+        for _cx in range(32):
+            _ink = ((_cx + _cy) % 6) + 1
+            _scr[6144 + _cy * 32 + _cx] = 0x40 | _ink
+    with open(os.path.join(adt_dir, "spectrum.scr"), "wb") as f:
+        f.write(_scr)
+    # 2. drawing.dxf (AutoCAD DXF schematic)
+    with open(os.path.join(adt_dir, "drawing.dxf"), "w") as f:
+        f.write("0\nSECTION\n2\nENTITIES\n"
+                "0\nLINE\n62\n4\n10\n20\n20\n20\n11\n300\n21\n20\n"
+                "0\nLINE\n62\n4\n10\n300\n20\n20\n11\n300\n21\n220\n"
+                "0\nLINE\n62\n4\n10\n300\n20\n220\n11\n20\n21\n220\n"
+                "0\nLINE\n62\n4\n10\n20\n20\n220\n11\n20\n21\n20\n"
+                "0\nCIRCLE\n62\n2\n10\n160\n20\n120\n40\n65\n"
+                "0\nLINE\n62\n1\n10\n60\n20\n60\n11\n260\n21\n180\n"
+                "0\nENDSEC\n0\nEOF\n")
+    # 3. teletext.vtx (40x24 Viewdata / Teletext page with mosaic & color codes)
+    _vtx = bytearray(b" " * (40 * 24))
+    def _vrow(_r, _s):
+        _b = _s.encode("latin1")[:40]
+        _vtx[_r * 40:_r * 40 + len(_b)] = _b
+    _vrow(0, "\x03 P100  AMIGAOS68K TELETEXT  29 DEC 2026")
+    _vrow(2, "\x06\x1D\x04 AMINET DATATYPES v47.5 - 171 TYPES! ")
+    _vrow(4, "\x13" + "\x7F" * 38)
+    _vrow(6, "\x07 ALL 273 AMINET UTIL/DTYPE FORMATS")
+    _vrow(8, "\x02 + IFF: FAXX DEEP RGFX RGB8 YUVN PBM")
+    _vrow(10, "\x05 + GFX: PSD DDS SGI SUN QRT WBMP SCR")
+    _vrow(12, "\x06 + SND: QOA WV AMR AAC AUD SMP TX16W")
+    _vrow(14, "\x03 + ANM: CDXL FILM MNG/JNG DFA")
+    _vrow(16, "\x01 + SYS: BINARY DIR LZX CTLG TTF DXF")
+    _vrow(18, "\x14" + "\x7F" * 38)
+    _vrow(21, "\x02 FAST  \x03 INDEX  \x06 NEXT  \x01 HELP")
+    with open(os.path.join(adt_dir, "teletext.vtx"), "wb") as f:
+        f.write(_vtx)
+    # 4. deep_art.deep (IFF DEEP 64x48 RGB gradient)
+    _dw, _dh = 64, 48
+    _dbod = bytearray()
+    for _y in range(_dh):
+        for _x in range(_dw):
+            _dbod.extend([_x * 4, _y * 5, 255 - _x * 3])
+    _dgbl = struct.pack(">HHHH", _dw, _dh, 0, 1)
+    _dpel = struct.pack(">I", 3)
+    _deep_sz = 4 + (8 + len(_dgbl)) + (8 + len(_dpel)) + (8 + len(_dbod))
+    with open(os.path.join(adt_dir, "deep_art.deep"), "wb") as f:
+        f.write(b"FORM" + struct.pack(">I", _deep_sz) + b"DEEP" +
+                b"DGBL" + struct.pack(">I", len(_dgbl)) + _dgbl +
+                b"DPEL" + struct.pack(">I", len(_dpel)) + _dpel +
+                b"DBOD" + struct.pack(">I", len(_dbod)) + _dbod)
+    # 5. photo.psd (8BPS 64x48 RGB)
+    _pr, _pg, _pb = bytearray(), bytearray(), bytearray()
+    for _y in range(48):
+        for _x in range(64):
+            _pr.append((_x * 4) & 255)
+            _pg.append((_y * 5) & 255)
+            _pb.append(180)
+    with open(os.path.join(adt_dir, "photo.psd"), "wb") as f:
+        f.write(b"8BPS" + struct.pack(">H6sHIIHH", 1, b"\x00" * 6, 3, 48, 64, 8, 3) +
+                struct.pack(">IIIH", 0, 0, 0, 0) + _pr + _pg + _pb)
+    # 6. texture.dds (DXT1 16x16 compressed texture)
+    _dds_hdr = bytearray(128)
+    _dds_hdr[0:4] = b"DDS "
+    struct.pack_into("<III", _dds_hdr, 4, 124, 0x1007, 16)
+    struct.pack_into("<I", _dds_hdr, 16, 16)
+    struct.pack_into("<II", _dds_hdr, 76, 32, 0x04)
+    _dds_hdr[84:88] = b"DXT1"
+    _dxt_blocks = bytearray()
+    for _by in range(4):
+        for _bx in range(4):
+            _c0 = 0xF800 if ((_bx + _by) & 1) else 0x07E0
+            _c1 = 0x001F
+            _dxt_blocks += struct.pack("<HHI", _c0, _c1, 0x55AA55AA)
+    with open(os.path.join(adt_dir, "texture.dds"), "wb") as f:
+        f.write(_dds_hdr + _dxt_blocks)
+    # 7. tone.qoa (spec-valid QOA audio file, 1 ch 11025Hz 40 samples)
+    _qoa_hdr = b"qoaf" + struct.pack(">I", 40)
+    _qoa_fh = struct.pack(">BBBBHH", 1, 0, 0x2B, 0x11, 40, 8 + 16 + 16)
+    _qoa_lms = struct.pack(">8h", 0, 0, 0, 0, 0, 0, -8192, 16384)
+    _qoa_sl = struct.pack(">Q", (6 << 60) | 0x0123456789ABCDE) * 2
+    with open(os.path.join(adt_dir, "tone.qoa"), "wb") as f:
+        f.write(_qoa_hdr + _qoa_fh + _qoa_lms + _qoa_sl)
+    # 8. clip.cdxl (2-frame Commodore CDXL video + 8-bit PCM audio)
+    _cdxl = bytearray()
+    for _fr in range(2):
+        _cw, _ch, _cp = 32, 24, 2
+        _bpr = ((_cw + 15) >> 4) << 1
+        _cm = struct.pack(">HHHH", 0x000, 0xF44, 0x4F4, 0x44F)
+        _vid = bytes([0xAA if _fr == 0 else 0x55]) * (_bpr * _ch * _cp)
+        _au = bytes([(i * 11) & 255 for i in range(64)])
+        _csz = 32 + len(_cm) + len(_vid) + len(_au)
+        _pan = struct.pack(">BBIII", 0, 0, _csz, 0, _fr) + struct.pack(">HHHHH", _cw, _ch, _cp, len(_cm), len(_au)) + b"\x00" * 8
+        _cdxl += _pan + _cm + _vid + _au
+    with open(os.path.join(adt_dir, "clip.cdxl"), "wb") as f:
+        f.write(_cdxl)
+    # 9. pack.lzx (Amiga LZX archive with 1 stored member)
+    _lzx_pay = b"Hello from Amiga LZX Archive v47.5!\n"
+    _lzx_nm = b"readme.txt"
+    _lzx_eh = bytearray(31)
+    struct.pack_into("<II", _lzx_eh, 2, len(_lzx_pay), len(_lzx_pay))
+    _lzx_eh[11] = 0
+    _lzx_eh[14] = len(_lzx_nm)
+    with open(os.path.join(adt_dir, "pack.lzx"), "wb") as f:
+        f.write(b"LZX\x00" + b"\x00" * 6 + _lzx_eh + _lzx_nm + _lzx_pay)
+    # 10. app.catalog (IFF CTLG locale catalog)
+    _lang = b"english\x00"
+    _s1 = b"Welcome to AmigaOS68k"
+    _s1_pad = _s1 + b"\x00" * ((4 - (len(_s1) & 3)) & 3)
+    _strs = struct.pack(">II", 1, len(_s1)) + _s1_pad
+    _ctlg_sz = 4 + 8 + len(_lang) + 8 + len(_strs)
+    with open(os.path.join(adt_dir, "app.catalog"), "wb") as f:
+        f.write(b"FORM" + struct.pack(">I", _ctlg_sz) + b"CTLG" +
+                b"LANG" + struct.pack(">I", len(_lang)) + _lang +
+                b"STRS" + struct.pack(">I", len(_strs)) + _strs)
+    # 11. dump.rom (Binary hex viewer sample)
+    with open(os.path.join(adt_dir, "dump.rom"), "wb") as f:
+        f.write(b"\x00\x2F\x00\x00\x00\xF8\x00\x40AMIGA68060-ROM\x00\xDE\xAD\xBE\xEF" * 4)
     _pdf_stream = b"BT /F1 12 Tf 72 720 Td (AmigaOS68k AmigaPDF clean-room sample!) Tj ET\n"
     _pdf_objs = [
         b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
@@ -3126,6 +3413,13 @@ def main():
         ("MUI/Libs/mui", (120,85,185)), ("MUI/Demos", (75,145,195)), ("MUI/Docs", (205,165,65)),
         ("Documentation", (45,110,175)), ("Documentation/PDF", (190,55,55)),
         ("Demos", (215,65,65)),
+        ("Apps", (55,130,210)),
+        ("Apps/AiWriter", (55,115,195)),
+        ("Apps/AmigaBasic", (60,155,115)),
+        ("Apps/AiSheet", (50,145,85)),
+        ("Apps/AiPage", (155,85,175)),
+        ("Apps/Ai-Basic", (45,140,165)),
+        ("Apps/AmiGimp", (205,120,55)),
     ]
     for d, col in drawer_defs:
         wt = 5 if d == "Trashcan" else 2
@@ -3155,6 +3449,7 @@ def main():
             ("AmiWork",(95,125,185)), ("AmigaMarkdown",(70,135,175)), ("AmigaJSON",(175,125,55)), ("AmigaPDF",(185,60,60)),
             ("SysSpeed",(52,185,125)), ("KModCtl",(115,135,165)), ("AminetSearch",(45,155,205)), ("AiXDev",(45,95,195)), ("AiXAsm",(65,90,210)), ("AiXHelp",(55,145,195)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
+            ("Aerion",(66,133,244)), ("ClipManager",(55,165,225)),
         ],
         "Tools/Commodities": [
             ("Exchange",(150,70,170)), ("AutoPoint",(90,140,190)), ("ClickToFront",(90,140,190)),
@@ -3163,6 +3458,7 @@ def main():
             ("IHelp",(65,140,210)),
             ("EdgeSnap",(75,150,195)), ("WinSwitcher",(105,125,205)), ("ClipHistory",(175,130,65)),
             ("ToolsMenu",(135,105,185)), ("TitleClock",(70,155,145)), ("MouseAccel",(180,105,90)),
+            ("MailtoHandler",(66,133,244)),
         ],
         "Prefs": [
             ("Font",(215,170,40)), ("Palette",(220,90,70)), ("ScreenMode",(60,120,190)), ("Picasso96Mode",(55,115,205)), ("Overscan",(110,120,160)),
@@ -3170,6 +3466,7 @@ def main():
             ("Locale",(60,145,100)), ("IControl",(110,120,160)), ("Printer",(150,150,155)), ("PrinterGfx",(130,140,170)),
             ("PrinterPS",(120,130,165)), ("Sound",(70,170,90)), ("AHI",(65,165,135)), ("MIDI",(65,165,115)), ("Scanner",(90,145,195)), ("Downloads",(45,125,215)), ("GDrive",(55,145,225)), ("MUI",(105,75,180)), ("Memory",(60,150,155)), ("Serial",(130,130,140)), ("ASL",(90,135,175)),
             ("DefIcons",(145,120,190)), ("Workbench",(65,125,180)), ("ReAction",(165,100,175)), ("Themes",(95,125,210)), ("IconSets",(75,145,220)), ("WBMenuPrefs",(185,95,165)),
+            ("Mesa3D",(60,155,215)), ("X11Wayland",(70,130,195)), ("Internet",(40,145,230)), ("Clipboard",(55,165,225)),
         ],
         "MUI": [
             ("MUI",(105,75,180)), ("PSI",(85,125,195)),
@@ -3179,7 +3476,7 @@ def main():
         ],
     }
     app_tooltypes = {
-        ("System", "Shell"): ["WINDOW=CON:0/20/640/240/Ai X Shell/CLOSE/AUTO", "FROM=S:Shell-Startup"],
+        ("System", "Shell"): ["WINDOW=CON:0/20/640/240/AmI x64 Shell/CLOSE/AUTO", "FROM=S:Shell-Startup"],
         ("Utilities", "Clock"): ["DIGITAL=NO", "SECONDS=YES"],
         ("Utilities", "MultiView"): ["WINDOW=YES", "CLIPUNIT=0"],
         ("Utilities", "More"): ["WINDOW=YES"],
@@ -3193,6 +3490,7 @@ def main():
         ("Tools/Commodities", "ToolsMenu"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt t", "CX_PRIORITY=1"],
         ("Tools/Commodities", "TitleClock"): ["CX_POPUP=NO", "CX_PRIORITY=0"],
         ("Tools/Commodities", "MouseAccel"): ["CX_POPUP=NO", "CX_PRIORITY=0"],
+        ("Tools/Commodities", "MailtoHandler"): ["CX_POPUP=NO", "CX_POPKEY=ctrl alt e", "CX_PRIORITY=1"],
     }
     for sub, items in apps.items():
         os.makedirs(os.path.join(sys_dir, sub), exist_ok=True)
@@ -3201,6 +3499,7 @@ def main():
             if sub == "Prefs" and nm == "Scanner": wbapp = "ScannerPrefs"
             elif sub == "Prefs" and nm == "Downloads": wbapp = "DownloadsPrefs"
             elif sub == "Prefs" and nm == "GDrive": wbapp = "GDrivePrefs"
+            elif sub == "Prefs" and nm == "Clipboard": wbapp = "ClipboardPrefs"
             elif nm == "MUI": wbapp = "MUIPrefs"
             elif sub == "Prefs" and nm == "Memory": wbapp = "MemPrefs"
             else: wbapp = nm
@@ -3268,8 +3567,23 @@ def main():
         ("ToolsMenu",    (135,105,185),-12),
         ("TitleClock",   (70,155,145), -13),
         ("MouseAccel",   (180,105,90), -14),
+        ("MailtoHandler",(66,133,244), -15),
         ("AmiDock",      (56,140,220), -10),
     ]
+    # MAILTO: DOSDriver mountlist entry
+    dd_mt = os.path.join(sys_dir, "Devs", "DOSDrivers", "MAILTO")
+    os.makedirs(os.path.dirname(dd_mt), exist_ok=True)
+    with open(dd_mt, "w") as f:
+        f.write(
+            "/* MAILTO: DOS device handler (Aerion Email Client) */\n"
+            "Handler   = L:mailto-handler\n"
+            "Stacksize = 8192\n"
+            "Priority  = 5\n"
+            "GlobVec   = -1\n"
+            "Startup   = \"AERION\"\n"
+        )
+    with open(dd_mt + ".info", "wb") as f:
+        f.write(build_info_bytes(4, (66, 133, 244), tooltypes=["ACTIVATE=1"]))
     for nm, col, pri in wbstartup_items:
         p = os.path.join(sys_dir, "WBStartup", nm)
         with open(p, "w") as f: f.write(f"WBAPP={nm}\n")
@@ -3314,6 +3628,109 @@ def main():
         if os.path.exists(os.path.join(samp, nm)):
             with open(os.path.join(samp, nm + ".info"), "wb") as f:
                 f.write(build_info_bytes(4, col, default_tool="SYS:Utilities/UnArc"))
+
+    # Stage AmI x64 launch splash logo & whoosh sound assets
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    logo_src = os.path.join(repo_root, "assets", "branding", "ami_x64_logo_tagline_cutout.png")
+    presets_dir = os.path.join(sys_dir, "Prefs", "Presets")
+    os.makedirs(presets_dir, exist_ok=True)
+    if os.path.exists(logo_src):
+        shutil.copy2(logo_src, os.path.join(presets_dir, "AmI_x64_Logo.png"))
+        shutil.copy2(logo_src, os.path.join(samp, "amix64_logo.png"))
+        with open(os.path.join(samp, "amix64_logo.png.info"), "wb") as f:
+            f.write(build_info_bytes(4, (30, 90, 210), default_tool="SYS:Utilities/MultiView"))
+        try:
+            from PIL import Image as _PILImage
+            _im = _PILImage.open(logo_src).convert("RGBA")
+            _bbox = _im.getbbox()
+            if _bbox:
+                _pad = 12
+                _x0 = max(0, _bbox[0] - _pad)
+                _y0 = max(0, _bbox[1] - _pad)
+                _x1 = min(_im.width, _bbox[2] + _pad)
+                _y1 = min(_im.height, _bbox[3] + _pad)
+                _im = _im.crop((_x0, _y0, _x1, _y1))
+            _tw = 660
+            _th = max(1, int(round(_im.height * (_tw / float(_im.width)))))
+            _im = _im.resize((_tw, _th), _PILImage.Resampling.LANCZOS)
+            _px = _im.tobytes()  # R,G,B,A
+            # Convert RGBA -> big-endian ARGB (m68k native ULONG layout)
+            _out = bytearray(16 + _tw * _th * 4)
+            _out[0:4] = b"AMIX"
+            struct.pack_into(">III", _out, 4, _tw, _th, 1)
+            _j = 16
+            for _i in range(0, len(_px), 4):
+                _r, _g, _b, _a = _px[_i], _px[_i + 1], _px[_i + 2], _px[_i + 3]
+                _out[_j] = _a
+                _out[_j + 1] = _r
+                _out[_j + 2] = _g
+                _out[_j + 3] = _b
+                _j += 4
+            with open(os.path.join(presets_dir, "amix64_splash.argb"), "wb") as _f:
+                _f.write(_out)
+            print(f"[build_wb_assets] Staged AmI x64 splash logo: {_tw}x{_th} ARGB ({len(_out)//1024} KiB)")
+        except Exception as _e:
+            print(f"[build_wb_assets] Warning: could not build amix64_splash.argb: {_e}")
+
+    # Synthesize a crisp 0.78 s stereo 22050 Hz cinematic whoosh WAV
+    try:
+        _sr = 22050
+        _n = int(_sr * 0.78)
+        _rng = 0x5A17C3D1
+        _lp_l = _bp_l = _lp_r = _bp_r = 0.0
+        _phase = 0.0
+        _pcm = bytearray(_n * 4)
+        for _i in range(_n):
+            _t = _i / float(_n - 1)
+            # Smooth bell-shaped whoosh envelope (fast rise, silky tail)
+            _env = (math.sin(math.pi * _t) ** 1.35) * (1.0 - 0.15 * _t)
+            # Sweep resonant bandpass cutoff: 180 Hz -> 2600 Hz -> 620 Hz
+            _sweep = math.sin(math.pi * (_t ** 0.78))
+            _fc = 180.0 + 2420.0 * (_sweep ** 1.15)
+            _f = 2.0 * math.sin(math.pi * min(_fc, _sr * 0.35) / _sr)
+            _q = 0.42
+            # Xorshift32 noise
+            _rng ^= ((_rng << 13) & 0xFFFFFFFF)
+            _rng ^= (_rng >> 17)
+            _rng ^= ((_rng << 5) & 0xFFFFFFFF)
+            _nl = ((_rng & 0xFFFF) / 32768.0) - 1.0
+            _rng ^= ((_rng << 13) & 0xFFFFFFFF)
+            _rng ^= (_rng >> 17)
+            _rng ^= ((_rng << 5) & 0xFFFFFFFF)
+            _nr = ((_rng & 0xFFFF) / 32768.0) - 1.0
+            # State-variable bandpass filter L/R
+            _hp_l = _nl - _lp_l - _q * _bp_l
+            _bp_l += _f * _hp_l
+            _lp_l += _f * _bp_l
+            _hp_r = _nr - _lp_r - _q * _bp_r
+            _bp_r += _f * _hp_r
+            _lp_r += _f * _bp_r
+            # Subtle airy harmonic sheen
+            _phase += 2.0 * math.pi * (240.0 + 760.0 * _sweep) / _sr
+            _shimmer = 0.14 * math.sin(_phase) * (_sweep ** 1.5)
+            # Left->right gentle pan during dissolve
+            _pan = 0.25 + 0.50 * _t
+            _pan_l = math.cos(_pan * math.pi * 0.5) * 1.15
+            _pan_r = math.sin(_pan * math.pi * 0.5) * 1.15
+            _sl = max(-1.0, min(1.0, ((_bp_l * 0.85 + _lp_l * 0.22 + _shimmer) * _env * _pan_l)))
+            _sr_s = max(-1.0, min(1.0, ((_bp_r * 0.85 + _lp_r * 0.22 + _shimmer) * _env * _pan_r)))
+            struct.pack_into("<hh", _pcm, _i * 4, int(_sl * 24000.0), int(_sr_s * 24000.0))
+        _wav = bytearray(44)
+        _wav[0:4] = b"RIFF"
+        struct.pack_into("<I", _wav, 4, 36 + len(_pcm))
+        _wav[8:16] = b"WAVEfmt "
+        struct.pack_into("<IHHIIHH", _wav, 16, 16, 1, 2, _sr, _sr * 4, 4, 16)
+        _wav[36:40] = b"data"
+        struct.pack_into("<I", _wav, 40, len(_pcm))
+        _wav.extend(_pcm)
+        with open(os.path.join(presets_dir, "amix64_whoosh.wav"), "wb") as _wf:
+            _wf.write(_wav)
+        with open(os.path.join(samp, "amix64_whoosh.wav"), "wb") as _wf:
+            _wf.write(_wav)
+        with open(os.path.join(samp, "amix64_whoosh.wav.info"), "wb") as _wf:
+            _wf.write(build_info_bytes(4, (60, 170, 90), default_tool="SYS:Utilities/MultiView"))
+    except Exception as _e:
+        print(f"[build_wb_assets] Warning: could not build amix64_whoosh.wav: {_e}")
 
     print(f"[build_wb_assets] Populated canonical Workbench 3.1/3.2 layout (C:, Rexxc:, Monitors, Storage, Locale, Classes, WBStartup, Fonts, DataTypes v47.4, Samples + CrossPlatform + Containers) in {sys_dir}")
 

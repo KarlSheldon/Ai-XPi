@@ -1,6 +1,6 @@
 # Extended PC Memory (>4 GiB), 2 GiB Bank Switching & `RAD:` RAM Drives
 
-> **Branding & Compatibility:** Displayed as **Ai XBench 64 v0.7** (desktop), **Ai X Rom v.07** (ROM/kernel), and **Ai X Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
+> **Branding & Compatibility:** Displayed as **AmI x64 v0.7** (desktop), **AmI x64 Rom v.07** (ROM/kernel), and **AmI x64 Shell** (CLI/Shell). Compatible with Workbench 3.1/3.2, Kickstart 3.1/3.2, and AmigaDOS; all system components and queried version numbers report as Workbench/Kickstart 3.1/3.2 for compatibility.
 
 The Motorola 68060 has a 32-bit physical address space (4 GiB max), while modern PCs typically carry 8 GiB, 16 GiB, or more RAM. AmigaOS68k exposes **all usable PC RAM** above and below 4 GiB through a three-layer architecture:
 

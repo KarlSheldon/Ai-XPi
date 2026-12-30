@@ -116,7 +116,7 @@ static ULONG bd_lookup(STRPTR manu, STRPTR prod, struct bd_ConfigDev *cd,
             pn = "MacroSystem Board";
             break;
         case 0x07DB: /* 2011 */
-            mn = "Ai XBench 64";
+            mn = "AmI x64";
             pn = "Virtual Zorro III / RTG";
             break;
         default:

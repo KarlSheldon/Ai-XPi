@@ -114,6 +114,9 @@ extern void exec_sync_lib_bases(struct Window *act_win, struct Screen *act_scr,
 static void sync_bases_now(void);
 static LONG g_mx = 512, g_my = 384;
 static BOOL g_lmb = FALSE, g_rmb = FALSE, g_busy = FALSE, g_ptr_hidden = FALSE;
+static BOOL g_rmb_trapped = FALSE;
+static intuition_scr_input_cb_t g_custom_scr_input_cb = NULL;
+void intuition_set_custom_screen_input_cb(intuition_scr_input_cb_t cb) { g_custom_scr_input_cb = cb; }
 static BOOL g_blanked = FALSE;
 static int  g_ptr_preset = 0;
 static BOOL g_custom_ptr_en = FALSE;
@@ -1099,7 +1102,7 @@ static void draw_screen_bar(struct Screen *scr) {
         }
     } else {
         const char *title = (g_active_win && g_active_win->ScreenTitle) ? g_active_win->ScreenTitle :
-                            (scr->Title ? scr->Title : "Ai XBench 64 v0.7");
+                            (scr->Title ? scr->Title : "AmI x64 v0.7");
         gfx_draw_text_argb(rp, 10, ty, title, -1, bar_fg, 0, FALSE);
         if (scr == g_wb_screen) {
             LONG tray_w = 0;
@@ -1758,7 +1761,7 @@ struct Screen *OpenScreenTagList(const struct NewScreen *ns, const struct TagIte
     s->Height   = req_h;
     s->BarHeight = 20;
     s->Title = (STRPTR)sa_get_tag2(SA_Title, NDK_SA_DUMMY + 0x08U,
-                                   (IPTR)(uintptr_t)(ns && ns->DefaultTitle ? ns->DefaultTitle : "Ai XBench 64 v0.7"), tags);
+                                   (IPTR)(uintptr_t)(ns && ns->DefaultTitle ? ns->DefaultTitle : "AmI x64 v0.7"), tags);
     s->DefaultTitle = s->Title;
     ULONG req_depth = (ULONG)sa_get_tag2(SA_Depth, NDK_SA_DUMMY + 0x05U,
                                          ns ? (IPTR)(UBYTE)ns->Depth : (IPTR)4U, tags);
@@ -3182,6 +3185,18 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             g_rmb = new_rmb; g_lmb = new_lmb;
             return;
         }
+        if (g_active_win && (g_active_win->Flags & WFLG_RMBTRAP)) {
+            LONG ix0 = g_active_win->LeftEdge + g_active_win->BorderLeft;
+            LONG iy0 = g_active_win->TopEdge + g_active_win->BorderTop;
+            LONG ix1 = g_active_win->LeftEdge + g_active_win->Width - g_active_win->BorderRight;
+            LONG iy1 = g_active_win->TopEdge + g_active_win->Height - g_active_win->BorderBottom;
+            if (g_mx >= ix0 && g_mx < ix1 && g_my >= iy0 && g_my < iy1) {
+                g_rmb_trapped = TRUE;
+                intuition_post_msg(g_active_win, IDCMP_MOUSEBUTTONS, MENUDOWN, qual, NULL);
+                g_rmb = new_rmb; g_lmb = new_lmb;
+                return;
+            }
+        }
         g_rmb_down_x = g_mx;
         g_rmb_down_y = g_my;
         struct Menu *strip = (g_active_win && g_active_win->MenuStrip) ? g_active_win->MenuStrip : g_default_menu;
@@ -3203,6 +3218,12 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             intuition_redraw_all();
         }
         g_rmb_down_ms = wb_millis();
+        g_rmb = new_rmb; g_lmb = new_lmb;
+        return;
+    }
+    if (!new_rmb && g_rmb && g_rmb_trapped) {
+        g_rmb_trapped = FALSE;
+        if (g_active_win) intuition_post_msg(g_active_win, IDCMP_MOUSEBUTTONS, MENUUP, qual, NULL);
         g_rmb = new_rmb; g_lmb = new_lmb;
         return;
     }
@@ -3561,6 +3582,25 @@ static void handle_key_event(UWORD rawkey, UBYTE ascii, UWORD amiga_qual, BOOL i
     if (g_blanked) { intuition_reset_idle(); intuition_redraw_all(); return; }
     intuition_reset_idle();
 
+    /* Amiga+M cycles front screen to back; Amiga+N brings Workbench to front */
+    if (amiga_qual & (IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)) {
+        if (rawkey == 0x37 || ascii == 'm' || ascii == 'M') {
+            if (g_front_screen && g_front_screen->NextScreen) {
+                ScreenToBack(g_front_screen);
+                intuition_redraw_all();
+                gfx_present();
+                return;
+            }
+        } else if (rawkey == 0x36 || ascii == 'n' || ascii == 'N') {
+            if (g_front_screen && g_front_screen != g_wb_screen) {
+                WBenchToFront();
+                intuition_redraw_all();
+                gfx_present();
+                return;
+            }
+        }
+    }
+
     /* MagicMenu keyboard navigation when menu is open */
     if (g_menu_open && g_open_menu_strip && g_mm_keyboard_nav) {
         if (rawkey == 0x45 || ascii == 27) { /* ESC */
@@ -3738,7 +3778,14 @@ void intuition_poll_input(void) {
                     moved = TRUE;
                 }
                 BOOL nl = (eff_btns & 1U) != 0, nr = (eff_btns & 2U) != 0;
-                if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie.ie_Qualifier);
+                if (g_front_screen && g_front_screen != g_wb_screen && g_custom_scr_input_cb) {
+                    if (moved) g_custom_scr_input_cb(g_front_screen, 4U, g_mx, g_my, 0U, ie.ie_Qualifier);
+                    if (nl != g_lmb) g_custom_scr_input_cb(g_front_screen, nl ? 2U : 3U, g_mx, g_my, nl ? SELECTDOWN : SELECTUP, ie.ie_Qualifier);
+                    if (nr != g_rmb) g_custom_scr_input_cb(g_front_screen, nr ? 2U : 3U, g_mx, g_my, nr ? MENUDOWN : MENUUP, ie.ie_Qualifier);
+                    g_lmb = nl; g_rmb = nr; moved = FALSE;
+                } else {
+                    if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie.ie_Qualifier);
+                }
             }
         } else if (type == 5) { /* MOUSE_ABS (USB Tablet seamless pointer) */
             UWORD ax = (UWORD)(mxy & 0xFFFFU);
@@ -3779,7 +3826,14 @@ void intuition_poll_input(void) {
                     moved = TRUE;
                 }
                 BOOL nl = (eff_btns & 1U) != 0, nr = (eff_btns & 2U) != 0;
-                if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie.ie_Qualifier);
+                if (g_front_screen && g_front_screen != g_wb_screen && g_custom_scr_input_cb) {
+                    if (moved) g_custom_scr_input_cb(g_front_screen, 4U, g_mx, g_my, 0U, ie.ie_Qualifier);
+                    if (nl != g_lmb) g_custom_scr_input_cb(g_front_screen, nl ? 2U : 3U, g_mx, g_my, nl ? SELECTDOWN : SELECTUP, ie.ie_Qualifier);
+                    if (nr != g_rmb) g_custom_scr_input_cb(g_front_screen, nr ? 2U : 3U, g_mx, g_my, nr ? MENUDOWN : MENUUP, ie.ie_Qualifier);
+                    g_lmb = nl; g_rmb = nr; moved = FALSE;
+                } else {
+                    if (nl != g_lmb || nr != g_rmb) handle_mouse_button(nl, nr, ie.ie_Qualifier);
+                }
             }
         } else if (type == 1 || type == 2) { /* KEY_DOWN / KEY_UP */
             UBYTE rk = (UBYTE)(key & 0xFFU);
@@ -3793,7 +3847,17 @@ void intuition_poll_input(void) {
             ie.ie_Qualifier = aqual;
             ie.ie_TimeMs = wb_millis();
             if (!cx_process_input(&ie)) {
-                handle_key_event(ie.ie_Code & 0x7FU, asc, ie.ie_Qualifier, type == 2);
+                if (g_front_screen && g_front_screen != g_wb_screen && g_custom_scr_input_cb) {
+                    if (type == 1 && (aqual & (IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)) &&
+                        (rk == 0x37 || asc == 'm' || asc == 'M' || rk == 0x36 || asc == 'n' || asc == 'N')) {
+                        handle_key_event(rk, asc, aqual, FALSE);
+                    } else {
+                        ULONG kcode = (ULONG)asc | ((ULONG)rk << 8) | (type == 2 ? 0x8000U : 0U);
+                        g_custom_scr_input_cb(g_front_screen, (type == 1) ? 5U : 9U, g_mx, g_my, kcode, aqual);
+                    }
+                } else {
+                    handle_key_event(ie.ie_Code & 0x7FU, asc, ie.ie_Qualifier, type == 2);
+                }
             }
         }
     }
@@ -4474,7 +4538,7 @@ struct Window *BuildEasyRequestArgs(struct Window *parent, const struct EasyStru
         { WA_Left, (ULONG)((scr->Width - w) / 2) },
         { WA_Top,  (ULONG)((scr->Height - h) / 2) },
         { WA_Width, (ULONG)w }, { WA_Height, (ULONG)h },
-        { WA_Title, (ULONG)(uintptr_t)(es->es_Title ? es->es_Title : "Ai XBench 64 v0.7 Request") },
+        { WA_Title, (ULONG)(uintptr_t)(es->es_Title ? es->es_Title : "AmI x64 v0.7 Request") },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
         { WA_Gadgets, (ULONG)(uintptr_t)(ctx->rs.nbtns ? &ctx->gads[0] : NULL) },
         { WA_UserData, (ULONG)(uintptr_t)ctx },

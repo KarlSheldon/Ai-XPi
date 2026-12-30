@@ -420,7 +420,7 @@ def main():
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, preexec_fn=set_pdeathsig)
     try:
-        log, ok = read_until(p, "Ai XBench 64 v0.7 active!", 120, log_buf=full_log)
+        log, ok = read_until(p, "AmI x64 v0.7 active!", 120, log_buf=full_log)
         if not ok:
             print("FAIL: Workbench did not come online"); return 1
         _, ok = read_until(p, "1.SYS:>", 45, acc=log, log_buf=full_log)

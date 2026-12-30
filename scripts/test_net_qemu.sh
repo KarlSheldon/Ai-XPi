@@ -74,7 +74,7 @@ def run_check(label, nic_args, port, test_posix_sock=False):
     vars_path = os.path.join(BUILD_DIR, f"OVMF_VARS_NET_{label.split()[0]}.fd")
     p = launch(nic_args, vars_path)
     try:
-        log, ok = read_until(p, "Ai XBench 64 v0.7 active!", 120)
+        log, ok = read_until(p, "AmI x64 v0.7 active!", 120)
         if not ok or "[NET] Online:" not in log:
             print(f"FAIL [{label}]: missing [NET] Online or WB boot")
             return False

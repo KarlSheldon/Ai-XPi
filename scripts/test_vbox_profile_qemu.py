@@ -2,7 +2,7 @@
 """
 Wave F VirtualBox-profile QEMU boot check:
   -machine pc -cpu max -m 6144M -vga vmware + OVMF + USB disk image
-Verifies Ai XBench 64 v0.7 boots cleanly with >4 GiB RAM & VMware/VBox SVGA, MMU_FAULTS=0.
+Verifies AmI x64 v0.7 boots cleanly with >4 GiB RAM & VMware/VBox SVGA, MMU_FAULTS=0.
 """
 import os
 import select
@@ -51,7 +51,7 @@ def main():
     ok = False
     try:
         while time.time() - start < 180:
-            if "Ai XBench 64 v0.7 active!" in acc and "1.SYS:>" in acc:
+            if "AmI x64 v0.7 active!" in acc and "1.SYS:>" in acc:
                 ok = True
                 break
             r, _, _ = select.select([p.stdout], [], [], 0.25)

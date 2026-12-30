@@ -1,6 +1,6 @@
-# Ai XBench 64 v0.7 Developer Guide
+# AmI x64 v0.7 Developer Guide
 
-**Ai XBench 64 v0.7** (with **Ai X Rom v.07** and **Ai X Shell**) is a clean-room multitasking MC68060 operating system compatible with **Workbench 3.1/3.2**, **Kickstart 3.1/3.2**, **AmigaDOS 3.1/3.2**, and POSIX / glibc 2.39, running on post-2015 x86_64 Intel/AMD PCs via a bare-metal UEFI microkernel and JIT/MMU MC68060 emulation. For application compatibility, all system components and queried version numbers across Exec, Kickstart/ROM, Workbench, and libraries continue to report as Workbench/Kickstart 3.1/3.2 (`40.68` / `40.42` / `v47.x`).
+**AmI x64 v0.7** (with **AmI x64 Rom v.07** and **AmI x64 Shell**) is a clean-room multitasking MC68060 operating system compatible with **Workbench 3.1/3.2**, **Kickstart 3.1/3.2**, **AmigaDOS 3.1/3.2**, and POSIX / glibc 2.39, running on post-2015 x86_64 Intel/AMD PCs via a bare-metal UEFI microkernel and JIT/MMU MC68060 emulation. For application compatibility, all system components and queried version numbers across Exec, Kickstart/ROM, Workbench, and libraries continue to report as Workbench/Kickstart 3.1/3.2 (`40.68` / `40.42` / `v47.x`).
 
 ## Architecture Overview
 
@@ -13,7 +13,7 @@
 |   - Hybrid POSIX + AmigaOS ELF32 apps (libamiga_elf.a, syscall #499) |
 |   - ARexx scripts (RexxMast MsgPort IPC) & AMPL OS Plugins           |
 +----------------------------------------------------------------------+
-|  Ai X Rom v.07 / Ai XBench 64 v0.7 (KS 40.68 / WB 47.10 compat.)    |
+|  AmI x64 Rom v.07 / AmI x64 v0.7 (KS 40.68 / WB 47.10 compat.)    |
 |   exec, dos, intuition, graphics, layers, utility, datatypes v47.3,  |
 |   (58 types incl. Web + markdown/office/sqlite/csv/yaml),            |
 |   icon, diskfont, bullet (CGI2/TTF/OTF/WOFF), gadtools, asl,         |
