@@ -456,3 +456,15 @@ int amiga_wb_file_req(const char *title, int is_save, const char *init_dir,
     return amiga_wb_file_req_ex(is_save ? AMIGA_FREQ_MODE_SAVE : AMIGA_FREQ_MODE_OPEN, 0,
                                 title, init_dir, init_file, "#?", out_path, out_cap);
 }
+
+unsigned int amiga_bridge_version(void) {
+    return 0x00010000U;
+}
+
+unsigned int amiga_mesa_read_reg(unsigned int off) {
+    return amiga_mesa_rd(off);
+}
+
+int amiga_mesa_write_reg(unsigned int off, unsigned int val) {
+    return amiga_mesa_wr(off, val);
+}

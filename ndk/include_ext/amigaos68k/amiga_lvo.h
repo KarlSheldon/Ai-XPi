@@ -617,6 +617,10 @@ int  amiga_wb_save_file_dialog(const char *title, const char *init_dir,
 int  amiga_wb_select_folder_dialog(const char *title, const char *init_dir,
                                    char *out_path, unsigned long out_cap);
 
+unsigned int amiga_bridge_version(void);
+unsigned int amiga_mesa_read_reg(unsigned int off);
+int          amiga_mesa_write_reg(unsigned int off, unsigned int val);
+
 #ifdef __cplusplus
 }
 #endif
