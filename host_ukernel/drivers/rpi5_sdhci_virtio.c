@@ -13,13 +13,19 @@
 /* ==================== Subsystem Registries ==================== */
 static uk_blk_dev_t *g_blks[16];
 static int g_blk_cnt = 0;
+static uint32_t g_blk_gen = 1U;
 
 int uk_blk_register(uk_blk_dev_t *dev) {
     if (!dev || g_blk_cnt >= 16) return -1;
+    dev->present = true;
     g_blks[g_blk_cnt++] = dev;
+    g_blk_gen++;
     return 0;
 }
 int uk_blk_count(void) { return g_blk_cnt; }
+uint32_t uk_blk_generation(void) { return g_blk_gen; }
+void uk_blk_notify_change(void) { g_blk_gen++; }
+void xhci_poll_hotplug(void) {}
 uk_blk_dev_t *uk_blk_get(int idx) { return (idx >= 0 && idx < g_blk_cnt) ? g_blks[idx] : NULL; }
 uk_blk_dev_t *uk_blk_find(const char *name) {
     for (int i = 0; i < g_blk_cnt; i++) if (kstrcmp(g_blks[i]->name, name) == 0) return g_blks[i];
