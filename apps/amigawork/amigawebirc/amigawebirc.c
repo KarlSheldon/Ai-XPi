@@ -569,6 +569,17 @@ int main(int argc, char **argv) {
             fflush(stderr);
         } else {
             fb = (uint32_t *)calloc((size_t)(W * H), 4);
+            {
+                amiga_wb_menu_spec_t ms;
+                memset(&ms, 0, sizeof(ms));
+                ms.attach_to_win = 1;
+                ms.menu_count = 1;
+                strcpy(ms.menu_titles[0], "Project");
+                ms.items[0].menu_idx = 0; strcpy(ms.items[0].label, "Print..."); ms.items[0].shortcut = 'P';
+                ms.items[1].menu_idx = 0; strcpy(ms.items[1].label, "Quit");     ms.items[1].shortcut = 'Q';
+                ms.item_count = 2;
+                (void)amiga_wb_win_chrome(win, 0, &ms, 1);
+            }
             if (fb) {
                 log_printf(0xFFF6E05EU, "Connecting to %s:%u in background...", g_server, g_port);
                 render_gui(fb, W, H);
@@ -647,7 +658,15 @@ int main(int argc, char **argv) {
             amiga_wb_event_t ev;
             if (amiga_wb_win_poll_event(win, &ev, 10) > 0) {
                 if (ev.type == AMIGA_WB_EV_CLOSE) break;
-                else if (ev.type == AMIGA_WB_EV_KEY) {
+                else if (ev.type == AMIGA_WB_EV_MENUPICK) {
+                    int mn = (int)(ev.code & 0x1FU), it = (int)((ev.code >> 5) & 0x3FU);
+                    if (mn == 0 && it == 0) (void)amiga_wb_print_window(win, "AmigaWebIRC Log", 0, 0);
+                    else if (mn == 0 && it == 1) break;
+                } else if (ev.type == AMIGA_WB_EV_KEY) {
+                    if (ev.code == 16 || ((ev.qual & 0x08U) && (ev.code == 'p' || ev.code == 'P'))) {
+                        (void)amiga_wb_print_window(win, "AmigaWebIRC Log", 0, 0);
+                        continue;
+                    }
                     size_t il = strlen(g_input);
                     if (ev.code == '\r' || ev.code == '\n') {
                         send_user_input(g_input);

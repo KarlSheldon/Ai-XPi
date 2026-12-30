@@ -146,7 +146,7 @@ int fw_save_swrt(FwDocument *doc, const char *path, const FwPrefs *prefs, char *
 
     /* FVER */
     {
-        const char *ver = "AiWiter 1.0 (IFF:SWRT Amiga 68060)";
+        const char *ver = "AiWriter 1.0 (IFF:SWRT Amiga 68060)";
         buf_chunk_hdr(&b, "FVER", &c_off);
         buf_bytes(&b, ver, strlen(ver));
         buf_chunk_end(&b, c_off);
@@ -976,7 +976,7 @@ int fw_export_ps(const FwDocument *doc, const FwLayout *lay, const char *path, c
 
     fprintf(fp, "%%!PS-Adobe-2.0\n");
     fprintf(fp, "%%%%Title: %s\n", doc->filename);
-    fprintf(fp, "%%%%Creator: AiWiter %s (Amiga 68060)\n", FW_VERSION);
+    fprintf(fp, "%%%%Creator: AiWriter %s (Amiga 68060)\n", FW_VERSION);
     fprintf(fp, "%%%%Pages: %d\n", pages);
     fprintf(fp, "%%%%BoundingBox: 0 0 %d %d\n", (int)(pw_dp / 10), (int)(ph_dp / 10));
     fprintf(fp, "%%%%EndComments\n");
@@ -1193,7 +1193,7 @@ int fw_print_merge(const FwDocument *doc, const char *csv_path, const char *out_
         return 0;
     }
     if (as_ps) {
-        fprintf(fo, "%%!PS-Adobe-2.0\n%%%%Creator: AiWiter %s Print Merge\n", FW_VERSION);
+        fprintf(fo, "%%!PS-Adobe-2.0\n%%%%Creator: AiWriter %s Print Merge\n", FW_VERSION);
     }
 
     while (fgets(line, sizeof(line), fc)) {
@@ -1258,7 +1258,7 @@ int fw_save_prefs(const FwPrefs *p, const char *path)
 {
     FILE *fp = fopen(path, "w");
     if (!fp) return 0;
-    fprintf(fp, "# AiWiter %s Preferences\n", FW_VERSION);
+    fprintf(fp, "# AiWriter %s Preferences\n", FW_VERSION);
     fprintf(fp, "UNITS=%u\nRULER_MODE=%u\nSHOW_GUIDES=%u\nMAKE_BACKUP=%u\n",
             (unsigned)p->units, (unsigned)p->ruler_mode,
             (unsigned)p->show_guides, (unsigned)p->make_backup);

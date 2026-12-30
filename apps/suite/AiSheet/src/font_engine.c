@@ -1419,22 +1419,31 @@ int as_fonts_is_outline(int font_id)
 
 int as_fonts_find_by_name(const char *name)
 {
-    int i;
+    int i, fallback = -1;
     if (!g_fonts_inited) as_fonts_init();
     if (!name || !*name) return -1;
     for (i = 0; i < g_face_count; i++) {
         if (g_faces[i].used && as_strcasecmp(g_faces[i].name, name) == 0) return i;
     }
     for (i = 0; i < g_face_count; i++) {
+        if (!g_faces[i].used) continue;
         const char *fn = g_faces[i].name;
         const char *p = fn;
         size_t nlen = strlen(name);
+        int matched = 0;
         while (*p) {
-            if (as_strncasecmp(p, name, nlen) == 0) return i;
+            if (as_strncasecmp(p, name, nlen) == 0) { matched = 1; break; }
             p++;
         }
+        if (!matched) continue;
+        int is_styled = (strstr(fn, "Bold") || strstr(fn, "Oblique") ||
+                         strstr(fn, "Italic") || strstr(fn, "bold") ||
+                         strstr(fn, "oblique") || strstr(fn, "italic") ||
+                         strstr(fn, "Mono") || strstr(fn, "Condensed"));
+        if (!is_styled) return i;
+        if (fallback < 0) fallback = i;
     }
-    return -1;
+    return fallback;
 }
 
 static uint8_t *read_file_all(const char *path, size_t *out_len)
@@ -1789,9 +1798,10 @@ static void wb_scan_cb(const char *name, int size, void *ud);
 void as_fonts_scan_defaults(const char *pref_drawer)
 {
     if (!g_fonts_inited) as_fonts_init();
+    as_fonts_scan_dir("/sys/Apps/AiSheet/support/Fonts");
+    as_fonts_scan_dir("support/Fonts");
     if (pref_drawer && *pref_drawer) as_fonts_scan_dir(pref_drawer);
     as_fonts_scan_dir("Fonts");
-    as_fonts_scan_dir("support/Fonts");
     as_plat_wb_font_scan(wb_scan_cb, NULL);
 #ifdef __AMIGA__
     as_fonts_scan_dir("PROGDIR:Fonts");

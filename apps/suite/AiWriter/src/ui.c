@@ -243,17 +243,17 @@ static void populate_opt_dlg(FwApp *app)
         snprintf(app->dlg_items[5], 48, "Tabs Placed: %d (click to clear)", (int)f->tab_count);
         app->dlg_item_count = 6;
     } else if (app->dlg_id == FW_DLG_PRINT) {
-        fw_strlcpy(app->dlg_items[0], "Export PDF -> output.pdf", 48);
-        fw_strlcpy(app->dlg_items[1], "Save As Word (.docx) -> output.docx", 48);
-        fw_strlcpy(app->dlg_items[2], "Save As OpenDocument (.odt) -> output.odt", 48);
-        fw_strlcpy(app->dlg_items[3], "Save As RTF -> output.rtf", 48);
-        fw_strlcpy(app->dlg_items[4], "Save As HTML5 -> output.html", 48);
-        fw_strlcpy(app->dlg_items[5], "Save As Markdown -> output.md", 48);
-        fw_strlcpy(app->dlg_items[6], "Save As AmigaGuide -> output.guide", 48);
-        fw_strlcpy(app->dlg_items[7], "Export PostScript -> output.ps", 48);
-        fw_strlcpy(app->dlg_items[8], "Export Plain ASCII -> output.txt", 48);
-        fw_strlcpy(app->dlg_items[9], "Export IFF FTXT -> output.ftxt", 48);
-        fw_strlcpy(app->dlg_items[10], "Export Table CSV -> output.csv", 48);
+        fw_strlcpy(app->dlg_items[0], "Print to Printer (USB/Par/Ser)...", 48);
+        fw_strlcpy(app->dlg_items[1], "Export PDF -> output.pdf", 48);
+        fw_strlcpy(app->dlg_items[2], "Save As Word (.docx) -> output.docx", 48);
+        fw_strlcpy(app->dlg_items[3], "Save As OpenDocument (.odt) -> output.odt", 48);
+        fw_strlcpy(app->dlg_items[4], "Save As RTF -> output.rtf", 48);
+        fw_strlcpy(app->dlg_items[5], "Save As HTML5 -> output.html", 48);
+        fw_strlcpy(app->dlg_items[6], "Save As Markdown -> output.md", 48);
+        fw_strlcpy(app->dlg_items[7], "Save As AmigaGuide -> output.guide", 48);
+        fw_strlcpy(app->dlg_items[8], "Export PostScript -> output.ps", 48);
+        fw_strlcpy(app->dlg_items[9], "Export Plain ASCII -> output.txt", 48);
+        fw_strlcpy(app->dlg_items[10], "Export IFF FTXT -> output.ftxt", 48);
         fw_strlcpy(app->dlg_items[11], "Print Merge (open CSV...)", 48);
         app->dlg_item_count = 12;
     } else if (app->dlg_id == FW_DLG_PREFS) {
@@ -476,11 +476,14 @@ int fw_exec_command(FwApp *app, int cmd_id)
             else fw_ui_set_status(app, "Nothing to undo");
             break;
         case FW_CMD_CUT:
-            fw_clip_cut(app); break;
+            if (!fw_clip_cut(app)) fw_ui_set_status(app, "Cut: select text or graphic first");
+            break;
         case FW_CMD_COPY:
-            fw_clip_copy(app); break;
+            if (!fw_clip_copy(app)) fw_ui_set_status(app, "Copy: select text or graphic first");
+            break;
         case FW_CMD_PASTE:
-            fw_clip_paste(app, 0); break;
+            if (!fw_clip_paste(app, 0)) fw_ui_set_status(app, "Paste: clipboard unit %d is empty", (int)app->prefs.clip_unit);
+            break;
         case FW_CMD_PASTE_PLAIN:
             fw_clip_paste(app, 1); break;
         case FW_CMD_CLIP_UNIT_CYCLE:
@@ -743,10 +746,30 @@ int fw_exec_command(FwApp *app, int cmd_id)
         case FW_CMD_OBLIQUE_10: a.oblique_pct = 10; fw_doc_apply_attr_to_sel(&app->doc, &a, FW_AMASK_OBLIQUE); break;
         case FW_CMD_OBLIQUE_15: a.oblique_pct = 15; fw_doc_apply_attr_to_sel(&app->doc, &a, FW_AMASK_OBLIQUE); break;
         case FW_CMD_OBLIQUE_20: a.oblique_pct = 20; fw_doc_apply_attr_to_sel(&app->doc, &a, FW_AMASK_OBLIQUE); break;
-        case FW_CMD_ALIGN_LEFT:   pf->align = FW_ALIGN_LEFT;   app->layout.dirty = 1; break;
-        case FW_CMD_ALIGN_CENTER: pf->align = FW_ALIGN_CENTER; app->layout.dirty = 1; break;
-        case FW_CMD_ALIGN_RIGHT:  pf->align = FW_ALIGN_RIGHT;  app->layout.dirty = 1; break;
-        case FW_CMD_ALIGN_FULL:   pf->align = FW_ALIGN_FULL;   app->layout.dirty = 1; break;
+        case FW_CMD_ALIGN_LEFT:
+        case FW_CMD_ALIGN_CENTER:
+        case FW_CMD_ALIGN_RIGHT:
+        case FW_CMD_ALIGN_FULL: {
+            uint8_t al = (uint8_t)(cmd_id - FW_CMD_ALIGN_LEFT);
+            int p0 = app->doc.cur_para, p1 = app->doc.cur_para;
+            FwSection *sec = &app->doc.secs[app->doc.active_sec];
+            if (app->doc.sel_active) {
+                p0 = app->doc.sel_para < app->doc.cur_para ? app->doc.sel_para : app->doc.cur_para;
+                p1 = app->doc.sel_para > app->doc.cur_para ? app->doc.sel_para : app->doc.cur_para;
+            }
+            if (p0 < 0) p0 = 0;
+            if (p1 >= sec->count) p1 = sec->count - 1;
+            for (int p = p0; p <= p1; p++) sec->paras[p].fmt.align = al;
+            pf->align = al;
+            app->layout.dirty = 1;
+            fw_layout_compute(&app->layout, &app->doc);
+            app->dirty_render = 1;
+            fw_ui_set_status(app, "Alignment: %s",
+                al == FW_ALIGN_CENTER ? "Center" :
+                (al == FW_ALIGN_RIGHT ? "Right" :
+                (al == FW_ALIGN_FULL ? "Justified" : "Left")));
+            break;
+        }
         case FW_CMD_SPACE_SINGLE: pf->spacing = FW_SPACE_SINGLE; app->layout.dirty = 1; break;
         case FW_CMD_SPACE_15:     pf->spacing = FW_SPACE_15;     app->layout.dirty = 1; break;
         case FW_CMD_SPACE_DOUBLE: pf->spacing = FW_SPACE_DOUBLE; app->layout.dirty = 1; break;
@@ -768,7 +791,13 @@ int fw_exec_command(FwApp *app, int cmd_id)
         case FW_CMD_GFX_BACK:    fw_doc_gfx_reorder(&app->doc, app->doc.selected_gfx, 0); break;
         case FW_CMD_GFX_LOCK:    if (app->doc.selected_gfx >= 0) app->doc.gfx[app->doc.selected_gfx].locked = 1; break;
         case FW_CMD_GFX_UNLOCK:  if (app->doc.selected_gfx >= 0) app->doc.gfx[app->doc.selected_gfx].locked = 0; break;
-        case FW_CMD_GFX_DELETE:  fw_doc_delete_graphic(&app->doc, app->doc.selected_gfx); break;
+        case FW_CMD_GFX_DELETE:
+            for (int gi = app->doc.gfx_count - 1; gi >= 0; gi--) {
+                if (app->doc.gfx[gi].selected || gi == app->doc.selected_gfx)
+                    fw_doc_delete_graphic(&app->doc, gi);
+            }
+            app->doc.selected_gfx = -1;
+            break;
 
         case FW_CMD_FIND:
         case FW_CMD_REPLACE:
@@ -1035,22 +1064,21 @@ static void handle_dlg_hit(FwApp *app, int param)
         else if (param == 105) f->tab_count = 0;
         if (app->dlg_id == FW_DLG_PARAGRAPH) populate_opt_dlg(app);
     } else if (app->dlg_id == FW_DLG_PRINT) {
-        if (param == 100) fw_exec_command(app, FW_CMD_EXPORT_PDF);
-        else if (param == 101) fw_exec_command(app, FW_CMD_SAVE_DOCX);
-        else if (param == 102) fw_exec_command(app, FW_CMD_SAVE_ODT);
-        else if (param == 103) fw_exec_command(app, FW_CMD_SAVE_RTF);
-        else if (param == 104) fw_exec_command(app, FW_CMD_SAVE_HTML);
-        else if (param == 105) fw_exec_command(app, FW_CMD_SAVE_MD);
-        else if (param == 106) fw_exec_command(app, FW_CMD_SAVE_GUIDE);
-        else if (param == 107) fw_exec_command(app, FW_CMD_EXPORT_PS);
-        else if (param == 108) fw_exec_command(app, FW_CMD_EXPORT_ASCII);
-        else if (param == 109) fw_exec_command(app, FW_CMD_EXPORT_FTXT);
-        else if (param == 110) {
-            if (fw_export_csv(&app->doc, "output.csv", err, sizeof(err)))
-                fw_ui_set_status(app, "Exported CSV -> output.csv");
-            else
-                fw_ui_set_status(app, "CSV export error: %s", err);
-        } else if (param == 111) fw_exec_command(app, FW_CMD_PRINT_MERGE);
+        extern int fw_plat_print_doc(FwApp *app) __attribute__((weak));
+        if (param == 100) {
+            if (fw_plat_print_doc) (void)fw_plat_print_doc(app);
+            else fw_ui_set_status(app, "Printer output unavailable in this build");
+        } else if (param == 101) fw_exec_command(app, FW_CMD_EXPORT_PDF);
+        else if (param == 102) fw_exec_command(app, FW_CMD_SAVE_DOCX);
+        else if (param == 103) fw_exec_command(app, FW_CMD_SAVE_ODT);
+        else if (param == 104) fw_exec_command(app, FW_CMD_SAVE_RTF);
+        else if (param == 105) fw_exec_command(app, FW_CMD_SAVE_HTML);
+        else if (param == 106) fw_exec_command(app, FW_CMD_SAVE_MD);
+        else if (param == 107) fw_exec_command(app, FW_CMD_SAVE_GUIDE);
+        else if (param == 108) fw_exec_command(app, FW_CMD_EXPORT_PS);
+        else if (param == 109) fw_exec_command(app, FW_CMD_EXPORT_ASCII);
+        else if (param == 110) fw_exec_command(app, FW_CMD_EXPORT_FTXT);
+        else if (param == 111) fw_exec_command(app, FW_CMD_PRINT_MERGE);
         if (app->dlg_id == FW_DLG_PRINT) app->dlg_id = FW_DLG_NONE;
     } else if (app->dlg_id == FW_DLG_PREFS) {
         if (param == 1) app->dlg_id = FW_DLG_NONE;
@@ -1191,6 +1219,8 @@ void fw_ui_mouse_down(FwApp *app, int x, int y, int button, int shift, int dbl)
                     { FwTextAttr a = {0}; a.size_pt = (uint8_t)nxt; fw_doc_apply_attr_to_sel(&app->doc, &a, FW_AMASK_SIZE); app->layout.dirty = 1; }
                 } else if (h->param >= 10 && h->param <= 13) {
                     app->doc.active_tab_align = (uint8_t)(h->param - 10);
+                    fw_ui_set_status(app, "Tab stop align: %s (click ruler to place)",
+                        h->param == 10 ? "Left" : (h->param == 11 ? "Right" : (h->param == 12 ? "Center" : "Decimal")));
                 }
                 app->dirty_render = 1;
                 return;
@@ -1278,12 +1308,31 @@ void fw_ui_mouse_down(FwApp *app, int x, int y, int button, int shift, int dbl)
                 if (px_dp >= g->x - 40 && px_dp <= g->x + g->w + 40 &&
                     py_dp >= g->y - 40 && py_dp <= g->y + g->h + 40) { found = i; break; }
             }
-            app->doc.selected_gfx = found;
-            if (found >= 0 && !app->doc.gfx[found].locked) {
-                app->drag_mode = 3;
-                app->drag_start_x = x; app->drag_start_y = y;
-                app->drag_gfx_orig_x = app->doc.gfx[found].x;
-                app->drag_gfx_orig_y = app->doc.gfx[found].y;
+            if (found >= 0) {
+                if (shift) {
+                    app->doc.gfx[found].selected = !app->doc.gfx[found].selected;
+                    app->doc.selected_gfx = app->doc.gfx[found].selected ? found : -1;
+                    if (app->doc.selected_gfx < 0) {
+                        for (i = app->doc.gfx_count - 1; i >= 0; i--) {
+                            if (app->doc.gfx[i].selected) { app->doc.selected_gfx = i; break; }
+                        }
+                    }
+                } else {
+                    if (!app->doc.gfx[found].selected) {
+                        for (i = 0; i < app->doc.gfx_count; i++) app->doc.gfx[i].selected = 0;
+                        app->doc.gfx[found].selected = 1;
+                    }
+                    app->doc.selected_gfx = found;
+                }
+                if (!app->doc.gfx[found].locked) {
+                    app->drag_mode = 3;
+                    app->drag_start_x = x; app->drag_start_y = y;
+                    app->drag_gfx_orig_x = app->doc.gfx[found].x;
+                    app->drag_gfx_orig_y = app->doc.gfx[found].y;
+                }
+            } else if (!shift) {
+                for (i = 0; i < app->doc.gfx_count; i++) app->doc.gfx[i].selected = 0;
+                app->doc.selected_gfx = -1;
             }
             app->dirty_render = 1;
         } else {
@@ -1298,6 +1347,21 @@ void fw_ui_mouse_down(FwApp *app, int x, int y, int button, int shift, int dbl)
 
 void fw_ui_mouse_move(FwApp *app, int x, int y)
 {
+    app->hover_x = x;
+    app->hover_y = y;
+    if (app->drag_mode == 0 && app->dlg_id == FW_DLG_NONE) {
+        int nh = -1, i;
+        for (i = app->hit_count - 1; i >= 0; i--) {
+            const FwHitBox *h = &app->hits[i];
+            if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h) {
+                if (h->kind == 1 || h->kind == 2 || h->kind == 3) { nh = i; break; }
+            }
+        }
+        if (nh != app->last_hover_hit) {
+            app->last_hover_hit = nh;
+            app->dirty_render = 1;
+        }
+    }
     if (app->drag_mode == 1) {
         int32_t px_dp = fw_px_to_dp_x(app, x - app->page_scr_x);
         int32_t py_dp = fw_px_to_dp_y(app, y - app->page_scr_y);
@@ -1312,11 +1376,21 @@ void fw_ui_mouse_move(FwApp *app, int x, int y)
         app->drag_cur_x = x; app->drag_cur_y = y;
         app->dirty_render = 1;
     } else if (app->drag_mode == 3 && app->doc.selected_gfx >= 0) {
-        FwGraphic *g = &app->doc.gfx[app->doc.selected_gfx];
-        g->x = app->drag_gfx_orig_x + fw_px_to_dp_x(app, x - app->drag_start_x);
-        g->y = app->drag_gfx_orig_y + fw_px_to_dp_y(app, y - app->drag_start_y);
-        app->doc.modified = 1;
-        app->dirty_render = 1;
+        int32_t dx_dp = fw_px_to_dp_x(app, x - app->drag_start_x);
+        int32_t dy_dp = fw_px_to_dp_y(app, y - app->drag_start_y);
+        if (dx_dp != 0 || dy_dp != 0) {
+            for (int gi = 0; gi < app->doc.gfx_count; gi++) {
+                FwGraphic *g = &app->doc.gfx[gi];
+                if ((g->selected || gi == app->doc.selected_gfx) && !g->locked) {
+                    g->x += dx_dp;
+                    g->y += dy_dp;
+                }
+            }
+            app->drag_start_x = x;
+            app->drag_start_y = y;
+            app->doc.modified = 1;
+            app->dirty_render = 1;
+        }
     }
 }
 

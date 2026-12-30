@@ -55,6 +55,10 @@ typedef struct IdeState {
     int scroll_col;
     char edit_buf[ABASIC_MAX_LINE_LEN + 1];
     int edit_dirty;
+    int sel_active;
+    int sel_anchor_line;
+    int sel_anchor_col;
+    int sel_dragging;
     char clipboard[ABASIC_MAX_LINE_LEN + 1];
     int is_new_line_input;
     uint32_t next_auto_line;

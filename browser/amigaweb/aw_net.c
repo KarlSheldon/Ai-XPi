@@ -531,12 +531,13 @@ static int aw_net_fetch_impl(aw_app_t *app, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_MAXCONNECTS, 12L);
     curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 600L);
     if (g_aw_share) curl_easy_setopt(c, CURLOPT_SHARE, g_aw_share);
-    long ct = (app && app->net_connect_timeout >= 2) ? (long)app->net_connect_timeout : 15L;
-    long xt = (app && app->net_xfer_timeout >= 5) ? (long)app->net_xfer_timeout : 45L;
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, is_sub ? (xt < 8L ? xt : 8L) : xt);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_sub ? (ct < 5L ? ct : 5L) : ct);
+    long ct = (app && app->net_connect_timeout >= 2) ? (long)app->net_connect_timeout : 10L;
+    long xt = (app && app->net_xfer_timeout >= 5) ? (long)app->net_xfer_timeout : 30L;
+    if (ct > 10L) ct = 10L;
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, is_sub ? (xt < 6L ? xt : 6L) : xt);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, is_sub ? (ct < 4L ? ct : 4L) : ct);
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);
-    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, is_sub ? 5L : 15L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, is_sub ? 4L : 10L);
     if (is_sub) {
         curl_easy_setopt(c, CURLOPT_NOPROGRESS, 1L);
     } else {
@@ -584,9 +585,42 @@ static int aw_net_fetch_impl(aw_app_t *app, const char *url, const char *method,
     bool can_retry = (!is_sub && !is_ftp && (!method || strcasecmp(method, "GET") == 0));
     bool upgraded_ca = false;
     int max_attempts = can_retry ? 2 : 1;
+    CURLM *lm = curl_multi_init();
     for (int attempt = 0; attempt < max_attempts; attempt++) {
         if (app && app->load_cancel) { rc = CURLE_ABORTED_BY_CALLBACK; break; }
-        rc = curl_easy_perform(c);
+        if (lm) {
+            int still = 0;
+            CURLMcode mc = curl_multi_add_handle(lm, c);
+            if (mc == CURLM_OK) {
+                rc = CURLE_OK;
+                do {
+                    mc = curl_multi_perform(lm, &still);
+                    if (app && aw_ui_pump_load(app, -1, (unsigned long)mem.len, 0,
+                                               is_sub ? "Resources" : (mem.len > 0 ? "Receiving" : "Connecting")) != 0) {
+                        rc = CURLE_ABORTED_BY_CALLBACK;
+                        break;
+                    }
+                    if (still > 0 && mc == CURLM_OK) {
+                        int numfds = 0;
+                        curl_multi_wait(lm, NULL, 0, 15, &numfds);
+                    }
+                } while (still > 0 && mc == CURLM_OK);
+                if (rc != CURLE_ABORTED_BY_CALLBACK) {
+                    int msgs = 0;
+                    CURLMsg *msg;
+                    while ((msg = curl_multi_info_read(lm, &msgs)) != NULL) {
+                        if (msg->msg == CURLMSG_DONE && msg->easy_handle == c) {
+                            rc = msg->data.result;
+                        }
+                    }
+                }
+                curl_multi_remove_handle(lm, c);
+            } else {
+                rc = curl_easy_perform(c);
+            }
+        } else {
+            rc = curl_easy_perform(c);
+        }
         if (rc == CURLE_OK || rc == CURLE_ABORTED_BY_CALLBACK) break;
         if (app && !app->insecure_tls && !app->use_full_ca && !upgraded_ca &&
             (rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE)) {
@@ -625,6 +659,7 @@ static int aw_net_fetch_impl(aw_app_t *app, const char *url, const char *method,
         mem.content_enc[0] = 0;
         out->err[0] = 0;
     }
+    if (lm) curl_multi_cleanup(lm);
     long hv = 0;
     char *eff = NULL;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &out->status);

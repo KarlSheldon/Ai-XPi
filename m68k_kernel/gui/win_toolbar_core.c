@@ -998,6 +998,19 @@ BOOL win_chrome_handle_hover(LONG mx, LONG my) {
         struct Window *old = g_tb_hover_win;
         g_tb_hover_win = nw; g_tb_hover_edge = ne; g_tb_hover_idx = ni;
 #ifdef PFS3_FREESTANDING
+        extern void intuition_set_tooltip(LONG x, LONG y, const char *text);
+        extern void intuition_clear_tooltip(void);
+        if (nw && ni >= 0) {
+            tb_strip_t *hs = tb_validate(nw->WinToolbars[ne]);
+            if (hs && ni < hs->tile_cnt && !(hs->tiles[ni].flags & TBF_SEPARATOR)) {
+                const char *tip = hs->tiles[ni].tooltip[0]
+                                ? hs->tiles[ni].tooltip : hs->tiles[ni].label;
+                if (tip[0]) intuition_set_tooltip(mx, my, tip);
+                else intuition_clear_tooltip();
+            } else intuition_clear_tooltip();
+        } else if (!rb_win) {
+            intuition_clear_tooltip();
+        }
         if (old) intuition_redraw_window(old);
         if (nw && nw != old) intuition_redraw_window(nw);
 #else
@@ -1005,6 +1018,12 @@ BOOL win_chrome_handle_hover(LONG mx, LONG my) {
 #endif
         tb_changed = TRUE;
     }
+#ifdef PFS3_FREESTANDING
+    if (!nw && !rb_win) {
+        extern BOOL wb_desktop_hover_tooltip(LONG mx, LONG my);
+        if (wb_desktop_hover_tooltip(mx, my)) tb_changed = TRUE;
+    }
+#endif
     return (tb_changed || rb_changed);
 }
 

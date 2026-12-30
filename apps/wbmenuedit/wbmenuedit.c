@@ -718,11 +718,12 @@ static void setup_chrome(int win) {
     amiga_wb_menu_spec_t ms;
     memset(&ms, 0, sizeof(ms));
     ms.attach_to_win = 1;
-    ms.menu_count = 4;
+    ms.menu_count = 5;
     strcpy(ms.menu_titles[0], "Project");
     strcpy(ms.menu_titles[1], "Menus");
     strcpy(ms.menu_titles[2], "Items");
     strcpy(ms.menu_titles[3], "Presets");
+    strcpy(ms.menu_titles[4], "Edit");
     int k = 0;
     /* Project (6) */
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Reload Live");
@@ -730,6 +731,7 @@ static void setup_chrome(int win) {
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save (ENVARC)");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Export CFG");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Reset to Default");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Print...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Quit");
     /* Menus (5) */
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Add Menu");
@@ -752,6 +754,10 @@ static void setup_chrome(int win) {
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Clock App");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Shell Echo Cmd");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "ARexx SysInfo");
+    /* Edit (3) */
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Cut");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Copy");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Paste");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
@@ -948,14 +954,18 @@ static void handle_toolbar(app_st_t *st, uint16_t id) {
     st->needs_redraw = 1;
 }
 
-static void handle_menu(app_st_t *st, int mn, int it) {
+static void handle_menu(int win, app_st_t *st, int mn, int it) {
     if (mn == 0) {
         if (it == 0) do_load_initial(st);
         else if (it == 1) do_use(st);
         else if (it == 2) do_save(st);
         else if (it == 3) { (void)save_cfg_file(st, ENV_SYS_DIR, ENV_CFG_PATH); strcpy(st->status, "Exported ENV:Sys/wbmenus.cfg"); }
         else if (it == 4) do_reset_defaults(st);
-        else if (it == 5) st->running = 0;
+        else if (it == 5) {
+            (void)amiga_wb_print_window(win, "Workbench Menu Configuration", 0, 0);
+            strcpy(st->status, "Opened Print dialog (PDF default if no printer)");
+        }
+        else if (it == 6) st->running = 0;
     } else if (mn == 1) {
         if (it == 0) handle_action(st, ID_BTN_ADDM);
         else if (it == 1) st->focus = FOC_MENU_TITLE;
@@ -977,6 +987,35 @@ static void handle_menu(app_st_t *st, int mn, int it) {
         else if (it == 1) handle_action(st, ID_PRE_CLK);
         else if (it == 2) handle_action(st, ID_PRE_ECHO);
         else if (it == 3) handle_action(st, ID_PRE_RX);
+    } else if (mn == 4) {
+        char *buf = NULL;
+        size_t cap = 0;
+        if (st->focus == FOC_MENU_TITLE && st->sel_menu >= 0 && st->sel_menu < st->menu_cnt) {
+            buf = st->menus[st->sel_menu].title; cap = sizeof(st->menus[st->sel_menu].title);
+        } else if (st->sel_ent >= 0 && st->sel_ent < st->ent_cnt) {
+            menu_ent_t *e = &st->entries[st->sel_ent];
+            if (st->focus == FOC_LABEL) { buf = e->label; cap = sizeof(e->label); }
+            else if (st->focus == FOC_TARGET) { buf = e->target; cap = sizeof(e->target); }
+        }
+        if (buf && cap > 1) {
+            if (it == 0) {
+                (void)amiga_clip_write_ex(0, buf, (unsigned long)strlen(buf), 0, "WBMenuPrefs");
+                buf[0] = '\0';
+                strcpy(st->status, "Cut field to clipboard");
+            } else if (it == 1) {
+                (void)amiga_clip_write_ex(0, buf, (unsigned long)strlen(buf), 0, "WBMenuPrefs");
+                strcpy(st->status, "Copied field to clipboard");
+            } else if (it == 2) {
+                char clip[160];
+                int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+                if (n > 0) {
+                    clip[n] = '\0';
+                    strncpy(buf, clip, cap - 1);
+                    buf[cap - 1] = '\0';
+                    strcpy(st->status, "Pasted from clipboard");
+                }
+            }
+        }
     }
     st->needs_redraw = 1;
 }
@@ -1458,7 +1497,7 @@ int main(int argc, char **argv) {
             } else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
                 handle_toolbar(&st, (uint16_t)ev.code);
             } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
-                handle_menu(&st, (int)(ev.code & 0x1FU), (int)((ev.code >> 5) & 0x3FU));
+                handle_menu(win, &st, (int)(ev.code & 0x1FU), (int)((ev.code >> 5) & 0x3FU));
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 for (int i = st.hit_cnt - 1; i >= 0; i--) {
                     const hit_box_t *h = &st.hits[i];

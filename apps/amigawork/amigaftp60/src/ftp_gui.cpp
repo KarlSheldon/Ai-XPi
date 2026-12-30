@@ -313,6 +313,17 @@ int run_gui(const std::string &init_url, int hold_ms) {
         net_cleanup();
         return 1;
     }
+    {
+        amiga_wb_menu_spec_t ms;
+        memset(&ms, 0, sizeof(ms));
+        ms.attach_to_win = 1;
+        ms.menu_count = 1;
+        strcpy(ms.menu_titles[0], "Project");
+        ms.items[0].menu_idx = 0; strcpy(ms.items[0].label, "Print..."); ms.items[0].shortcut = 'P';
+        ms.items[1].menu_idx = 0; strcpy(ms.items[1].label, "Quit");     ms.items[1].shortcut = 'Q';
+        ms.item_count = 2;
+        (void)amiga_wb_win_chrome(win, 0, &ms, 1);
+    }
 
     uint32_t t0 = now_ms();
     bool printed = false;
@@ -420,7 +431,15 @@ int run_gui(const std::string &init_url, int hold_ms) {
                     else if (b == 5) st.running = false;
                 }
                 st.dirty = true;
+            } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
+                int mn = static_cast<int>(ev.code & 0x1FU), it = static_cast<int>((ev.code >> 5) & 0x3FU);
+                if (mn == 0 && it == 0) (void)amiga_wb_print_window(win, "AmigaFTP60 Listing", 0, 0);
+                else if (mn == 0 && it == 1) st.running = false;
             } else if (ev.type == AMIGA_WB_EV_KEY) {
+                if (ev.code == 16 || ((ev.qual & 0x08U) && (ev.code == 'p' || ev.code == 'P'))) {
+                    (void)amiga_wb_print_window(win, "AmigaFTP60 Listing", 0, 0);
+                    continue;
+                }
                 std::string *dst = (st.focus == 0) ? &st.host :
                                    (st.focus == 1) ? &st.port :
                                    (st.focus == 2) ? &st.user : &st.pass;

@@ -158,6 +158,7 @@ typedef struct ApBox {
     uint32_t   id;
     uint8_t    type;
     uint8_t    locked;
+    uint8_t    selected;
     uint8_t    wrap_around;
     uint8_t    rounded;
     uint8_t    border_w;    /* tenths of pt (0=none, 10=1pt) */

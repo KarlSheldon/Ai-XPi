@@ -575,6 +575,48 @@ int  amiga_clip_set_prefs(const amiga_clip_prefs_t *in, int save_envarc);
 int  amiga_clip_inject_text(const char *txt, unsigned long len);
 int  amiga_clip_sync_disk(int save);
 
+#define AMIGA_LVO_WB_FILE_REQ       54
+#define AMIGA_LVO_WB_FILE_REQ_EX    55
+
+#define AMIGA_FREQ_MODE_OPEN        0
+#define AMIGA_FREQ_MODE_SAVE        1
+#define AMIGA_FREQ_MODE_FOLDER      2
+#define AMIGA_FREQ_FLAG_AMIGA_PATH  0x0001U
+
+typedef struct amiga_file_req {
+    int32_t  is_save;
+    uint32_t out_cap;
+    uint32_t out_va;
+    uint32_t reserved;
+    char     title[64];
+    char     init_dir[160];
+    char     init_file[96];
+} amiga_file_req_t;
+
+typedef struct amiga_file_req_ex {
+    int32_t  mode;          /* AMIGA_FREQ_MODE_* */
+    uint32_t flags;         /* AMIGA_FREQ_FLAG_* */
+    uint32_t out_cap;
+    uint32_t out_va;
+    char     title[64];
+    char     init_dir[160];
+    char     init_file[96];
+    char     pattern[64];
+} amiga_file_req_ex_t;
+
+int  amiga_wb_file_req(const char *title, int is_save, const char *init_dir,
+                       const char *init_file, char *out_path, unsigned long out_cap);
+int  amiga_wb_file_req_ex(int mode, unsigned long flags, const char *title,
+                          const char *init_dir, const char *init_file,
+                          const char *pattern, char *out_path, unsigned long out_cap);
+int  amiga_wb_open_file_dialog(const char *title, const char *init_dir,
+                               const char *pattern, char *out_path, unsigned long out_cap);
+int  amiga_wb_save_file_dialog(const char *title, const char *init_dir,
+                               const char *init_file, const char *pattern,
+                               char *out_path, unsigned long out_cap);
+int  amiga_wb_select_folder_dialog(const char *title, const char *init_dir,
+                                   char *out_path, unsigned long out_cap);
+
 #ifdef __cplusplus
 }
 #endif

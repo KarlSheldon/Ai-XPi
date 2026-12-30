@@ -345,6 +345,7 @@ static void attach_menus(clipman_app_t *a) {
     MI(0, 0, 'R', "Refresh");
     MI(0, 1, 0,   "");
     MI(0, 0, 'P', "Clipboard Preferences...");
+    MI(0, 0, 0,   "Print...");
     MI(0, 1, 0,   "");
     MI(0, 0, 'Q', "Quit");
     /* Edit (1) */
@@ -354,6 +355,9 @@ static void attach_menus(clipman_app_t *a) {
     MI(1, 0, 'U', "Transform: UPPERCASE");
     MI(1, 0, 'L', "Transform: lowercase");
     MI(1, 0, 'T', "Transform: Trim Whitespace");
+    MI(1, 1, 0,   "");
+    MI(1, 0, 'X', "Cut Entry");
+    MI(1, 0, 'C', "Copy Entry");
     /* Clips (2) */
     MI(2, 0, 'A', "Activate to CLIP:0");
     MI(2, 0, 'I', "Toggle Pin");
@@ -813,13 +817,19 @@ static void handle_menu_pick(clipman_app_t *a, uint32_t code) {
         if (it == 0) exec_action(a, ID_SAVE_DISK);
         else if (it == 1) exec_action(a, ID_REFRESH);
         else if (it == 3) exec_action(a, ID_OPEN_PREFS);
-        else if (it == 5) a->running = 0;
+        else if (it == 4) {
+            (void)amiga_wb_print_window(a->wb_win, "AmI x64 Clipboard History", 0, 0);
+            clipman_status(a, "Opened Print dialog (PDF default if no printer)");
+        }
+        else if (it == 6) a->running = 0;
     } else if (m == 1) {
         if (it == 0) exec_action(a, ID_SEARCH);
         else if (it == 1) exec_action(a, ID_INJECT);
         else if (it == 3) exec_action(a, ID_TF_UPPER);
         else if (it == 4) exec_action(a, ID_TF_LOWER);
         else if (it == 5) exec_action(a, ID_TF_TRIM);
+        else if (it == 7) { exec_action(a, ID_ACTIVATE); exec_action(a, ID_DELETE); }
+        else if (it == 8) exec_action(a, ID_ACTIVATE);
     } else if (m == 2) {
         if (it == 0) exec_action(a, ID_ACTIVATE);
         else if (it == 1) exec_action(a, ID_PIN);

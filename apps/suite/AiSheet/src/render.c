@@ -624,6 +624,39 @@ static const TbBtnDef *get_tab_btns(int tab)
     }
 }
 
+typedef struct AsTipRect { int x, y, w, h, cmd; const char *lbl; } AsTipRect;
+static AsTipRect g_as_tips[64];
+static int g_as_tip_cnt = 0;
+static int g_as_hover_x = -1, g_as_hover_y = -1;
+
+int as_set_hover_pos(int mx, int my)
+{
+    static int last_idx = -1;
+    g_as_hover_x = mx;
+    g_as_hover_y = my;
+    int idx = -1;
+    for (int i = g_as_tip_cnt - 1; i >= 0; i--) {
+        if (mx >= g_as_tips[i].x && mx < g_as_tips[i].x + g_as_tips[i].w &&
+            my >= g_as_tips[i].y && my < g_as_tips[i].y + g_as_tips[i].h) {
+            idx = i; break;
+        }
+    }
+    if (idx != last_idx) { last_idx = idx; return 1; }
+    return 0;
+}
+
+static void as_record_tip(int x, int y, int w, int h, int cmd, const char *lbl)
+{
+    if (g_as_tip_cnt >= 64 || !lbl || !lbl[0]) return;
+    g_as_tips[g_as_tip_cnt].x = x;
+    g_as_tips[g_as_tip_cnt].y = y;
+    g_as_tips[g_as_tip_cnt].w = w;
+    g_as_tips[g_as_tip_cnt].h = h;
+    g_as_tips[g_as_tip_cnt].cmd = cmd;
+    g_as_tips[g_as_tip_cnt].lbl = lbl;
+    g_as_tip_cnt++;
+}
+
 static void draw_toolbar_row(Canvas *cv, const TbBtnDef *btns, int y)
 {
     cv_fill(cv, 0, y, cv->w, 30, 0xFFBCC4CCU);
@@ -633,6 +666,7 @@ static void draw_toolbar_row(Canvas *cv, const TbBtnDef *btns, int y)
         int bw = btns[i].w;
         if (x + bw > cv->w - 4) break;
         cv_bevel(cv, x, y + 3, bw, 24, 0xFFD2D8DFU, 0);
+        as_record_tip(x, y + 3, bw, 24, btns[i].cmd, btns[i].label ? btns[i].label : "Action");
         if (btns[i].icon >= 0) {
             cv_blit_scaled(cv, as_get_toolbar_icon(btns[i].icon), AS_ICON_DIM, AS_ICON_DIM,
                            x + 4, y + 7, 16, 16);
@@ -648,6 +682,7 @@ static void draw_toolbar_row(Canvas *cv, const TbBtnDef *btns, int y)
 
 static void draw_toolbars(Canvas *cv, const AsApp *app, int tb_y)
 {
+    g_as_tip_cnt = 0;
     if (!app->toolbars_visible) return;
     if (app->tabbed_toolbars) {
         /* Tab strip across the top */
@@ -662,17 +697,22 @@ static void draw_toolbars(Canvas *cv, const AsApp *app, int tb_y)
             if (active) cv_fill(cv, tx + 1, tb_y + 19, tw - 2, 2, 0xFFBCC4CCU);
             cv_draw_ui_text(cv, tx + 12, tb_y + 7, tab_names[t],
                             active ? 0xFF0A2458U : 0xFF202830U, active);
+            as_record_tip(tx, tb_y + 1, tw, 19, -10 - t, tab_names[t]);
             tx += tw + 3;
         }
         /* Stack toggle button on right */
         cv_bevel(cv, cv->w - 64, tb_y + 2, 58, 16, 0xFFC8D0D8U, 0);
         cv_draw_ui_text(cv, cv->w - 56, tb_y + 6, "Stack", 0xFF101820U, 0);
+        as_record_tip(cv->w - 64, tb_y + 2, 58, 16, -1, "Show All Toolbars Stacked");
 
         draw_toolbar_row(cv, get_tab_btns(app->active_tab), tb_y + 20);
     } else {
         draw_toolbar_row(cv, g_tab_home_btns, tb_y);
         draw_toolbar_row(cv, g_tab_fmt_btns,  tb_y + 29);
         draw_toolbar_row(cv, g_tab_ins_btns,  tb_y + 58);
+        cv_bevel(cv, cv->w - 64, tb_y + 4, 58, 22, 0xFFC8D0D8U, 0);
+        cv_draw_ui_text(cv, cv->w - 52, tb_y + 11, "Tabs", 0xFF101820U, 1);
+        as_record_tip(cv->w - 64, tb_y + 4, 58, 22, -2, "Switch Back to Tabbed Toolbars");
     }
 }
 
@@ -839,6 +879,13 @@ void as_render(AsApp *app)
     cv_bevel(&cv, 112, fb_y + 3, cv.w - 118, 20, 0xFFFFFFFFU, 1);
     cv_clip(&cv, 115, fb_y + 4, cv.w - 10, fb_y + 22);
     if (app->editing_cell && app->edit_buf) {
+        if (app->edit_sel_anchor >= 0 && (size_t)app->edit_sel_anchor != app->edit_cursor) {
+            size_t s0 = (size_t)app->edit_sel_anchor < app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+            size_t s1 = (size_t)app->edit_sel_anchor > app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+            int sx0 = 118 + (int)s0 * 7;
+            int sx1 = 118 + (int)s1 * 7;
+            cv_fill(&cv, sx0, fb_y + 5, sx1 - sx0, 16, 0xFF3377DDU);
+        }
         cv_draw_ui_text(&cv, 118, fb_y + 9, app->edit_buf, 0xFF101820U, 0);
         int caret_x = 118 + (int)app->edit_cursor * 7;
         cv_fill(&cv, caret_x, fb_y + 6, 2, 14, 0xFF2050B0U);
@@ -1023,7 +1070,7 @@ void as_render(AsApp *app)
             draw_chart(&cv, app->wb, sh, o, ox, oy, ow, oh);
         }
 
-        if (app->selected_obj_id == o->id) {
+        if (o->selected || app->selected_obj_id == o->id) {
             cv_rect(&cv, ox - 1, oy - 1, ow + 2, oh + 2, 0xFF1A52A8U);
             cv_fill(&cv, ox + ow - 6, oy + oh - 6, 7, 7, 0xFF1A52A8U);
         }
@@ -1161,6 +1208,47 @@ void as_render(AsApp *app)
             cv_bevel(&cv, dx + 16, dy + 58, dw - 32, 24, 0xFFFFFFFFU, 1);
             cv_draw_ui_text(&cv, dx + 22, dy + 66, app->modal_input, 0xFF101820U, 0);
             cv_draw_ui_text(&cv, dx + 16, dy + 120, "Press Enter to confirm, Esc to cancel", 0xFF1A4B8CU, 0);
+        }
+    }
+
+    if (app->modal == AS_MODAL_NONE) {
+        for (int ti = g_as_tip_cnt - 1; ti >= 0; ti--) {
+            const AsTipRect *tr = &g_as_tips[ti];
+            if (g_as_hover_x >= tr->x && g_as_hover_x < tr->x + tr->w &&
+                g_as_hover_y >= tr->y && g_as_hover_y < tr->y + tr->h && tr->lbl && tr->lbl[0]) {
+                const char *tip = tr->lbl;
+                switch (tr->cmd) {
+                case AS_CMD_NEW:         tip = "New Workbook"; break;
+                case AS_CMD_OPEN:        tip = "Open Spreadsheet (File Browser)"; break;
+                case AS_CMD_SAVE:        tip = "Save Workbook"; break;
+                case AS_CMD_EXPORT_PDF_SHEET: tip = "Export Sheet to PDF"; break;
+                case AS_CMD_CUT:         tip = "Cut Selection (Ctrl+X)"; break;
+                case AS_CMD_COPY:        tip = "Copy Selection (Ctrl+C)"; break;
+                case AS_CMD_PASTE:       tip = "Paste from Clipboard (Ctrl+V)"; break;
+                case AS_CMD_UNDO:        tip = "Undo (Ctrl+Z)"; break;
+                case AS_CMD_REDO:        tip = "Redo (Ctrl+Y)"; break;
+                case AS_CMD_STYLE_BOLD:   tip = "Toggle Bold (Ctrl+B)"; break;
+                case AS_CMD_STYLE_ITALIC: tip = "Toggle Italic (Ctrl+I)"; break;
+                case AS_CMD_STYLE_UNDER:  tip = "Toggle Underline (Ctrl+U)"; break;
+                case AS_CMD_SORT_ASC:    tip = "Sort Range Ascending"; break;
+                case AS_CMD_SORT_DESC:   tip = "Sort Range Descending"; break;
+                case AS_CMD_AUTOSUM:     tip = "Insert AutoSum Formula"; break;
+                case AS_CMD_PRINT:       tip = "Print to Printer"; break;
+                default: break;
+                }
+                int tw = (int)strlen(tip) * 7 + 12;
+                int th = 18;
+                int tx = g_as_hover_x + 12;
+                int ty = tr->y + tr->h + 4;
+                if (tx + tw > cv.w - 4) tx = cv.w - tw - 4;
+                if (tx < 4) tx = 4;
+                if (ty + th > cv.h - 4) ty = tr->y - th - 4;
+                if (ty < 4) ty = 4;
+                cv_fill(&cv, tx, ty, tw, th, 0xFFFFF8D0U);
+                cv_rect(&cv, tx, ty, tw, th, 0xFF333333U);
+                cv_draw_ui_text(&cv, tx + 6, ty + 5, tip, 0xFF101010U, 0);
+                break;
+            }
         }
     }
 

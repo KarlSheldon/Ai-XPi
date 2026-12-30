@@ -545,16 +545,18 @@ int main(int argc, char **argv) {
     amiga_wb_menu_spec_t ms;
     memset(&ms, 0, sizeof(ms));
     ms.attach_to_win = 1;
-    ms.menu_count = 5;
+    ms.menu_count = 6;
     strcpy(ms.menu_titles[0], "Project");
     strcpy(ms.menu_titles[1], "Search");
     strcpy(ms.menu_titles[2], "Section");
     strcpy(ms.menu_titles[3], "IDE");
     strcpy(ms.menu_titles[4], "Help");
+    strcpy(ms.menu_titles[5], "Edit");
     int k = 0;
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Refresh Index");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Download & Unpack");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Export to IDE");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Print...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Quit");
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Name Search");
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "All-Fields Search");
@@ -568,6 +570,9 @@ int main(int argc, char **argv) {
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "text");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Export & Compile in AmI x64 Dev");
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "About AminetSearch");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Cut Query");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Copy Selected / Query");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Paste into Query");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
@@ -575,9 +580,14 @@ int main(int argc, char **argv) {
     amiga_wb_tb_strip_spec_t tb;
     memset(&tb, 0, sizeof(tb));
     tb.dock_edge = 0; tb.tile_w = 72; tb.tile_h = 28; tb.pad = 4; tb.gap = 4; tb.count = 7;
-    const struct { uint16_t id, icon; const char *lbl; } btns[7] = {
-        { 1, 10, "Search" }, { 2, 14, "Name/All" }, { 3, 13, "Readme" },
-        { 4, 20, "Download" }, { 5, 2, "Unpack" }, { 6, 15, "->IDE" }, { 7, 8, "Clear" }
+    const struct { uint16_t id, icon; const char *lbl, *tip; } btns[7] = {
+        { 1, 10, "Search",   "Run Aminet search" },
+        { 2, 14, "Name/All", "Toggle Name vs All-Fields search" },
+        { 3, 13, "Readme",   "Preview package readme" },
+        { 4, 20, "Download", "Download & unpack selected archive" },
+        { 5, 2,  "Unpack",   "Unpack selected archive" },
+        { 6, 15, "->IDE",    "Export & compile in AmI x64 Dev" },
+        { 7, 8,  "Clear",    "Clear search query & filters" }
     };
     for (int i = 0; i < 7; i++) {
         tb.tiles[i].tile_id = btns[i].id;
@@ -586,6 +596,7 @@ int main(int argc, char **argv) {
         tb.tiles[i].gfx_type = 3;
         tb.tiles[i].gfx_ptr = btns[i].icon;
         strcpy(tb.tiles[i].label, btns[i].lbl);
+        strncpy(tb.tiles[i].tooltip, btns[i].tip, sizeof(tb.tiles[i].tooltip) - 1);
     }
     (void)amiga_wb_win_chrome(win, 1, &tb, 0);
 
@@ -652,7 +663,11 @@ int main(int argc, char **argv) {
                 if (mn == 0 && it == 0) do_search(1);
                 else if (mn == 0 && it == 1) { char u[200]; (void)download_and_unpack(u, sizeof(u)); }
                 else if (mn == 0 && it == 2) (void)export_to_ide_and_compile();
-                else if (mn == 0 && it == 3) running = 0;
+                else if (mn == 0 && it == 3) {
+                    (void)amiga_wb_print_window(win, "AminetSearch Results", 0, 0);
+                    strcpy(g_status, "Opened Print dialog (PDF default if no printer)");
+                }
+                else if (mn == 0 && it == 4) running = 0;
                 else if (mn == 1 && it == 0) { g_search_all = 0; do_search(0); }
                 else if (mn == 1 && it == 1) { g_search_all = 1; do_search(0); }
                 else if (mn == 1 && it == 2) { g_query[0] = 0; g_sec_idx = 0; do_search(0); }
@@ -665,6 +680,26 @@ int main(int argc, char **argv) {
                     }
                 } else if (mn == 3 && it == 0) (void)export_to_ide_and_compile();
                 else if (mn == 4 && it == 0) strcpy(g_status, "AminetSearch 1.0 - AmI x64 v0.7 (ARexx: AMINETSEARCH)");
+                else if (mn == 5) {
+                    if (it == 0) {
+                        (void)amiga_clip_write_ex(0, g_query, (unsigned long)strlen(g_query), 0, "AminetSearch");
+                        g_query[0] = '\0';
+                        strcpy(g_status, "Cut query to clipboard");
+                    } else if (it == 1) {
+                        const char *txt = (g_sel_idx >= 0 && g_sel_idx < g_num_results) ? g_results[g_sel_idx].name : g_query;
+                        (void)amiga_clip_write_ex(0, txt, (unsigned long)strlen(txt), 0, "AminetSearch");
+                        strcpy(g_status, "Copied to clipboard");
+                    } else if (it == 2) {
+                        char clip[96];
+                        int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+                        if (n > 0) {
+                            clip[n] = '\0';
+                            strncpy(g_query, clip, sizeof(g_query) - 1);
+                            g_query[sizeof(g_query) - 1] = '\0';
+                            do_search(0);
+                        }
+                    }
+                }
                 render_ui(win);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 if (ev.y >= 8 && ev.y <= 32 && ev.x >= 402 && ev.x <= 520) {

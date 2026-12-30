@@ -594,8 +594,8 @@ static BOOL spr_pixel_opaque(const sprite_slot_t *sl, LONG lx, LONG ly) {
     if (!sl || !sl->argb) return FALSE;
     LONG rx = sl->x_rep ? (LONG)sl->x_rep : 1;
     LONG ry = sl->y_rep ? (LONG)sl->y_rep : 1;
-    LONG sx = lx / rx;
-    LONG sy = ly / ry;
+    LONG sx = (rx == 1) ? lx : (lx / rx);
+    LONG sy = (ry == 1) ? ly : (ly / ry);
     if (sx < 0 || sy < 0 || sx >= (LONG)sl->w || sy >= (LONG)sl->h) return FALSE;
     return ((sl->argb[(ULONG)sy * sl->w + (ULONG)sx] >> 24) & 0xFFU) > 0U;
 }
@@ -606,15 +606,37 @@ static void spr_check_pair_collision(int ia, int ib) {
     if (!a->used || !a->active || !a->argb || !b->used || !b->active || !b->argb) return;
     if (a->attached && a->attached_partner == ib) return;
     if (a->vp != b->vp) return;
-    LONG aw = (LONG)a->w * (a->x_rep ? a->x_rep : 1);
-    LONG ah = (LONG)a->h * (a->y_rep ? a->y_rep : 1);
-    LONG bw = (LONG)b->w * (b->x_rep ? b->x_rep : 1);
-    LONG bh = (LONG)b->h * (b->y_rep ? b->y_rep : 1);
+    LONG arx = a->x_rep ? (LONG)a->x_rep : 1;
+    LONG ary = a->y_rep ? (LONG)a->y_rep : 1;
+    LONG brx = b->x_rep ? (LONG)b->x_rep : 1;
+    LONG bry = b->y_rep ? (LONG)b->y_rep : 1;
+    LONG aw = (LONG)a->w * arx;
+    LONG ah = (LONG)a->h * ary;
+    LONG bw = (LONG)b->w * brx;
+    LONG bh = (LONG)b->h * bry;
     LONG ix0 = a->x > b->x ? a->x : b->x;
     LONG iy0 = a->y > b->y ? a->y : b->y;
     LONG ix1 = (a->x + aw) < (b->x + bw) ? (a->x + aw) : (b->x + bw);
     LONG iy1 = (a->y + ah) < (b->y + bh) ? (a->y + ah) : (b->y + bh);
     if (ix1 <= ix0 || iy1 <= iy0) return;
+
+    if (arx == 1 && ary == 1 && brx == 1 && bry == 1) {
+        /* Fast 1:1 collision path: zero divisions */
+        for (LONG y = iy0; y < iy1; y++) {
+            const ULONG *arow = a->argb + (ULONG)(y - a->y) * a->w + (ULONG)(ix0 - a->x);
+            const ULONG *brow = b->argb + (ULONG)(y - b->y) * b->w + (ULONG)(ix0 - b->x);
+            LONG span = ix1 - ix0;
+            for (LONG c = 0; c < span; c++) {
+                if ((arow[c] & 0xFF000000U) && (brow[c] & 0xFF000000U)) {
+                    g_spr_coll_mask |= (1UL << (ia & 7));
+                    g_spr_coll_mask |= (1UL << (ib & 7));
+                    return;
+                }
+            }
+        }
+        return;
+    }
+
     for (LONG y = iy0; y < iy1; y++) {
         for (LONG x = ix0; x < ix1; x++) {
             if (spr_pixel_opaque(a, x - a->x, y - a->y) &&
@@ -669,36 +691,78 @@ static void spr_composite_one(struct BitMap *dst_bm, sprite_slot_t *sl,
     ULONG st = dst_bm->bm_Stride;
     ULONG bg_sample = dst_bm->bm_ARGB[(ULONG)clip_y0 * st + (ULONG)clip_x0] & 0x00FFFFFFU;
     BOOL pf_hit = FALSE;
-    for (LONG py = y0; py < y1; py++) {
-        LONG sy = (((py - draw_y) * sy_den) / sy_num) / yr;
-        if (sy < 0) sy = 0;
-        if (sy >= (LONG)sl->h) sy = (LONG)sl->h - 1;
-        ULONG *drow = dst_bm->bm_ARGB + (ULONG)py * st + (ULONG)x0;
-        ULONG *srow = (sl->saved && sl->save_buf) ? (sl->save_buf + (ULONG)(py - y0) * cw) : NULL;
-        const ULONG *pix = sl->argb + (ULONG)sy * sl->w;
-        for (LONG c = 0; c < (LONG)cw; c++) {
-            LONG px = x0 + c;
-            LONG sx = (((px - draw_x) * sx_den) / sx_num) / xr;
-            if (sx < 0) sx = 0;
-            if (sx >= (LONG)sl->w) sx = (LONG)sl->w - 1;
-            if (srow) srow[c] = drow[c];
-            ULONG sp = pix[sx];
-            ULONG a = (sp >> 24) & 0xFFU;
-            if (a > 0U) {
-                ULONG dp = drow[c];
-                if (!pf_hit && (dp & 0x00FFFFFFU) != bg_sample) {
+    BOOL is_1to1 = (sx_num == sx_den && sy_num == sy_den && xr == 1 && yr == 1);
+
+    if (is_1to1) {
+        LONG sx0 = x0 - draw_x;
+        LONG sy0 = y0 - draw_y;
+        for (LONG r = 0; r < (LONG)ch; r++) {
+            ULONG *drow = dst_bm->bm_ARGB + (ULONG)(y0 + r) * st + (ULONG)x0;
+            if (sl->saved && sl->save_buf) {
+                wb_memcpy(sl->save_buf + (ULONG)r * cw, drow, (ULONG)cw * 4U);
+            }
+            const ULONG *srow = sl->argb + (ULONG)(sy0 + r) * sl->w + (ULONG)sx0;
+            for (LONG c = 0; c < (LONG)cw; c++) {
+                ULONG sp = srow[c];
+                ULONG a = sp >> 24;
+                if (a == 0U) continue;
+                if (!pf_hit && (drow[c] & 0x00FFFFFFU) != bg_sample) {
                     pf_hit = TRUE;
                     g_spr_coll_mask |= (1UL << (8 + (sl->num & 7)));
                 }
                 if (a == 255U) {
                     drow[c] = sp;
                 } else {
+                    ULONG dp = drow[c];
                     ULONG inv = 256U - a;
-                    ULONG r = (((sp >> 16) & 255U) * a + ((dp >> 16) & 255U) * inv) >> 8;
-                    ULONG g = (((sp >> 8) & 255U) * a + ((dp >> 8) & 255U) * inv) >> 8;
-                    ULONG b = ((sp & 255U) * a + (dp & 255U) * inv) >> 8;
-                    drow[c] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                    ULONG cr = (((sp >> 16) & 255U) * a + ((dp >> 16) & 255U) * inv) >> 8;
+                    ULONG cg = (((sp >> 8)  & 255U) * a + ((dp >> 8)  & 255U) * inv) >> 8;
+                    ULONG cb = ((sp & 255U)         * a + (dp & 255U)         * inv) >> 8;
+                    drow[c] = 0xFF000000U | (cr << 16) | (cg << 8) | cb;
                 }
+            }
+        }
+        return;
+    }
+
+    /* Scaled path: 16.16 fixed-point stepping (zero per-pixel divisions) */
+    ULONG u_step = (draw_w > 0) ? ((((ULONG)sl->w << 16) + (ULONG)draw_w - 1U) / (ULONG)draw_w) : 0U;
+    ULONG v_step = (draw_h > 0) ? ((((ULONG)sl->h << 16) + (ULONG)draw_h - 1U) / (ULONG)draw_h) : 0U;
+    ULONG u_start = (ULONG)(x0 - draw_x) * u_step;
+    ULONG v_cur   = (ULONG)(y0 - draw_y) * v_step;
+    ULONG max_sx  = (ULONG)sl->w - 1U;
+    ULONG max_sy  = (ULONG)sl->h - 1U;
+
+    for (LONG r = 0; r < (LONG)ch; r++) {
+        ULONG sy = v_cur >> 16;
+        if (sy > max_sy) sy = max_sy;
+        v_cur += v_step;
+        ULONG *drow = dst_bm->bm_ARGB + (ULONG)(y0 + r) * st + (ULONG)x0;
+        if (sl->saved && sl->save_buf) {
+            wb_memcpy(sl->save_buf + (ULONG)r * cw, drow, (ULONG)cw * 4U);
+        }
+        const ULONG *pix = sl->argb + sy * sl->w;
+        ULONG u_cur = u_start;
+        for (LONG c = 0; c < (LONG)cw; c++) {
+            ULONG sx = u_cur >> 16;
+            if (sx > max_sx) sx = max_sx;
+            u_cur += u_step;
+            ULONG sp = pix[sx];
+            ULONG a = sp >> 24;
+            if (a == 0U) continue;
+            if (!pf_hit && (drow[c] & 0x00FFFFFFU) != bg_sample) {
+                pf_hit = TRUE;
+                g_spr_coll_mask |= (1UL << (8 + (sl->num & 7)));
+            }
+            if (a == 255U) {
+                drow[c] = sp;
+            } else {
+                ULONG dp = drow[c];
+                ULONG inv = 256U - a;
+                ULONG cr = (((sp >> 16) & 255U) * a + ((dp >> 16) & 255U) * inv) >> 8;
+                ULONG cg = (((sp >> 8)  & 255U) * a + ((dp >> 8)  & 255U) * inv) >> 8;
+                ULONG cb = ((sp & 255U)         * a + (dp & 255U)         * inv) >> 8;
+                drow[c] = 0xFF000000U | (cr << 16) | (cg << 8) | cb;
             }
         }
     }

@@ -419,8 +419,23 @@ int ag_save_xcf(const AgImage *img, const char *path)
         write_u32_be(fp, (uint32_t)ly->text_y);
         write_u32_be(fp, (uint32_t)ly->text_scale);
         write_u32_be(fp, ly->text_color);
-        /* Pixel payload in big-endian ARGB32 */
-        for (k = 0; k < n; k++) write_u32_be(fp, ly->pixels[k]);
+        /* Pixel payload in big-endian ARGB32 (bulk buffered to avoid per-pixel I/O stalls) */
+        if (ly->pixels && n > 0) {
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+            if (fwrite(ly->pixels, sizeof(uint32_t), n, fp) != n) { fclose(fp); return 0; }
+#else
+            uint32_t tmp[1024];
+            uint8_t *raw = (uint8_t *)tmp;
+            for (k = 0; k < n; ) {
+                size_t chunk = n - k;
+                size_t j;
+                if (chunk > 1024U) chunk = 1024U;
+                for (j = 0; j < chunk; j++) ag_write_be32(raw + j * 4U, ly->pixels[k + j]);
+                if (fwrite(raw, 4U, chunk, fp) != chunk) { fclose(fp); return 0; }
+                k += chunk;
+            }
+#endif
+        }
     }
     fclose(fp);
     return 1;
@@ -486,10 +501,27 @@ int ag_load_xcf(AgImage *img, const char *path)
         read_u32_be(fp, &v); ly->text_scale = (int)v;
         read_u32_be(fp, &ly->text_color);
 
+        if (ly->w <= 0 || ly->h <= 0 || ly->w > AG_MAX_IMG_W || ly->h > AG_MAX_IMG_H) break;
         n = (size_t)ly->w * (size_t)ly->h;
         ly->pixels = (uint32_t *)malloc(n * sizeof(uint32_t));
         if (!ly->pixels) break;
-        for (k = 0; k < n; k++) read_u32_be(fp, &ly->pixels[k]);
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+        if (fread(ly->pixels, sizeof(uint32_t), n, fp) != n) { free(ly->pixels); ly->pixels = NULL; break; }
+#else
+        {
+            uint8_t raw[4096];
+            size_t ok_rd = 1;
+            for (k = 0; k < n; ) {
+                size_t chunk = n - k;
+                size_t j;
+                if (chunk > 1024U) chunk = 1024U;
+                if (fread(raw, 4U, chunk, fp) != chunk) { ok_rd = 0; break; }
+                for (j = 0; j < chunk; j++) ly->pixels[k + j] = ag_read_be32(raw + j * 4U);
+                k += chunk;
+            }
+            if (!ok_rd) { free(ly->pixels); ly->pixels = NULL; break; }
+        }
+#endif
         img->layer_count++;
     }
     fclose(fp);

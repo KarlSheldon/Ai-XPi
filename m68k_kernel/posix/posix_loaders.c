@@ -10,6 +10,7 @@
 #include "libraries/scanner_vendors.h"
 #include "libraries/toolbar.h"
 #include "libraries/ribbon.h"
+#include "libraries/asl.h"
 #include "devices/amiga_devices.h"
 
 extern struct MsgPort *exec_create_port(const char *name, BYTE pri);
@@ -11273,8 +11274,8 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 ULONG bw_pad = borderless ? 0U : (fixed_sz ? 8U : 22U);
                 ULONG bh_pad = borderless ? 0U : (fixed_sz ? 24U : 36U);
                 ULONG wflags = borderless
-                    ? (WFLG_BORDERLESS | WFLG_ACTIVATE)
-                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_ACTIVATE | (fixed_sz ? 0U : WFLG_SIZEGADGET));
+                    ? (WFLG_BORDERLESS | WFLG_ACTIVATE | WFLG_REPORTMOUSE)
+                    : (WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_ACTIVATE | WFLG_REPORTMOUSE | (fixed_sz ? 0U : WFLG_SIZEGADGET));
                 if (raw_rmb) wflags |= WFLG_RMBTRAP;
                 struct TagItem wt[9];
                 int wti = 0;
@@ -12803,6 +12804,191 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     default:
                         res = -EINVAL;
                         break;
+                }
+            } else if (d1 == 54 || d1 == 55) { /* AMIGA_LVO_WB_FILE_REQ / _EX */
+                extern APTR AllocAslRequest(ULONG reqType, const struct TagItem *tags);
+                extern void FreeAslRequest(APTR req);
+                extern BOOL AslRequest(APTR req, const struct TagItem *tags);
+                int32_t  req_mode = 0;
+                uint32_t req_flags = 0;
+                uint32_t req_out_cap = 0;
+                uint32_t req_out_va = 0;
+                char     req_title[64];
+                char     req_init_dir[160];
+                char     req_init_file[96];
+                char     req_pattern[64];
+                k68_memset(req_title, 0, sizeof(req_title));
+                k68_memset(req_init_dir, 0, sizeof(req_init_dir));
+                k68_memset(req_init_file, 0, sizeof(req_init_file));
+                k68_strcpy(req_pattern, "#?");
+                if (!d2) { res = 0; break; }
+                if (d1 == 54) {
+                    struct {
+                        int32_t  is_save;
+                        uint32_t out_cap;
+                        uint32_t out_va;
+                        uint32_t reserved;
+                        char     title[64];
+                        char     init_dir[160];
+                        char     init_file[96];
+                    } r54;
+                    if (u_copy_from(p, &r54, d2, sizeof(r54)) != 0 || !r54.out_va || r54.out_cap == 0) {
+                        res = 0; break;
+                    }
+                    req_mode = r54.is_save ? 1 : 0;
+                    req_out_cap = r54.out_cap;
+                    req_out_va = r54.out_va;
+                    k68_memcpy(req_title, r54.title, sizeof(req_title));
+                    k68_memcpy(req_init_dir, r54.init_dir, sizeof(req_init_dir));
+                    k68_memcpy(req_init_file, r54.init_file, sizeof(req_init_file));
+                } else {
+                    struct {
+                        int32_t  mode;
+                        uint32_t flags;
+                        uint32_t out_cap;
+                        uint32_t out_va;
+                        char     title[64];
+                        char     init_dir[160];
+                        char     init_file[96];
+                        char     pattern[64];
+                    } r55;
+                    if (u_copy_from(p, &r55, d2, sizeof(r55)) != 0 || !r55.out_va || r55.out_cap == 0) {
+                        res = 0; break;
+                    }
+                    req_mode = r55.mode;
+                    req_flags = r55.flags;
+                    req_out_cap = r55.out_cap;
+                    req_out_va = r55.out_va;
+                    k68_memcpy(req_title, r55.title, sizeof(req_title));
+                    k68_memcpy(req_init_dir, r55.init_dir, sizeof(req_init_dir));
+                    k68_memcpy(req_init_file, r55.init_file, sizeof(req_init_file));
+                    if (r55.pattern[0]) k68_memcpy(req_pattern, r55.pattern, sizeof(req_pattern));
+                }
+                req_title[sizeof(req_title) - 1] = '\0';
+                req_init_dir[sizeof(req_init_dir) - 1] = '\0';
+                req_init_file[sizeof(req_init_file) - 1] = '\0';
+                req_pattern[sizeof(req_pattern) - 1] = '\0';
+                char adir[192];
+                adir[0] = '\0';
+                if (req_init_dir[0] == '/') {
+                    const char *q = req_init_dir + 1;
+                    while (*q == '/') q++;
+                    const char *sl = k68_strchr(q, '/');
+                    char seg[32];
+                    size_t slen = sl ? (size_t)(sl - q) : k68_strlen(q);
+                    if (slen >= sizeof(seg)) slen = sizeof(seg) - 1;
+                    k68_memcpy(seg, q, slen);
+                    seg[slen] = '\0';
+                    const char *rest = sl ? sl + 1 : "";
+                    while (*rest == '/') rest++;
+                    int matched = 0;
+                    for (int mi = 0; mi < 16; mi++) {
+                        char dev[20], mnt[40];
+                        const char *fsn = NULL;
+                        if (vfs_get_mount_info(mi, dev, mnt, &fsn) != 0) break;
+                        const char *mbase = (mnt[0] == '/') ? (mnt + 1) : mnt;
+                        if (dev[0] && (k68_stricmp(seg, dev) == 0 || (mbase[0] && k68_stricmp(seg, mbase) == 0))) {
+                            if (*rest) k68_snprintf(adir, sizeof(adir), "%s:%s", dev, rest);
+                            else k68_snprintf(adir, sizeof(adir), "%s:", dev);
+                            matched = 1;
+                            break;
+                        }
+                    }
+                    if (!matched) {
+                        if (k68_stricmp(seg, "sys") == 0) {
+                            if (*rest) k68_snprintf(adir, sizeof(adir), "SYS:%s", rest);
+                            else k68_strcpy(adir, "SYS:");
+                        } else if (k68_stricmp(seg, "ram") == 0 || k68_stricmp(seg, "tmp") == 0) {
+                            if (*rest) k68_snprintf(adir, sizeof(adir), "RAM:%s", rest);
+                            else k68_strcpy(adir, "RAM:");
+                        } else if (k68_stricmp(seg, "work") == 0) {
+                            if (*rest) k68_snprintf(adir, sizeof(adir), "WORK:%s", rest);
+                            else k68_strcpy(adir, "WORK:");
+                        } else if (*q) {
+                            k68_snprintf(adir, sizeof(adir), "SYS:%s", q);
+                        } else {
+                            k68_strcpy(adir, "SYS:");
+                        }
+                    }
+                } else if (req_init_dir[0]) {
+                    k68_strncpy(adir, req_init_dir, sizeof(adir) - 1);
+                } else {
+                    k68_strcpy(adir, "SYS:");
+                }
+                const char *def_title = (req_mode == 2) ? "Select Folder" : (req_mode == 1 ? "Save File" : "Open File");
+                struct TagItem tags[] = {
+                    { ASLFR_TitleText,      (ULONG)(uintptr_t)(req_title[0] ? req_title : def_title) },
+                    { ASLFR_InitialDrawer,  (ULONG)(uintptr_t)adir },
+                    { ASLFR_InitialFile,    (ULONG)(uintptr_t)req_init_file },
+                    { ASLFR_InitialPattern, (ULONG)(uintptr_t)req_pattern },
+                    { ASLFR_DoSaveMode,     (req_mode == 1) ? 1U : 0U },
+                    { ASLFR_DrawersOnly,    (req_mode == 2) ? 1U : 0U },
+                    { TAG_DONE, 0 }
+                };
+                struct FileRequester *fr = (struct FileRequester *)AllocAslRequest(ASL_FileRequest, tags);
+                if (!fr) { res = 0; break; }
+                BOOL ok = AslRequest(fr, NULL);
+                char out[320];
+                out[0] = '\0';
+                if (ok) {
+                    const char *dr = (fr->fr_Drawer && fr->fr_Drawer[0]) ? fr->fr_Drawer : "SYS:";
+                    const char *fl = (req_mode == 2) ? "" : (fr->fr_File ? fr->fr_File : "");
+                    if (req_mode == 2 || fl[0]) {
+                        if (req_flags & 0x0001U) {
+                            /* Caller requested raw Amiga path */
+                            size_t dl = k68_strlen(dr);
+                            if (fl[0]) {
+                                if (dl > 0 && dr[dl - 1] != ':' && dr[dl - 1] != '/')
+                                    k68_snprintf(out, sizeof(out), "%s/%s", dr, fl);
+                                else
+                                    k68_snprintf(out, sizeof(out), "%s%s", dr, fl);
+                            } else {
+                                k68_strncpy(out, dr, sizeof(out) - 1);
+                            }
+                        } else {
+                            /* Convert Amiga path to POSIX path */
+                            char pdir[200];
+                            pdir[0] = '\0';
+                            const char *col = NULL;
+                            for (const char *q = dr; *q; q++) { if (*q == ':') { col = q; break; } }
+                            if (col && col > dr && (size_t)(col - dr) < 16) {
+                                char vol[16];
+                                size_t vl = (size_t)(col - dr);
+                                for (size_t i = 0; i < vl; i++) {
+                                    char c = dr[i];
+                                    if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+                                    vol[i] = c;
+                                }
+                                vol[vl] = '\0';
+                                const char *rest = col + 1;
+                                while (*rest == '/') rest++;
+                                if (*rest) k68_snprintf(pdir, sizeof(pdir), "/%s/%s", vol, rest);
+                                else k68_snprintf(pdir, sizeof(pdir), "/%s", vol);
+                            } else {
+                                k68_strncpy(pdir, dr, sizeof(pdir) - 1);
+                            }
+                            if (fl[0]) {
+                                size_t dl = k68_strlen(pdir);
+                                if (dl > 0 && pdir[dl - 1] != '/')
+                                    k68_snprintf(out, sizeof(out), "%s/%s", pdir, fl);
+                                else
+                                    k68_snprintf(out, sizeof(out), "%s%s", pdir, fl);
+                            } else {
+                                k68_strncpy(out, pdir, sizeof(out) - 1);
+                            }
+                        }
+                    }
+                }
+                FreeAslRequest(fr);
+                intuition_redraw_all();
+                gfx_present();
+                if (ok && out[0]) {
+                    size_t ol = k68_strlen(out) + 1U;
+                    if (ol > req_out_cap) ol = req_out_cap;
+                    out[ol - 1U] = '\0';
+                    res = (u_copy_to(p, req_out_va, out, ol) == 0) ? 1 : 0;
+                } else {
+                    res = 0;
                 }
             } else if (d1 == GD_IPC_MOUNT) {
                 gdrive_ipc_mount_t req;

@@ -371,6 +371,8 @@ APTR AllocAslRequest(ULONG reqType, const struct TagItem *tags) {
         wb_strncpy(w->u.fr.fr_FileBuf, f, sizeof(w->u.fr.fr_FileBuf) - 1);
         wb_strncpy(w->u.fr.fr_PatternBuf, p, sizeof(w->u.fr.fr_PatternBuf) - 1);
         w->u.fr.fr_SaveMode = (BOOL)GetTagData(ASLFR_DoSaveMode, 0, tags);
+        w->u.fr.fr_DrawersOnly = (BOOL)GetTagData(ASLFR_DrawersOnly, 0, tags);
+        w->u.fr.fr_ShowAll = (BOOL)GetTagData(ASLFR_InitialShowAll, 0, tags);
     } else if (reqType == ASL_FontRequest) {
         const char *t = (const char *)GetTagData(ASLFO_TitleText, (ULONG)(uintptr_t)"Select Font", tags);
         const char *n = (const char *)GetTagData(ASLFO_InitialName, (ULONG)(uintptr_t)"DejaVuSans.ttf", tags);
@@ -397,35 +399,327 @@ void FreeAslRequest(APTR req) {
     wb_free((UBYTE *)req - offsetof(asl_wrap_t, u));
 }
 
-/* Shared File Requester State */
+/* ==================== Unified File Open / Save / Folder Browser ==================== */
+#define FR_MAX_ENTRIES 256
+#define FR_MAX_PLACES  20
+
 typedef struct fr_modal {
     struct FileRequester *fr;
     BOOL done, ok;
-    char entries[64][64];
-    const char *ptrs[65];
-    BOOL is_dir[64];
+    BOOL drawers_only;
+    BOOL show_all;
+    char raw_names[FR_MAX_ENTRIES][128];
+    char entries[FR_MAX_ENTRIES][128];
+    const char *ptrs[FR_MAX_ENTRIES + 1];
+    BOOL is_dir[FR_MAX_ENTRIES];
+    uint64_t sizes[FR_MAX_ENTRIES];
     int count;
-    struct Gadget *g_list, *g_drawer, *g_file;
+    int dir_count;
+    int file_count;
+    int sel_idx;
+    char place_labels[FR_MAX_PLACES][32];
+    char place_paths[FR_MAX_PLACES][128];
+    const char *place_ptrs[FR_MAX_PLACES + 1];
+    int place_count;
+    ULONG last_click_sec, last_click_mic;
+    int last_click_idx;
+    int win_w, win_h;
+    struct Gadget *g_places, *g_list, *g_drawer, *g_file, *g_filter, *g_ok, *g_all;
 } fr_modal_t;
+
+/* Convert a POSIX path like /sys/Apps into Amiga path SYS:Apps (using mounted volumes). */
+static void fr_normalize_path(const char *in, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!in || !in[0]) { wb_strncpy(out, "SYS:", cap - 1); return; }
+    if (in[0] == '/') {
+        const char *p = in + 1;
+        while (*p == '/') p++;
+        if (!*p) { wb_strncpy(out, "SYS:", cap - 1); return; }
+        const char *sl = wb_strchr(p, '/');
+        char seg[32];
+        size_t slen = sl ? (size_t)(sl - p) : wb_strlen(p);
+        if (slen >= sizeof(seg)) slen = sizeof(seg) - 1;
+        wb_memcpy(seg, p, slen);
+        seg[slen] = '\0';
+        const char *rest = sl ? sl + 1 : "";
+        while (*rest == '/') rest++;
+#ifdef PFS3_FREESTANDING
+        extern int vfs_get_mount_info(int idx, char *dev_out, char *mnt_out, const char **fsname_out);
+        for (int i = 0; i < 16; i++) {
+            char dev[20], mnt[40];
+            const char *fsn = NULL;
+            if (vfs_get_mount_info(i, dev, mnt, &fsn) != 0) break;
+            if (!dev[0]) continue;
+            const char *mbase = (mnt[0] == '/') ? (mnt + 1) : mnt;
+            if (wb_stricmp(seg, dev) == 0 || (mbase[0] && wb_stricmp(seg, mbase) == 0)) {
+                if (*rest) wb_snprintf(out, cap, "%s:%s", dev, rest);
+                else wb_snprintf(out, cap, "%s:", dev);
+                goto strip_trail;
+            }
+        }
+#endif
+        if (wb_stricmp(seg, "sys") == 0) {
+            if (*rest) wb_snprintf(out, cap, "SYS:%s", rest);
+            else wb_strncpy(out, "SYS:", cap - 1);
+        } else if (wb_stricmp(seg, "ram") == 0 || wb_stricmp(seg, "tmp") == 0) {
+            if (*rest) wb_snprintf(out, cap, "RAM:%s", rest);
+            else wb_strncpy(out, "RAM:", cap - 1);
+        } else if (wb_stricmp(seg, "work") == 0) {
+            if (*rest) wb_snprintf(out, cap, "WORK:%s", rest);
+            else wb_strncpy(out, "WORK:", cap - 1);
+        } else {
+            wb_snprintf(out, cap, "SYS:%s", p);
+        }
+    } else {
+        wb_strncpy(out, in, cap - 1);
+    }
+strip_trail:
+    {
+        size_t l = wb_strlen(out);
+        while (l > 0 && out[l - 1] == '/') {
+            if (l >= 2 && out[l - 2] == ':') break;
+            out[--l] = '\0';
+        }
+        /* Ensure bare volume name has trailing colon */
+        if (l > 0 && !wb_strchr(out, ':') && !wb_strchr(out, '/')) {
+            wb_snprintf(out, cap, "SYS:%s", in);
+        }
+    }
+}
+
+static void fr_join_path(const char *dir, const char *name, char *out, size_t cap) {
+    size_t dl = dir ? wb_strlen(dir) : 0;
+    if (!dir || dl == 0) {
+        wb_strncpy(out, name ? name : "", cap - 1);
+        out[cap - 1] = '\0';
+        return;
+    }
+    if (dir[dl - 1] == ':' || dir[dl - 1] == '/')
+        wb_snprintf(out, cap, "%s%s", dir, name ? name : "");
+    else
+        wb_snprintf(out, cap, "%s/%s", dir, name ? name : "");
+}
+
+/* Case-insensitive wildcard matcher supporting POSIX (*, ?) and Amiga (#?, ?) */
+static BOOL fr_wild_one(const char *pat, const char *str) {
+    while (*pat && *str) {
+        if (pat[0] == '#' && pat[1] == '?') {
+            pat += 2;
+            if (!*pat) return TRUE;
+            while (*str) {
+                if (fr_wild_one(pat, str)) return TRUE;
+                str++;
+            }
+            return fr_wild_one(pat, str);
+        }
+        if (*pat == '*') {
+            pat++;
+            if (!*pat) return TRUE;
+            while (*str) {
+                if (fr_wild_one(pat, str)) return TRUE;
+                str++;
+            }
+            return fr_wild_one(pat, str);
+        }
+        if (*pat == '?') {
+            pat++; str++;
+            continue;
+        }
+        char pc = *pat, sc = *str;
+        if (pc >= 'A' && pc <= 'Z') pc = (char)(pc + 32);
+        if (sc >= 'A' && sc <= 'Z') sc = (char)(sc + 32);
+        if (pc != sc) return FALSE;
+        pat++; str++;
+    }
+    while (*pat == '*' || (pat[0] == '#' && pat[1] == '?')) {
+        if (*pat == '*') pat++;
+        else pat += 2;
+    }
+    return (*pat == '\0' && *str == '\0');
+}
+
+/* Supports multi-pattern separated by ';' or '|' and '#?.(a|b|c)' or '#?' / '*' */
+static BOOL fr_match_pattern(const char *pattern, const char *name) {
+    if (!pattern || !pattern[0] || wb_strcmp(pattern, "#?") == 0 || wb_strcmp(pattern, "*") == 0 ||
+        wb_strcmp(pattern, "*.*") == 0) return TRUE;
+    char buf[64];
+    wb_strncpy(buf, pattern, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    /* Fast handle for #?.(ext1|ext2) or *.(ext1|ext2) */
+    char *lp = wb_strchr(buf, '(');
+    char *rp = lp ? wb_strchr(lp + 1, ')') : NULL;
+    if (lp && rp) {
+        char prefix[32];
+        size_t pl = (size_t)(lp - buf);
+        if (pl >= sizeof(prefix)) pl = sizeof(prefix) - 1;
+        wb_memcpy(prefix, buf, pl);
+        prefix[pl] = '\0';
+        *rp = '\0';
+        const char *q = lp + 1;
+        while (*q) {
+            char sub[64];
+            char one[32];
+            int k = 0;
+            while (*q && *q != '|' && *q != ';' && k < 30) one[k++] = *q++;
+            one[k] = '\0';
+            if (*q == '|' || *q == ';') q++;
+            if (one[0]) {
+                wb_snprintf(sub, sizeof(sub), "%s%s%s", prefix, one, rp + 1);
+                if (fr_wild_one(sub, name)) return TRUE;
+            }
+        }
+        return FALSE;
+    }
+    /* Split on ';' or '|' or ',' */
+    const char *p = buf;
+    while (*p) {
+        while (*p == ' ' || *p == ';' || *p == '|' || *p == ',') p++;
+        if (!*p) break;
+        char tok[64];
+        int k = 0;
+        while (*p && *p != ';' && *p != '|' && *p != ',' && k < 62) tok[k++] = *p++;
+        while (k > 0 && tok[k - 1] == ' ') k--;
+        tok[k] = '\0';
+        if (tok[0] && fr_wild_one(tok, name)) return TRUE;
+    }
+    return FALSE;
+}
+
+static void fr_format_size(uint64_t sz, char *out, size_t cap) {
+    if (sz >= 1048576ULL) {
+        unsigned long mb10 = (unsigned long)((sz * 10ULL) / 1048576ULL);
+        wb_snprintf(out, cap, "%lu.%lu MB", mb10 / 10UL, mb10 % 10UL);
+    } else if (sz >= 1024ULL) {
+        unsigned long kb = (unsigned long)((sz + 512ULL) / 1024ULL);
+        wb_snprintf(out, cap, "%lu KB", kb);
+    } else {
+        wb_snprintf(out, cap, "%lu B", (unsigned long)sz);
+    }
+}
+
+static void fr_populate_places(fr_modal_t *fm) {
+    fm->place_count = 0;
+#ifdef PFS3_FREESTANDING
+    extern int vfs_get_mount_info(int idx, char *dev_out, char *mnt_out, const char **fsname_out);
+    for (int i = 0; i < 12 && fm->place_count < FR_MAX_PLACES - 6; i++) {
+        char dev[20], mnt[40];
+        const char *fsn = NULL;
+        if (vfs_get_mount_info(i, dev, mnt, &fsn) != 0) break;
+        if (!dev[0]) continue;
+        /* Avoid duplicates */
+        char vpath[32];
+        wb_snprintf(vpath, sizeof(vpath), "%s:", dev);
+        BOOL dup = FALSE;
+        for (int j = 0; j < fm->place_count; j++) {
+            if (wb_stricmp(fm->place_paths[j], vpath) == 0) { dup = TRUE; break; }
+        }
+        if (dup) continue;
+        wb_snprintf(fm->place_labels[fm->place_count], 32, "[VOL] %s:", dev);
+        wb_strncpy(fm->place_paths[fm->place_count], vpath, 127);
+        fm->place_ptrs[fm->place_count] = fm->place_labels[fm->place_count];
+        fm->place_count++;
+    }
+    static const struct { const char *lbl; const char *path; } quick[] = {
+        { "  Apps",      "SYS:Apps"      },
+        { "  Documents", "SYS:Documents" },
+        { "  Samples",   "SYS:Samples"   },
+        { "  Examples",  "SYS:Examples"  },
+        { "  Prefs",     "SYS:Prefs"     },
+        { "  Temp (T:)", "RAM:T"         },
+    };
+    for (int i = 0; i < 6 && fm->place_count < FR_MAX_PLACES; i++) {
+        fs_stat_t st;
+        if (i == 0 || i == 2 || vfs_stat(quick[i].path, &st) == 0) {
+            wb_strncpy(fm->place_labels[fm->place_count], quick[i].lbl, 31);
+            wb_strncpy(fm->place_paths[fm->place_count], quick[i].path, 127);
+            fm->place_ptrs[fm->place_count] = fm->place_labels[fm->place_count];
+            fm->place_count++;
+        }
+    }
+#else
+    wb_strncpy(fm->place_labels[0], "[VOL] SYS:", 31);
+    wb_strncpy(fm->place_paths[0], "SYS:", 127);
+    fm->place_ptrs[0] = fm->place_labels[0];
+    fm->place_count = 1;
+#endif
+    fm->place_ptrs[fm->place_count] = NULL;
+    if (fm->g_places) {
+        gt_gadget_ext_t *pex = gt_ensure_ext(fm->g_places);
+        if (pex) {
+            pex->gt_ListData = fm->place_ptrs;
+            pex->gt_ListCount = fm->place_count;
+            pex->gt_ListTop = 0;
+            pex->gt_Value = -1;
+        }
+    }
+}
+
+static void fr_sync_string_gad(struct Gadget *g, const char *txt) {
+    if (!g || !g->SpecialInfo) return;
+    struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
+    size_t maxc = (si->MaxChars > 1) ? (size_t)(si->MaxChars - 1) : 0;
+    wb_strncpy(si->Buffer, txt ? txt : "", maxc);
+    si->Buffer[maxc] = '\0';
+    si->BufferPos = si->NumChars = (WORD)wb_strlen(si->Buffer);
+    si->DispPos = 0;
+}
 
 static void fr_populate(fr_modal_t *fm) {
     fm->count = 0;
+    fm->dir_count = 0;
+    fm->file_count = 0;
+    fm->sel_idx = 0;
+    fm->last_click_idx = -1;
 #ifdef PFS3_FREESTANDING
-    fs_dirent_t ents[64];
-    int n = vfs_readdir(fm->fr->fr_Drawer, ents, 64);
-    for (int i = 0; i < n && fm->count < 64; i++) {
-        if (wb_strcmp(ents[i].name, ".") == 0 || wb_strcmp(ents[i].name, "..") == 0) continue;
-        size_t nl = wb_strlen(ents[i].name);
-        if (nl > 5 && wb_stricmp(ents[i].name + nl - 5, ".info") == 0) continue;
-        if (ents[i].is_dir) {
-            wb_snprintf(fm->entries[fm->count], 64, "[%s]", ents[i].name);
-            fm->is_dir[fm->count] = TRUE;
-        } else {
-            wb_strncpy(fm->entries[fm->count], ents[i].name, 63);
-            fm->is_dir[fm->count] = FALSE;
+    fs_dirent_t *ents = (fs_dirent_t *)wb_zalloc(sizeof(fs_dirent_t) * FR_MAX_ENTRIES);
+    if (ents) {
+        int n = vfs_readdir(fm->fr->fr_DrawerBuf, ents, FR_MAX_ENTRIES);
+        for (int i = 0; i < n && fm->count < FR_MAX_ENTRIES; i++) {
+            if (wb_strcmp(ents[i].name, ".") == 0 || wb_strcmp(ents[i].name, "..") == 0) continue;
+            size_t nl = wb_strlen(ents[i].name);
+            if (!fm->show_all && nl > 5 && wb_stricmp(ents[i].name + nl - 5, ".info") == 0) continue;
+            if (!ents[i].is_dir) {
+                if (fm->drawers_only) continue;
+                if (!fm->show_all && !fr_match_pattern(fm->fr->fr_PatternBuf, ents[i].name)) continue;
+            }
+            wb_strncpy(fm->raw_names[fm->count], ents[i].name, 127);
+            fm->raw_names[fm->count][127] = '\0';
+            fm->is_dir[fm->count] = ents[i].is_dir ? TRUE : FALSE;
+            fm->sizes[fm->count] = ents[i].size;
+            if (ents[i].is_dir) fm->dir_count++;
+            else fm->file_count++;
+            fm->count++;
         }
-        fm->ptrs[fm->count] = fm->entries[fm->count];
-        fm->count++;
+        wb_free(ents);
+    }
+    /* Sort: directories first, then files, case-insensitive alphabetical */
+    for (int i = 0; i < fm->count - 1; i++) {
+        for (int j = i + 1; j < fm->count; j++) {
+            BOOL swap = FALSE;
+            if (fm->is_dir[i] != fm->is_dir[j]) {
+                swap = (!fm->is_dir[i] && fm->is_dir[j]);
+            } else if (wb_stricmp(fm->raw_names[i], fm->raw_names[j]) > 0) {
+                swap = TRUE;
+            }
+            if (swap) {
+                char tn[128]; wb_memcpy(tn, fm->raw_names[i], 128);
+                wb_memcpy(fm->raw_names[i], fm->raw_names[j], 128);
+                wb_memcpy(fm->raw_names[j], tn, 128);
+                BOOL td = fm->is_dir[i]; fm->is_dir[i] = fm->is_dir[j]; fm->is_dir[j] = td;
+                uint64_t ts = fm->sizes[i]; fm->sizes[i] = fm->sizes[j]; fm->sizes[j] = ts;
+            }
+        }
+    }
+    for (int i = 0; i < fm->count; i++) {
+        if (fm->is_dir[i]) {
+            wb_snprintf(fm->entries[i], 127, "[DIR]  %s", fm->raw_names[i]);
+        } else {
+            char sz[24];
+            fr_format_size(fm->sizes[i], sz, sizeof(sz));
+            wb_snprintf(fm->entries[i], 127, "%-30.30s %9s", fm->raw_names[i], sz);
+        }
+        fm->ptrs[i] = fm->entries[i];
     }
 #endif
     fm->ptrs[fm->count] = NULL;
@@ -435,65 +729,357 @@ static void fr_populate(fr_modal_t *fm) {
             lex->gt_ListData = fm->ptrs;
             lex->gt_ListCount = fm->count;
             lex->gt_ListTop = 0;
-            lex->gt_Value = 0;
+            lex->gt_Value = (fm->count > 0) ? 0 : -1;
         }
     }
+    /* Highlight matching place in sidebar */
+    if (fm->g_places) {
+        gt_gadget_ext_t *pex = gt_find_ext(fm->g_places);
+        if (pex) {
+            pex->gt_Value = -1;
+            for (int i = 0; i < fm->place_count; i++) {
+                if (wb_stricmp(fm->place_paths[i], fm->fr->fr_DrawerBuf) == 0) {
+                    pex->gt_Value = i;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+static void fr_set_drawer(fr_modal_t *fm, struct Window *w, const char *new_dir) {
+    char norm[192];
+    fr_normalize_path(new_dir, norm, sizeof(norm));
+    wb_strncpy(fm->fr->fr_DrawerBuf, norm, sizeof(fm->fr->fr_DrawerBuf) - 1);
+    fm->fr->fr_DrawerBuf[sizeof(fm->fr->fr_DrawerBuf) - 1] = '\0';
+    fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
+    fr_sync_string_gad(fm->g_drawer, fm->fr->fr_DrawerBuf);
+    fr_populate(fm);
+    intuition_redraw_window(w);
+}
+
+static void fr_parent(fr_modal_t *fm, struct Window *w) {
+    char d[192];
+    wb_strncpy(d, fm->fr->fr_DrawerBuf, sizeof(d) - 1);
+    d[sizeof(d) - 1] = '\0';
+    size_t l = wb_strlen(d);
+    while (l > 0 && d[l - 1] == '/') {
+        if (l >= 2 && d[l - 2] == ':') break;
+        d[--l] = '\0';
+    }
+    char *sl = NULL;
+    for (char *p = d; *p; p++) if (*p == '/') sl = p;
+    if (sl) *sl = '\0';
+    else {
+        char *cl = wb_strchr(d, ':');
+        if (cl) cl[1] = '\0';
+    }
+    fr_set_drawer(fm, w, d);
+}
+
+/* Tiny modal for New Folder name */
+typedef struct fr_mkdir_st {
+    BOOL done, ok;
+    char name[64];
+    struct Gadget *g_str;
+} fr_mkdir_st_t;
+
+static void fr_mkdir_event(struct Window *w, struct IntuiMessage *m) {
+    fr_mkdir_st_t *st = (fr_mkdir_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { st->done = TRUE; st->ok = FALSE; return; }
+    if (m->Class == IDCMP_VANILLAKEY && m->Code == 27) { st->done = TRUE; st->ok = FALSE; return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1 || g->GadgetID == 3) {
+            struct StringInfo *si = (struct StringInfo *)st->g_str->SpecialInfo;
+            wb_strncpy(st->name, si ? si->Buffer : "", sizeof(st->name) - 1);
+            st->name[sizeof(st->name) - 1] = '\0';
+            st->ok = (st->name[0] != '\0');
+            st->done = TRUE;
+        } else if (g->GadgetID == 2) {
+            st->ok = FALSE; st->done = TRUE;
+        }
+    }
+}
+
+static void fr_prompt_new_folder(fr_modal_t *fm, struct Window *parent) {
+    struct Screen *scr = intuition_get_wb_screen();
+    if (!scr) return;
+    fr_mkdir_st_t st; wb_memset(&st, 0, sizeof(st));
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngs = { 16, 36, 268, 22, NULL, NULL, 3, 0, NULL, NULL };
+    struct TagItem stags[] = { { GTST_String, (ULONG)(uintptr_t)"NewFolder" }, { GTST_MaxChars, 60 }, { TAG_DONE, 0 } };
+    st.g_str = g = CreateGadgetA(STRING_KIND, g, &ngs, stags);
+    struct NewGadget ngo = { 16, 70, 96, 22, (STRPTR)"Create", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngo, NULL);
+    struct NewGadget ngc = { 188, 70, 96, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
+    struct TagItem wt[] = {
+        { WA_Left, (ULONG)((scr->Width - 300) / 2) }, { WA_Top, (ULONG)((scr->Height - 108) / 2) },
+        { WA_Width, 300 }, { WA_Height, 108 }, { WA_Title, (ULONG)(uintptr_t)"Create New Folder" },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&st }, { TAG_DONE, 0 }
+    };
+    struct Window *mw = OpenWindowTagList(NULL, wt);
+    if (!mw) { FreeGadgets(glist); return; }
+    mw->OnEvent = fr_mkdir_event;
+    intuition_redraw_all();
+    while (!st.done) intuition_poll_input();
+    CloseWindow(mw);
+    FreeGadgets(glist);
+#ifdef PFS3_FREESTANDING
+    if (st.ok && st.name[0]) {
+        char full[256];
+        fr_join_path(fm->fr->fr_DrawerBuf, st.name, full, sizeof(full));
+        if (vfs_mkdir(full) == 0) {
+            fr_set_drawer(fm, parent, full);
+            return;
+        }
+    }
+#endif
+    intuition_redraw_all();
+}
+
+typedef struct fr_confirm_st {
+    BOOL done, ok;
+} fr_confirm_st_t;
+
+static void fr_confirm_event(struct Window *w, struct IntuiMessage *m) {
+    fr_confirm_st_t *st = (fr_confirm_st_t *)w->UserData;
+    if (!st) return;
+    if (m->Class == IDCMP_CLOSEWINDOW) { st->done = TRUE; st->ok = FALSE; return; }
+    if (m->Class == IDCMP_VANILLAKEY && m->Code == 27) { st->done = TRUE; st->ok = FALSE; return; }
+    if (m->Class == IDCMP_VANILLAKEY && (m->Code == '\r' || m->Code == '\n')) { st->done = TRUE; st->ok = TRUE; return; }
+    if (m->Class == IDCMP_GADGETUP) {
+        struct Gadget *g = (struct Gadget *)m->IAddress;
+        if (!g) return;
+        if (g->GadgetID == 1) { st->ok = TRUE; st->done = TRUE; }
+        else if (g->GadgetID == 2) { st->ok = FALSE; st->done = TRUE; }
+    }
+}
+
+static BOOL fr_confirm_overwrite(const char *fname) {
+    struct Screen *scr = intuition_get_wb_screen();
+    if (!scr) return TRUE;
+    fr_confirm_st_t st; wb_memset(&st, 0, sizeof(st));
+    char title[96];
+    wb_snprintf(title, sizeof(title), "Replace '%s'?", fname ? fname : "file");
+    struct Gadget *glist = NULL, *g = CreateContext(&glist);
+    struct NewGadget ngo = { 24, 48, 100, 22, (STRPTR)"Replace", NULL, 1, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &ngo, NULL);
+    struct NewGadget ngc = { 176, 48, 100, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
+    CreateGadgetA(BUTTON_KIND, g, &ngc, NULL);
+    struct TagItem wt[] = {
+        { WA_Left, (ULONG)((scr->Width - 300) / 2) }, { WA_Top, (ULONG)((scr->Height - 88) / 2) },
+        { WA_Width, 300 }, { WA_Height, 88 }, { WA_Title, (ULONG)(uintptr_t)title },
+        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_ACTIVATE },
+        { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&st }, { TAG_DONE, 0 }
+    };
+    struct Window *mw = OpenWindowTagList(NULL, wt);
+    if (!mw) { FreeGadgets(glist); return TRUE; }
+    mw->OnEvent = fr_confirm_event;
+    intuition_redraw_all();
+    while (!st.done) intuition_poll_input();
+    CloseWindow(mw);
+    FreeGadgets(glist);
+    intuition_redraw_all();
+    return st.ok;
+}
+
+static void fr_confirm_selection(fr_modal_t *fm, struct Window *w) {
+    struct StringInfo *ds = (struct StringInfo *)fm->g_drawer->SpecialInfo;
+    struct StringInfo *fs = (struct StringInfo *)fm->g_file->SpecialInfo;
+    char dnorm[192];
+    fr_normalize_path(ds ? ds->Buffer : fm->fr->fr_DrawerBuf, dnorm, sizeof(dnorm));
+    wb_strncpy(fm->fr->fr_DrawerBuf, dnorm, sizeof(fm->fr->fr_DrawerBuf) - 1);
+    fm->fr->fr_DrawerBuf[sizeof(fm->fr->fr_DrawerBuf) - 1] = '\0';
+    wb_strncpy(fm->fr->fr_FileBuf, fs ? fs->Buffer : "", sizeof(fm->fr->fr_FileBuf) - 1);
+    fm->fr->fr_FileBuf[sizeof(fm->fr->fr_FileBuf) - 1] = '\0';
+    fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
+    fm->fr->fr_File = fm->fr->fr_FileBuf;
+
+    if (fm->drawers_only) {
+        /* If user highlighted a folder in the file box, append it if valid */
+#ifdef PFS3_FREESTANDING
+        if (fm->fr->fr_FileBuf[0]) {
+            char cand[256];
+            fs_stat_t st;
+            fr_join_path(fm->fr->fr_DrawerBuf, fm->fr->fr_FileBuf, cand, sizeof(cand));
+            if (vfs_stat(cand, &st) == 0 && (st.mode & FS_MODE_IFMT) == FS_MODE_IFDIR) {
+                wb_strncpy(fm->fr->fr_DrawerBuf, cand, sizeof(fm->fr->fr_DrawerBuf) - 1);
+                fm->fr->fr_FileBuf[0] = '\0';
+            }
+        }
+#endif
+        fm->done = TRUE; fm->ok = TRUE;
+        return;
+    }
+
+    if (!fm->fr->fr_FileBuf[0]) {
+        /* If a folder is selected in the list, enter it */
+        if (fm->sel_idx >= 0 && fm->sel_idx < fm->count && fm->is_dir[fm->sel_idx]) {
+            char nd[192];
+            fr_join_path(fm->fr->fr_DrawerBuf, fm->raw_names[fm->sel_idx], nd, sizeof(nd));
+            fr_set_drawer(fm, w, nd);
+        }
+        return;
+    }
+
+#ifdef PFS3_FREESTANDING
+    /* If user typed or selected a directory name, enter it instead of returning it as a file */
+    {
+        char full[256];
+        fs_stat_t st;
+        if (wb_strchr(fm->fr->fr_FileBuf, ':') || fm->fr->fr_FileBuf[0] == '/') {
+            fr_normalize_path(fm->fr->fr_FileBuf, full, sizeof(full));
+            if (vfs_stat(full, &st) == 0 && (st.mode & FS_MODE_IFMT) == FS_MODE_IFDIR) {
+                fr_sync_string_gad(fm->g_file, "");
+                fr_set_drawer(fm, w, full);
+                return;
+            }
+        } else {
+            fr_join_path(fm->fr->fr_DrawerBuf, fm->fr->fr_FileBuf, full, sizeof(full));
+            if (vfs_stat(full, &st) == 0) {
+                if ((st.mode & FS_MODE_IFMT) == FS_MODE_IFDIR) {
+                    fr_sync_string_gad(fm->g_file, "");
+                    fr_set_drawer(fm, w, full);
+                    return;
+                }
+                if (fm->fr->fr_SaveMode) {
+                    if (!fr_confirm_overwrite(fm->fr->fr_FileBuf)) return;
+                }
+            }
+        }
+    }
+#endif
+    fm->done = TRUE; fm->ok = TRUE;
+}
+
+static void fr_draw(struct Window *w, struct RastPort *rp) {
+    fr_modal_t *fm = (fr_modal_t *)w->UserData;
+    if (!fm) return;
+    int W = fm->win_w, H = fm->win_h;
+    gfx_draw_text_argb(rp, 12, 65, "Places", -1, 0xFF000000U, 0, FALSE);
+    char statline[192];
+    wb_snprintf(statline, sizeof(statline), "%d folder%s, %d file%s  |  %s%s",
+                fm->dir_count, fm->dir_count == 1 ? "" : "s",
+                fm->file_count, fm->file_count == 1 ? "" : "s",
+                fm->show_all ? "Showing all files" : "Filter: ",
+                fm->show_all ? "" : (fm->fr->fr_PatternBuf[0] ? fm->fr->fr_PatternBuf : "#?"));
+    int sy = H - 88;
+    gfx_fill_rect_argb(rp, 134, sy - 11, W - 144, 15, 0xFFD6DAE2U);
+    gfx_draw_text_argb(rp, 138, sy, statline, -1, 0xFF222834U, 0, FALSE);
 }
 
 static void fr_event(struct Window *w, struct IntuiMessage *m) {
     fr_modal_t *fm = (fr_modal_t *)w->UserData;
     if (!fm) return;
     if (m->Class == IDCMP_CLOSEWINDOW) { fm->done = TRUE; fm->ok = FALSE; return; }
+    if (m->Class == IDCMP_VANILLAKEY) {
+        if (m->Code == 27) { fm->done = TRUE; fm->ok = FALSE; return; }
+        if (m->Code == '\r' || m->Code == '\n') { fr_confirm_selection(fm, w); return; }
+    }
+    if (m->Class == IDCMP_RAWKEY && fm->g_list) {
+        gt_gadget_ext_t *lex = gt_find_ext(fm->g_list);
+        if (lex && fm->count > 0) {
+            int row_h = 16;
+            int vis = (fm->g_list->Height - 4) / row_h;
+            if (vis < 1) vis = 1;
+            int nv = (int)lex->gt_Value;
+            if (m->Code == 0x4C) { /* Up */
+                if (nv > 0) nv--;
+            } else if (m->Code == 0x4D) { /* Down */
+                if (nv + 1 < fm->count) nv++;
+            } else if (m->Code == 0x3F || m->Code == 0x48) { /* PgUp */
+                nv -= vis; if (nv < 0) nv = 0;
+            } else if (m->Code == 0x1F || m->Code == 0x49) { /* PgDn */
+                nv += vis; if (nv >= fm->count) nv = fm->count - 1;
+            } else {
+                nv = -1;
+            }
+            if (nv >= 0 && nv < fm->count) {
+                lex->gt_Value = nv;
+                fm->sel_idx = nv;
+                if (nv < lex->gt_ListTop) lex->gt_ListTop = nv;
+                if (nv >= lex->gt_ListTop + vis) lex->gt_ListTop = nv - vis + 1;
+                if (!fm->is_dir[nv]) {
+                    wb_strncpy(fm->fr->fr_FileBuf, fm->raw_names[nv], sizeof(fm->fr->fr_FileBuf) - 1);
+                    fm->fr->fr_File = fm->fr->fr_FileBuf;
+                    fr_sync_string_gad(fm->g_file, fm->fr->fr_FileBuf);
+                }
+                intuition_redraw_window(w);
+                return;
+            }
+        }
+    }
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 1) { /* OK */
-            struct StringInfo *ds = (struct StringInfo *)fm->g_drawer->SpecialInfo;
-            struct StringInfo *fs = (struct StringInfo *)fm->g_file->SpecialInfo;
-            wb_strncpy(fm->fr->fr_DrawerBuf, ds->Buffer, sizeof(fm->fr->fr_DrawerBuf) - 1);
-            wb_strncpy(fm->fr->fr_FileBuf, fs->Buffer, sizeof(fm->fr->fr_FileBuf) - 1);
-            fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
-            fm->fr->fr_File = fm->fr->fr_FileBuf;
-            fm->done = TRUE; fm->ok = TRUE;
+        if (g->GadgetID == 1 || g->GadgetID == 6) { /* Open/Save/Select or Enter in File box */
+            fr_confirm_selection(fm, w);
         } else if (g->GadgetID == 2) { /* Cancel */
             fm->done = TRUE; fm->ok = FALSE;
-        } else if (g->GadgetID == 3) { /* Parent */
-            char *d = fm->fr->fr_DrawerBuf;
-            size_t l = wb_strlen(d);
-            while (l > 0 && d[l - 1] == '/') d[--l] = 0;
-            char *sl = NULL;
-            for (char *p = d; *p; p++) if (*p == '/') sl = p;
-            if (sl) *sl = 0;
-            else { char *cl = wb_strchr(d, ':'); if (cl) cl[1] = 0; }
-            fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
+        } else if (g->GadgetID == 3) { /* Parent / Up */
+            fr_parent(fm, w);
+        } else if (g->GadgetID == 7) { /* Home (SYS:) */
+            fr_set_drawer(fm, w, "SYS:");
+        } else if (g->GadgetID == 8) { /* New Folder */
+            fr_prompt_new_folder(fm, w);
+        } else if (g->GadgetID == 5) { /* Enter in Drawer box */
             struct StringInfo *ds = (struct StringInfo *)fm->g_drawer->SpecialInfo;
-            wb_strcpy(ds->Buffer, d); ds->BufferPos = ds->NumChars = (WORD)wb_strlen(d);
+            fr_set_drawer(fm, w, ds ? ds->Buffer : "SYS:");
+        } else if (g->GadgetID == 9) { /* Filter pattern box */
+            struct StringInfo *ps = (struct StringInfo *)fm->g_filter->SpecialInfo;
+            wb_strncpy(fm->fr->fr_PatternBuf, ps ? ps->Buffer : "#?", sizeof(fm->fr->fr_PatternBuf) - 1);
+            fm->fr->fr_Pattern = fm->fr->fr_PatternBuf;
+            fm->show_all = FALSE;
             fr_populate(fm);
             intuition_redraw_window(w);
-        } else if (g->GadgetID == 4) { /* List click */
+        } else if (g->GadgetID == 10) { /* Show All toggle */
+            fm->show_all = !fm->show_all;
+            fr_populate(fm);
+            intuition_redraw_window(w);
+        } else if (g->GadgetID == 11) { /* Sidebar Places click */
+            gt_gadget_ext_t *pex = gt_find_ext(g);
+            int idx = pex ? (int)pex->gt_Value : -1;
+            if (idx >= 0 && idx < fm->place_count) {
+                fr_set_drawer(fm, w, fm->place_paths[idx]);
+            }
+        } else if (g->GadgetID == 4) { /* Main browser list click */
             gt_gadget_ext_t *ex = gt_find_ext(g);
             int idx = ex ? (int)ex->gt_Value : -1;
             if (idx >= 0 && idx < fm->count) {
+                ULONG sec = 0, mic = 0;
+                CurrentTime(&sec, &mic);
+                BOOL is_dbl = (idx == fm->last_click_idx) &&
+                              DoubleClick(fm->last_click_sec, fm->last_click_mic, sec, mic);
+                fm->last_click_sec = sec;
+                fm->last_click_mic = mic;
+                fm->last_click_idx = idx;
+                fm->sel_idx = idx;
                 if (fm->is_dir[idx]) {
-                    char dn[64]; wb_strncpy(dn, fm->entries[idx] + 1, 62);
-                    size_t l = wb_strlen(dn); if (l && dn[l - 1] == ']') dn[l - 1] = 0;
-                    char nd[192];
-                    size_t dl = wb_strlen(fm->fr->fr_DrawerBuf);
-                    if (dl && (fm->fr->fr_DrawerBuf[dl - 1] == ':' || fm->fr->fr_DrawerBuf[dl - 1] == '/'))
-                        wb_snprintf(nd, sizeof(nd), "%s%s", fm->fr->fr_DrawerBuf, dn);
-                    else wb_snprintf(nd, sizeof(nd), "%s/%s", fm->fr->fr_DrawerBuf, dn);
-                    wb_strncpy(fm->fr->fr_DrawerBuf, nd, sizeof(fm->fr->fr_DrawerBuf) - 1);
-                    fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
-                    struct StringInfo *ds = (struct StringInfo *)fm->g_drawer->SpecialInfo;
-                    wb_strcpy(ds->Buffer, nd); ds->BufferPos = ds->NumChars = (WORD)wb_strlen(nd);
-                    fr_populate(fm);
+                    if (is_dbl || !fm->drawers_only) {
+                        char nd[192];
+                        fr_join_path(fm->fr->fr_DrawerBuf, fm->raw_names[idx], nd, sizeof(nd));
+                        fr_sync_string_gad(fm->g_file, "");
+                        fr_set_drawer(fm, w, nd);
+                    } else {
+                        wb_strncpy(fm->fr->fr_FileBuf, fm->raw_names[idx], sizeof(fm->fr->fr_FileBuf) - 1);
+                        fr_sync_string_gad(fm->g_file, fm->fr->fr_FileBuf);
+                        intuition_redraw_window(w);
+                    }
                 } else {
-                    wb_strncpy(fm->fr->fr_FileBuf, fm->entries[idx], sizeof(fm->fr->fr_FileBuf) - 1);
+                    wb_strncpy(fm->fr->fr_FileBuf, fm->raw_names[idx], sizeof(fm->fr->fr_FileBuf) - 1);
                     fm->fr->fr_File = fm->fr->fr_FileBuf;
-                    struct StringInfo *fs = (struct StringInfo *)fm->g_file->SpecialInfo;
-                    wb_strcpy(fs->Buffer, fm->fr->fr_FileBuf); fs->BufferPos = fs->NumChars = (WORD)wb_strlen(fs->Buffer);
+                    fr_sync_string_gad(fm->g_file, fm->fr->fr_FileBuf);
+                    if (is_dbl) {
+                        fr_confirm_selection(fm, w);
+                    } else {
+                        intuition_redraw_window(w);
+                    }
                 }
-                intuition_redraw_window(w);
             }
         }
     }
@@ -724,37 +1310,103 @@ BOOL AslRequest(APTR req, const struct TagItem *tags) {
     if (aw->type == ASL_ScreenModeRequest) return sm_run_modal(scr, &aw->u.sm);
 
     if (aw->type == ASL_FileRequest) {
-        fr_modal_t fm; wb_memset(&fm, 0, sizeof(fm)); fm.fr = &aw->u.fr;
+        fr_modal_t *fm = (fr_modal_t *)wb_zalloc(sizeof(fr_modal_t));
+        if (!fm) return FALSE;
+        fm->fr = &aw->u.fr;
+        fm->drawers_only = fm->fr->fr_DrawersOnly;
+        fm->show_all = fm->fr->fr_ShowAll;
+        fm->last_click_idx = -1;
+        /* Normalize initial drawer & ensure backing pointers valid */
+        char norm[192];
+        fr_normalize_path(fm->fr->fr_DrawerBuf, norm, sizeof(norm));
+        wb_strncpy(fm->fr->fr_DrawerBuf, norm, sizeof(fm->fr->fr_DrawerBuf) - 1);
+        fm->fr->fr_DrawerBuf[sizeof(fm->fr->fr_DrawerBuf) - 1] = '\0';
+        fm->fr->fr_Drawer = fm->fr->fr_DrawerBuf;
+        fm->fr->fr_File = fm->fr->fr_FileBuf;
+        if (!fm->fr->fr_PatternBuf[0]) wb_strcpy(fm->fr->fr_PatternBuf, "#?");
+        fm->fr->fr_Pattern = fm->fr->fr_PatternBuf;
+
+        int W = (scr->Width >= 636) ? 620 : (scr->Width - 16);
+        int H = (scr->Height >= 428) ? 400 : (scr->Height - 28);
+        if (W < 420) W = 420;
+        if (H < 300) H = 300;
+        fm->win_w = W;
+        fm->win_h = H;
+
+        int side_w = 118;
+        int list_x = 10 + side_w + 6;
+        int list_w = W - list_x - 10;
+        int list_y = 54;
+        int list_h = H - 158;
+        if (list_h < 120) list_h = 120;
+
         struct Gadget *glist = NULL, *g = CreateContext(&glist);
-        struct NewGadget ng = { 12, 26, 356, 150, NULL, NULL, 4, 0, NULL, NULL };
+
+        /* Top navigation bar: [Up] [Home] [NewDir] [Drawer_______] */
+        struct NewGadget ngup = { 10, 26, 40, 22, (STRPTR)"Up", NULL, 3, 0, NULL, NULL };
+        g = CreateGadgetA(BUTTON_KIND, g, &ngup, NULL);
+        struct NewGadget nghm = { 52, 26, 46, 22, (STRPTR)"Home", NULL, 7, 0, NULL, NULL };
+        g = CreateGadgetA(BUTTON_KIND, g, &nghm, NULL);
+        struct NewGadget ngnd = { 100, 26, 56, 22, (STRPTR)"NewDir", NULL, 8, 0, NULL, NULL };
+        g = CreateGadgetA(BUTTON_KIND, g, &ngnd, NULL);
+        struct NewGadget ngd = { 160, 26, W - 170, 22, NULL, NULL, 5, 0, NULL, NULL };
+        struct TagItem dtags[] = { { GTST_String, (ULONG)(uintptr_t)fm->fr->fr_DrawerBuf }, { GTST_MaxChars, 190 }, { TAG_DONE, 0 } };
+        g = fm->g_drawer = CreateGadgetA(STRING_KIND, g, &ngd, dtags);
+
+        /* Left Places sidebar */
+        struct NewGadget ngp = { 10, list_y + 14, side_w, list_h - 14, NULL, NULL, 11, 0, NULL, NULL };
+        struct TagItem ptags[] = { { GTLV_Labels, 0 }, { TAG_DONE, 0 } };
+        g = fm->g_places = CreateGadgetA(LISTVIEW_KIND, g, &ngp, ptags);
+
+        /* Main File & Folder Browser list */
+        struct NewGadget ngl = { list_x, list_y, list_w, list_h, NULL, NULL, 4, 0, NULL, NULL };
         struct TagItem ltags[] = { { GTLV_Labels, 0 }, { TAG_DONE, 0 } };
-        g = fm.g_list = CreateGadgetA(LISTVIEW_KIND, g, &ng, ltags);
-        struct NewGadget ngd = { 76, 184, 292, 22, (STRPTR)"Drawer", NULL, 5, 0, NULL, NULL };
-        struct TagItem dtags[] = { { GTST_String, (ULONG)(uintptr_t)fm.fr->fr_Drawer }, { GTST_MaxChars, 190 }, { TAG_DONE, 0 } };
-        g = fm.g_drawer = CreateGadgetA(STRING_KIND, g, &ngd, dtags);
-        struct NewGadget ngf = { 76, 212, 292, 22, (STRPTR)"File", NULL, 6, 0, NULL, NULL };
-        struct TagItem ftags[] = { { GTST_String, (ULONG)(uintptr_t)fm.fr->fr_File }, { GTST_MaxChars, 100 }, { TAG_DONE, 0 } };
-        g = fm.g_file = CreateGadgetA(STRING_KIND, g, &ngf, ftags);
-        struct NewGadget ngok = { 12, 246, 84, 22, (STRPTR)"OK", NULL, 1, 0, NULL, NULL };
-        g = CreateGadgetA(BUTTON_KIND, g, &ngok, NULL);
-        struct NewGadget ngpr = { 148, 246, 84, 22, (STRPTR)"Parent", NULL, 3, 0, NULL, NULL };
-        g = CreateGadgetA(BUTTON_KIND, g, &ngpr, NULL);
-        struct NewGadget ngcn = { 284, 246, 84, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
+        g = fm->g_list = CreateGadgetA(LISTVIEW_KIND, g, &ngl, ltags);
+
+        /* Bottom fields: File, Filter, [All], [Open/Save/Select Folder], [Cancel] */
+        int row_file_y = H - 78;
+        int row_filt_y = H - 52;
+        int row_btn_y  = H - 28;
+        struct NewGadget ngf = { 62, row_file_y, W - 72, 21, (STRPTR)"File", NULL, 6, 0, NULL, NULL };
+        struct TagItem ftags[] = { { GTST_String, (ULONG)(uintptr_t)fm->fr->fr_FileBuf }, { GTST_MaxChars, 106 }, { TAG_DONE, 0 } };
+        g = fm->g_file = CreateGadgetA(STRING_KIND, g, &ngf, ftags);
+
+        struct NewGadget ngflt = { 62, row_filt_y, W - 134, 20, (STRPTR)"Filter", NULL, 9, 0, NULL, NULL };
+        struct TagItem flttags[] = { { GTST_String, (ULONG)(uintptr_t)fm->fr->fr_PatternBuf }, { GTST_MaxChars, 62 }, { TAG_DONE, 0 } };
+        g = fm->g_filter = CreateGadgetA(STRING_KIND, g, &ngflt, flttags);
+
+        struct NewGadget ngall = { W - 66, row_filt_y, 56, 20, (STRPTR)"All", NULL, 10, 0, NULL, NULL };
+        g = fm->g_all = CreateGadgetA(BUTTON_KIND, g, &ngall, NULL);
+
+        const char *ok_lbl = fm->drawers_only ? "Select Folder" : (fm->fr->fr_SaveMode ? "Save" : "Open");
+        int ok_w = fm->drawers_only ? 116 : 96;
+        struct NewGadget ngok = { W - ok_w - 110, row_btn_y, ok_w, 22, (STRPTR)ok_lbl, NULL, 1, 0, NULL, NULL };
+        g = fm->g_ok = CreateGadgetA(BUTTON_KIND, g, &ngok, NULL);
+        struct NewGadget ngcn = { W - 102, row_btn_y, 92, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
         CreateGadgetA(BUTTON_KIND, g, &ngcn, NULL);
-        fr_populate(&fm);
+
+        fr_populate_places(fm);
+        fr_populate(fm);
+
+        const char *title = fm->fr->fr_Title[0] ? fm->fr->fr_Title
+                          : (fm->drawers_only ? "Select Folder" : (fm->fr->fr_SaveMode ? "Save File" : "Open File"));
         struct TagItem wt[] = {
-            { WA_Left, (ULONG)((scr->Width - 380) / 2) }, { WA_Top, (ULONG)((scr->Height - 280) / 2) },
-            { WA_Width, 380 }, { WA_Height, 280 }, { WA_Title, (ULONG)(uintptr_t)fm.fr->fr_Title },
+            { WA_Left, (ULONG)((scr->Width - W) / 2) }, { WA_Top, (ULONG)((scr->Height - H) / 2) },
+            { WA_Width, (ULONG)W }, { WA_Height, (ULONG)H }, { WA_Title, (ULONG)(uintptr_t)title },
             { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
-            { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)&fm }, { TAG_DONE, 0 }
+            { WA_Gadgets, (ULONG)(uintptr_t)glist }, { WA_UserData, (ULONG)(uintptr_t)fm }, { TAG_DONE, 0 }
         };
         struct Window *w = OpenWindowTagList(NULL, wt);
+        if (!w) { FreeGadgets(glist); wb_free(fm); return FALSE; }
         w->OnEvent = fr_event;
+        w->OnRedraw = fr_draw;
         intuition_redraw_all();
-        while (!fm.done) intuition_poll_input();
+        while (!fm->done) intuition_poll_input();
+        BOOL ok = fm->ok;
         CloseWindow(w);
         FreeGadgets(glist);
-        return fm.ok;
+        wb_free(fm);
+        return ok;
     }
 
     if (aw->type == ASL_FontRequest) {

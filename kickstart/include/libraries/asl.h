@@ -17,6 +17,8 @@
 #define ASLFR_DoSaveMode     (ASL_TB + 44U)
 #define ASLFR_DoMultiSelect  (ASL_TB + 45U)
 #define ASLFR_DoPatterns     (ASL_TB + 46U)
+#define ASLFR_DrawersOnly    (ASL_TB + 47U)
+#define ASLFR_InitialShowAll (ASL_TB + 48U)
 #define ASLFO_TitleText (ASL_TB + 1U)
 #define ASLFO_InitialName (ASL_TB + 10U)
 #define ASLFO_InitialSize (ASL_TB + 11U)
@@ -46,6 +48,8 @@ struct FileRequester {
     char   fr_Title[64];
     char   fr_PatternBuf[64];
     BOOL   fr_SaveMode;
+    BOOL   fr_DrawersOnly;
+    BOOL   fr_ShowAll;
 };
 
 struct FontRequester {

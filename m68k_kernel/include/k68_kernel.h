@@ -589,6 +589,7 @@ struct prn_pdf_result;
 void prn_reset_default_prefs(k68_prn_prefs_t *out);
 void prn_get_prefs(k68_prn_prefs_t *out);
 void prn_set_prefs(const k68_prn_prefs_t *in);
+int  prn_resolve_effective_target(k68_prn_prefs_t *pp, char *status_out, size_t status_sz);
 int  prn_save_prefs_iff(const k68_prn_prefs_t *in);
 void prn_get_last_job(char *path_out, size_t path_sz, struct prn_pdf_result *res_out);
 void prn_get_last_source(char *src_out, size_t src_sz, k68_prn_prefs_t *prefs_out);

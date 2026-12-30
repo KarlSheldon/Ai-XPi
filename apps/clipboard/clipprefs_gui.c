@@ -78,6 +78,7 @@ static void attach_menus(clipprefs_app_t *a) {
     } while (0)
     MI(0, 0, 'S', "Save to ENVARC:");
     MI(0, 0, 'U', "Use (Session Only)");
+    MI(0, 0, 'P', "Print...");
     MI(0, 1, 0,   "");
     MI(0, 0, '?', "About Clipboard Prefs");
     MI(0, 1, 0,   "");
@@ -85,6 +86,10 @@ static void attach_menus(clipprefs_app_t *a) {
     MI(1, 0, 'D', "Reset to Defaults");
     MI(1, 0, 'L', "Last Saved");
     MI(1, 0, 'R', "Restore");
+    MI(1, 1, 0,   "");
+    MI(1, 0, 'X', "Cut");
+    MI(1, 0, 'C', "Copy");
+    MI(1, 0, 'V', "Paste");
     #undef MI
     ms.item_count = (uint32_t)n;
     (void)amiga_wb_win_chrome(a->wb_win, 0, &ms, 1);
@@ -450,12 +455,38 @@ int main(int argc, char **argv) {
                 if (m == 0) {
                     if (it == 0) { (void)amiga_clip_set_prefs(&a->prefs, 1); a->orig = a->prefs; snprintf(a->status, sizeof(a->status), "Saved preferences"); a->dirty = 1; }
                     else if (it == 1) { (void)amiga_clip_set_prefs(&a->prefs, 0); snprintf(a->status, sizeof(a->status), "Applied preferences"); a->dirty = 1; }
-                    else if (it == 3) { snprintf(a->status, sizeof(a->status), "AmI x64 Clipboard Preferences v47.2 | ARexx CLIPPREFS.1"); a->dirty = 1; }
-                    else if (it == 5) a->running = 0;
+                    else if (it == 2) {
+                        (void)amiga_wb_print_window(a->wb_win, "AmI x64 Clipboard Preferences", 0, 0);
+                        snprintf(a->status, sizeof(a->status), "Opened Print dialog (PDF default if no printer)");
+                        a->dirty = 1;
+                    }
+                    else if (it == 4) { snprintf(a->status, sizeof(a->status), "AmI x64 Clipboard Preferences v47.2 | ARexx CLIPPREFS.1"); a->dirty = 1; }
+                    else if (it == 6) a->running = 0;
                 } else if (m == 1) {
                     if (it == 0) { prefs_defaults(&a->prefs); snprintf(a->status, sizeof(a->status), "Reset to defaults"); a->dirty = 1; }
                     else if (it == 1) { (void)amiga_clip_get_prefs(&a->prefs); snprintf(a->status, sizeof(a->status), "Loaded last saved"); a->dirty = 1; }
                     else if (it == 2) { a->prefs = a->orig; snprintf(a->status, sizeof(a->status), "Restored initial values"); a->dirty = 1; }
+                    else if (it == 4 || it == 5 || it == 6) {
+                        char *dst = (a->focus_field == 2) ? a->prefs.hotkey : a->prefs.ignored_apps;
+                        size_t cap = (a->focus_field == 2) ? sizeof(a->prefs.hotkey) : sizeof(a->prefs.ignored_apps);
+                        if (it == 4) {
+                            (void)amiga_clip_write_ex(0, dst, (unsigned long)strlen(dst), 0, "ClipPrefs");
+                            dst[0] = '\0'; a->dirty = 1;
+                            snprintf(a->status, sizeof(a->status), "Cut field to clipboard");
+                        } else if (it == 5) {
+                            (void)amiga_clip_write_ex(0, dst, (unsigned long)strlen(dst), 0, "ClipPrefs");
+                            snprintf(a->status, sizeof(a->status), "Copied field to clipboard");
+                        } else {
+                            char clip[128];
+                            int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+                            if (n > 0) {
+                                clip[n] = '\0';
+                                strncpy(dst, clip, cap - 1); dst[cap - 1] = '\0';
+                                a->dirty = 1;
+                                snprintf(a->status, sizeof(a->status), "Pasted from clipboard");
+                            }
+                        }
+                    }
                 }
             } else if (ev.type == AMIGA_WB_EV_KEY) {
                 uint32_t ch = ev.code;

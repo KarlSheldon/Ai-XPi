@@ -348,7 +348,7 @@ int main(int argc, char **argv) {
 
     while (!quit) {
         amiga_wb_event_t ev;
-        int rc = amiga_wb_win_poll_event(win, &ev, 20);
+        int rc = amiga_wb_win_poll_event(win, &ev, 33);
         if (rc < 0) break;
         while (rc > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) { quit = 1; break; }

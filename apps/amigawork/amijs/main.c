@@ -101,6 +101,49 @@ char *readline(const char *prompt)
 static uint32_t g_js_fb[AMIJS_W * AMIJS_H];
 static char g_js_editor[4096];
 static int  g_js_ed_len = 0;
+static int  g_js_ed_pos = 0;
+static int  g_js_ed_sel = -1;
+
+static void js_ed_move(int npos, int shift) {
+    if (npos < 0) npos = 0;
+    if (npos > g_js_ed_len) npos = g_js_ed_len;
+    if (shift) { if (g_js_ed_sel < 0) g_js_ed_sel = g_js_ed_pos; }
+    else g_js_ed_sel = -1;
+    g_js_ed_pos = npos;
+    if (shift && g_js_ed_sel == g_js_ed_pos) g_js_ed_sel = -1;
+}
+
+static void js_ed_del_sel(void) {
+    if (g_js_ed_sel < 0 || g_js_ed_sel == g_js_ed_pos) { g_js_ed_sel = -1; return; }
+    int s = g_js_ed_sel < g_js_ed_pos ? g_js_ed_sel : g_js_ed_pos;
+    int e = g_js_ed_sel < g_js_ed_pos ? g_js_ed_pos : g_js_ed_sel;
+    if (e > g_js_ed_len) e = g_js_ed_len;
+    memmove(g_js_editor + s, g_js_editor + e, (size_t)(g_js_ed_len - e + 1));
+    g_js_ed_len -= (e - s);
+    g_js_ed_pos = s;
+    g_js_ed_sel = -1;
+}
+
+static void js_ed_line_move(int dir, int shift) {
+    int ls = g_js_ed_pos;
+    while (ls > 0 && g_js_editor[ls - 1] != '\n') ls--;
+    int col = g_js_ed_pos - ls;
+    if (dir < 0) {
+        if (ls == 0) { js_ed_move(0, shift); return; }
+        int pe = ls - 1, ps = pe;
+        while (ps > 0 && g_js_editor[ps - 1] != '\n') ps--;
+        int pl = pe - ps;
+        js_ed_move(ps + (col < pl ? col : pl), shift);
+    } else {
+        int le = g_js_ed_pos;
+        while (le < g_js_ed_len && g_js_editor[le] != '\n') le++;
+        if (le >= g_js_ed_len) { js_ed_move(g_js_ed_len, shift); return; }
+        int ns = le + 1, ne = ns;
+        while (ne < g_js_ed_len && g_js_editor[ne] != '\n') ne++;
+        int nl = ne - ns;
+        js_ed_move(ns + (col < nl ? col : nl), shift);
+    }
+}
 static char g_js_out[4096];
 static int  g_js_out_len = 0;
 static int  g_js_gui_active = 0;
@@ -163,11 +206,35 @@ static void js_draw_text_box(int x, int y, int w, int h, const char *txt, uint32
     int maxr = (h - 10) / 16;
     const char *p = txt;
     int row = 0;
-    while (*p && row < maxr) {
+    int is_ed = (txt == g_js_editor);
+    int sel0 = -1, sel1 = -1;
+    if (is_ed && g_js_ed_sel >= 0 && g_js_ed_sel != g_js_ed_pos) {
+        sel0 = g_js_ed_sel < g_js_ed_pos ? g_js_ed_sel : g_js_ed_pos;
+        sel1 = g_js_ed_sel < g_js_ed_pos ? g_js_ed_pos : g_js_ed_sel;
+    }
+    while (row < maxr) {
         const char *eol = strchr(p, '\n');
         int len = eol ? (int)(eol - p) : (int)strlen(p);
-        if (len > maxc) len = maxc;
-        js_draw_str(x + 8, y + 5 + row * 16, p, fg, len);
+        int dlen = len > maxc ? maxc : len;
+        int loff = (int)(p - txt);
+        int ry = y + 5 + row * 16;
+        if (is_ed && sel0 >= 0) {
+            for (int i = 0; i < dlen; i++) {
+                if (loff + i >= sel0 && loff + i < sel1)
+                    js_rect(x + 8 + i * 8, ry, 8, 16, 0xFF285898U);
+            }
+        }
+        js_draw_str(x + 8, ry, p, fg, dlen);
+        if (is_ed && sel0 >= 0) {
+            for (int i = 0; i < dlen; i++) {
+                if (loff + i >= sel0 && loff + i < sel1)
+                    js_draw_str(x + 8 + i * 8, ry, p + i, 0xFFFFFFFFU, 1);
+            }
+        }
+        if (is_ed && g_js_ed_pos >= loff && g_js_ed_pos <= loff + len) {
+            int cx = x + 8 + (g_js_ed_pos - loff) * 8;
+            if (cx < x + w - 4) js_rect(cx, ry, 2, 16, 0xFF1A3568U);
+        }
         row++;
         if (!eol) break;
         p = eol + 1;
@@ -234,28 +301,49 @@ static int run_amijs_gui(js_State *J, uint32_t hold_ms) {
     strcpy(ms.menu_titles[1], "Edit");
     strcpy(ms.menu_titles[2], "Run");
     strcpy(ms.menu_titles[3], "Help");
-    ms.item_count = 6;
-    ms.items[0].menu_idx = 0; strcpy(ms.items[0].label, "New");
-    ms.items[1].menu_idx = 0; strcpy(ms.items[1].label, "Load Sample");
-    ms.items[2].menu_idx = 0; strcpy(ms.items[2].label, "Quit");
-    ms.items[3].menu_idx = 1; strcpy(ms.items[3].label, "Clear Output");
-    ms.items[4].menu_idx = 2; strcpy(ms.items[4].label, "Run Script");
-    ms.items[5].menu_idx = 2; strcpy(ms.items[5].label, "Garbage Collect");
+    int mi = 0;
+    ms.items[mi].menu_idx = 0; strcpy(ms.items[mi++].label, "New");
+    ms.items[mi].menu_idx = 0; strcpy(ms.items[mi++].label, "Open...");
+    ms.items[mi].menu_idx = 0; strcpy(ms.items[mi++].label, "Save As...");
+    ms.items[mi].menu_idx = 0; strcpy(ms.items[mi++].label, "Load Sample");
+    ms.items[mi].menu_idx = 0; strcpy(ms.items[mi++].label, "Print...");
+    ms.items[mi].menu_idx = 0; strcpy(ms.items[mi++].label, "Quit");
+    ms.items[mi].menu_idx = 1; strcpy(ms.items[mi++].label, "Cut (Ctrl+X)");
+    ms.items[mi].menu_idx = 1; strcpy(ms.items[mi++].label, "Copy (Ctrl+C)");
+    ms.items[mi].menu_idx = 1; strcpy(ms.items[mi++].label, "Paste (Ctrl+V)");
+    ms.items[mi].menu_idx = 1; strcpy(ms.items[mi++].label, "Select All (Ctrl+A)");
+    ms.items[mi].menu_idx = 1; strcpy(ms.items[mi++].label, "Clear Output");
+    ms.items[mi].menu_idx = 2; strcpy(ms.items[mi++].label, "Run Script (F5)");
+    ms.items[mi].menu_idx = 2; strcpy(ms.items[mi++].label, "Garbage Collect");
+    ms.items[mi].menu_idx = 3; strcpy(ms.items[mi++].label, "About AmiJS (F1)");
+    ms.item_count = (uint32_t)mi;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
     amiga_wb_tb_strip_spec_t tb;
     memset(&tb, 0, sizeof(tb));
-    tb.dock_edge = 0; tb.tile_w = 56; tb.tile_h = 28; tb.pad = 4; tb.gap = 4; tb.count = 5;
-    tb.tiles[0].tile_id = 1; tb.tiles[0].menu_code = 0xFFFF; tb.tiles[0].flags = 0x0010; tb.tiles[0].gfx_type = 3; tb.tiles[0].gfx_ptr = 1; strcpy(tb.tiles[0].label, "New");
-    tb.tiles[1].tile_id = 2; tb.tiles[1].menu_code = 0xFFFF; tb.tiles[1].flags = 0x0010; tb.tiles[1].gfx_type = 3; tb.tiles[1].gfx_ptr = 15; strcpy(tb.tiles[1].label, "Run");
-    tb.tiles[2].tile_id = 3; tb.tiles[2].menu_code = 0xFFFF; tb.tiles[2].flags = 0x0010; tb.tiles[2].gfx_type = 3; tb.tiles[2].gfx_ptr = 8; strcpy(tb.tiles[2].label, "Clear");
-    tb.tiles[3].tile_id = 4; tb.tiles[3].menu_code = 0xFFFF; tb.tiles[3].flags = 0x0010; tb.tiles[3].gfx_type = 3; tb.tiles[3].gfx_ptr = 14; strcpy(tb.tiles[3].label, "GC");
-    tb.tiles[4].tile_id = 5; tb.tiles[4].menu_code = 0xFFFF; tb.tiles[4].flags = 0x0010; tb.tiles[4].gfx_type = 3; tb.tiles[4].gfx_ptr = 2; strcpy(tb.tiles[4].label, "Sample");
+    tb.dock_edge = 0; tb.tile_w = 56; tb.tile_h = 28; tb.pad = 4; tb.gap = 4; tb.count = 7;
+    const struct { uint16_t id, icon; const char *lbl; const char *tip; } jbtns[7] = {
+        { 1, 1,  "New",    "New JavaScript buffer" },
+        { 6, 2,  "Open",   "Open .js file (File Browser)" },
+        { 7, 3,  "Save",   "Save .js file (File Browser)" },
+        { 2, 15, "Run",    "Run JavaScript (F5)" },
+        { 3, 8,  "Clear",  "Clear output console" },
+        { 4, 14, "GC",     "Run garbage collector" },
+        { 5, 2,  "Sample", "Load sample ES5 script" }
+    };
+    for (int i = 0; i < 7; i++) {
+        tb.tiles[i].tile_id = jbtns[i].id; tb.tiles[i].menu_code = 0xFFFF; tb.tiles[i].flags = 0x0010;
+        tb.tiles[i].gfx_type = 3; tb.tiles[i].gfx_ptr = jbtns[i].icon;
+        strcpy(tb.tiles[i].label, jbtns[i].lbl);
+        strcpy(tb.tiles[i].tooltip, jbtns[i].tip);
+    }
     (void)amiga_wb_win_chrome(win, 1, &tb, 0);
 
     g_js_gui_active = 1;
     g_js_out[0] = 0; g_js_out_len = 0;
     js_gui_load_sample();
+    g_js_ed_pos = g_js_ed_len;
+    g_js_ed_sel = -1;
     js_gui_run_script(J);
     js_gui_render(win);
 
@@ -267,35 +355,111 @@ static int run_amijs_gui(js_State *J, uint32_t hold_ms) {
         if (amiga_wb_win_poll_event(win, &ev, 25) > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) { running = 0; }
             else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
-                if (ev.code == 1) { g_js_editor[0] = 0; g_js_ed_len = 0; }
+                if (ev.code == 1) { g_js_editor[0] = 0; g_js_ed_len = 0; g_js_ed_pos = 0; g_js_ed_sel = -1; }
                 else if (ev.code == 2) { js_gui_run_script(J); }
                 else if (ev.code == 3) { g_js_out[0] = 0; g_js_out_len = 0; }
                 else if (ev.code == 4) { js_gc(J, 0); js_out_append("[GC complete]\n"); }
-                else if (ev.code == 5) { js_gui_load_sample(); }
+                else if (ev.code == 5) { js_gui_load_sample(); g_js_ed_pos = g_js_ed_len; g_js_ed_sel = -1; }
+                else if (ev.code == 6) {
+                    char p[256];
+                    if (amiga_wb_open_file_dialog("Open JavaScript", "/sys/Examples", "*.js;*.txt", p, sizeof(p)) > 0) {
+                        FILE *fp = fopen(p, "rb");
+                        if (fp) {
+                            size_t n = fread(g_js_editor, 1, sizeof(g_js_editor) - 1, fp);
+                            fclose(fp);
+                            g_js_editor[n] = '\0'; g_js_ed_len = (int)n; g_js_ed_pos = 0; g_js_ed_sel = -1;
+                        }
+                    }
+                } else if (ev.code == 7) {
+                    char p[256];
+                    if (amiga_wb_save_file_dialog("Save JavaScript", "/sys/Examples", "script.js", "*.js", p, sizeof(p)) > 0) {
+                        FILE *fp = fopen(p, "wb");
+                        if (fp) { fwrite(g_js_editor, 1, (size_t)g_js_ed_len, fp); fclose(fp); js_out_append("[Saved]\n"); }
+                    }
+                }
                 js_gui_render(win);
             } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
                 uint16_t mn = (uint16_t)(ev.code & 0x1F);
                 uint16_t it = (uint16_t)((ev.code >> 5) & 0x3F);
-                if (mn == 0 && it == 0) { g_js_editor[0] = 0; g_js_ed_len = 0; }
-                else if (mn == 0 && it == 1) { js_gui_load_sample(); }
-                else if (mn == 0 && it == 2) { running = 0; }
-                else if (mn == 1 && it == 0) { g_js_out[0] = 0; g_js_out_len = 0; }
+                if (mn == 0 && it == 0) { g_js_editor[0] = 0; g_js_ed_len = 0; g_js_ed_pos = 0; g_js_ed_sel = -1; }
+                else if (mn == 0 && it == 1) {
+                    char p[256];
+                    if (amiga_wb_open_file_dialog("Open JavaScript", "/sys/Examples", "*.js;*.txt", p, sizeof(p)) > 0) {
+                        FILE *fp = fopen(p, "rb");
+                        if (fp) {
+                            size_t n = fread(g_js_editor, 1, sizeof(g_js_editor) - 1, fp);
+                            fclose(fp);
+                            g_js_editor[n] = '\0'; g_js_ed_len = (int)n; g_js_ed_pos = 0; g_js_ed_sel = -1;
+                        }
+                    }
+                } else if (mn == 0 && it == 2) {
+                    char p[256];
+                    if (amiga_wb_save_file_dialog("Save JavaScript", "/sys/Examples", "script.js", "*.js", p, sizeof(p)) > 0) {
+                        FILE *fp = fopen(p, "wb");
+                        if (fp) { fwrite(g_js_editor, 1, (size_t)g_js_ed_len, fp); fclose(fp); js_out_append("[Saved]\n"); }
+                    }
+                }
+                else if (mn == 0 && it == 3) { js_gui_load_sample(); g_js_ed_pos = g_js_ed_len; g_js_ed_sel = -1; }
+                else if (mn == 0 && it == 4) { (void)amiga_wb_print_window(win, "AmiJS Script", 0, 0); }
+                else if (mn == 0 && it == 5) { running = 0; }
+                else if (mn == 1 && (it == 0 || it == 1)) {
+                    int s = (g_js_ed_sel >= 0 && g_js_ed_sel != g_js_ed_pos) ? (g_js_ed_sel < g_js_ed_pos ? g_js_ed_sel : g_js_ed_pos) : 0;
+                    int e = (g_js_ed_sel >= 0 && g_js_ed_sel != g_js_ed_pos) ? (g_js_ed_sel < g_js_ed_pos ? g_js_ed_pos : g_js_ed_sel) : g_js_ed_len;
+                    if (e > s) {
+                        (void)amiga_clip_write_ex(0, g_js_editor + s, (unsigned long)(e - s), 0U, "AmiJS");
+                        if (it == 0) { memmove(g_js_editor + s, g_js_editor + e, (size_t)(g_js_ed_len - e + 1)); g_js_ed_len -= (e - s); g_js_ed_pos = s; g_js_ed_sel = -1; }
+                    }
+                } else if (mn == 1 && it == 2) {
+                    char cb[1024]; int got = amiga_clip_read(0, cb, sizeof(cb) - 1);
+                    if (got > 0) {
+                        js_ed_del_sel();
+                        if (g_js_ed_len + got < (int)sizeof(g_js_editor) - 1) {
+                            memmove(g_js_editor + g_js_ed_pos + got, g_js_editor + g_js_ed_pos, (size_t)(g_js_ed_len - g_js_ed_pos + 1));
+                            memcpy(g_js_editor + g_js_ed_pos, cb, (size_t)got);
+                            g_js_ed_len += got; g_js_ed_pos += got;
+                        }
+                    }
+                } else if (mn == 1 && it == 3) { g_js_ed_sel = 0; g_js_ed_pos = g_js_ed_len; }
+                else if (mn == 1 && it == 4) { g_js_out[0] = 0; g_js_out_len = 0; }
                 else if (mn == 2 && it == 0) { js_gui_run_script(J); }
                 else if (mn == 2 && it == 1) { js_gc(J, 0); js_out_append("[GC complete]\n"); }
+                else if (mn == 3 && it == 0) { js_out_append("AmiJS ES5 IDE: Arrows move, Shift+Arrows select, F5 run, Ctrl+X/C/V/A.\n"); }
+                js_gui_render(win);
+            } else if (ev.type == AMIGA_WB_EV_RAWKEY) {
+                int shift = (ev.qual & 0x0003U) ? 1 : 0;
+                if (ev.code == 0x54) { js_gui_run_script(J); }
+                else if (ev.code == 0x50) { js_out_append("AmiJS ES5 IDE: Arrows move, Shift+Arrows select, F5 run, Ctrl+X/C/V/A.\n"); }
+                else if (ev.code == 0x4F) js_ed_move(g_js_ed_pos - 1, shift);
+                else if (ev.code == 0x4E) js_ed_move(g_js_ed_pos + 1, shift);
+                else if (ev.code == 0x4C) js_ed_line_move(-1, shift);
+                else if (ev.code == 0x4D) js_ed_line_move(1, shift);
+                else if (ev.code == 0x70) { int ls = g_js_ed_pos; while (ls > 0 && g_js_editor[ls - 1] != '\n') ls--; js_ed_move(ls, shift); }
+                else if (ev.code == 0x71) { int le = g_js_ed_pos; while (le < g_js_ed_len && g_js_editor[le] != '\n') le++; js_ed_move(le, shift); }
+                else if (ev.code == 0x46) {
+                    if (g_js_ed_sel >= 0 && g_js_ed_sel != g_js_ed_pos) js_ed_del_sel();
+                    else if (g_js_ed_pos < g_js_ed_len) { memmove(g_js_editor + g_js_ed_pos, g_js_editor + g_js_ed_pos + 1, (size_t)(g_js_ed_len - g_js_ed_pos)); g_js_ed_len--; }
+                }
                 js_gui_render(win);
             } else if (ev.type == AMIGA_WB_EV_KEY) {
                 unsigned char ch = (unsigned char)ev.code;
                 if (ch == 0x1B) { running = 0; }
                 else if (ch == 18) { js_gui_run_script(J); js_gui_render(win); }
-                else if ((ch == 8 || ch == 127) && g_js_ed_len > 0) {
-                    g_js_editor[--g_js_ed_len] = 0; js_gui_render(win);
+                else if (ch == 1)  { g_js_ed_sel = 0; g_js_ed_pos = g_js_ed_len; js_gui_render(win); }
+                else if (ch == 8 || ch == 127) {
+                    if (g_js_ed_sel >= 0 && g_js_ed_sel != g_js_ed_pos) js_ed_del_sel();
+                    else if (g_js_ed_pos > 0) { memmove(g_js_editor + g_js_ed_pos - 1, g_js_editor + g_js_ed_pos, (size_t)(g_js_ed_len - g_js_ed_pos + 1)); g_js_ed_pos--; g_js_ed_len--; }
+                    js_gui_render(win);
                 } else if (ch == '\r' || ch == '\n') {
+                    js_ed_del_sel();
                     if (g_js_ed_len < (int)sizeof(g_js_editor) - 2) {
-                        g_js_editor[g_js_ed_len++] = '\n'; g_js_editor[g_js_ed_len] = 0;
+                        memmove(g_js_editor + g_js_ed_pos + 1, g_js_editor + g_js_ed_pos, (size_t)(g_js_ed_len - g_js_ed_pos + 1));
+                        g_js_editor[g_js_ed_pos++] = '\n'; g_js_ed_len++;
                     }
                     js_gui_render(win);
                 } else if (ch >= 32 && ch <= 126 && g_js_ed_len < (int)sizeof(g_js_editor) - 2) {
-                    g_js_editor[g_js_ed_len++] = (char)ch; g_js_editor[g_js_ed_len] = 0;
+                    js_ed_del_sel();
+                    memmove(g_js_editor + g_js_ed_pos + 1, g_js_editor + g_js_ed_pos, (size_t)(g_js_ed_len - g_js_ed_pos + 1));
+                    g_js_editor[g_js_ed_pos++] = (char)ch; g_js_ed_len++;
                     js_gui_render(win);
                 }
             }

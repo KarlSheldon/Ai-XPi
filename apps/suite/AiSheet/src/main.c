@@ -101,18 +101,43 @@ int main(int argc, char **argv)
     AsApp app;
     as_app_init(&app);
     as_fonts_scan_defaults(app.font_drawer);
-    /* Prefer crisp anti-aliased TrueType/OpenType outline font as default when available */
+    /* Prefer crisp anti-aliased regular TrueType/OpenType outline font as default when available */
     {
-        int fid = as_fonts_find_by_name("Liberation Sans");
+        int fid = -1;
+        static const char *const k_pref[] = {
+            "Liberation Sans", "LiberationSans-Regular", "DejaVu Sans",
+            "DejaVuSans", "Arial", "Helvetica", "Segoe UI", "Verdana", NULL
+        };
+        for (int p = 0; k_pref[p] && fid < 0; p++) {
+            int cand = as_fonts_find_by_name(k_pref[p]);
+            if (cand >= 0) {
+                AsFontInfo fi;
+                if (as_fonts_get_info(cand, &fi) &&
+                    !strstr(fi.name, "Bold") && !strstr(fi.name, "Oblique") &&
+                    !strstr(fi.name, "Italic") && !strstr(fi.name, "bold") &&
+                    !strstr(fi.name, "oblique") && !strstr(fi.name, "italic") &&
+                    !strstr(fi.name, "Mono")) {
+                    fid = cand;
+                }
+            }
+        }
         if (fid < 0) {
+            int first_tt = -1;
             for (int i = 0; i < as_fonts_count(); i++) {
                 AsFontInfo fi;
                 if (as_fonts_get_info(i, &fi) &&
                     (fi.kind == AS_FONTTYPE_TRUETYPE || fi.kind == AS_FONTTYPE_OPENTYPE)) {
-                    fid = i;
-                    break;
+                    if (first_tt < 0) first_tt = i;
+                    if (!strstr(fi.name, "Bold") && !strstr(fi.name, "Oblique") &&
+                        !strstr(fi.name, "Italic") && !strstr(fi.name, "bold") &&
+                        !strstr(fi.name, "oblique") && !strstr(fi.name, "italic") &&
+                        !strstr(fi.name, "Mono")) {
+                        fid = i;
+                        break;
+                    }
                 }
             }
+            if (fid < 0) fid = first_tt;
         }
         if (fid >= 0) app.default_font_id = fid;
     }

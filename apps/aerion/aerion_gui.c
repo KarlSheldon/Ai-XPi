@@ -264,6 +264,7 @@ static void attach_menus(aerion_app_t *app) {
     MI(1, 1, 0,   "");
     MI(1, 0, 'F', "Find in Mail");
     MI(1, 0, 'K', "Command Launcher");
+    MI(1, 0, 'X', "Cut");
     /* Message (2) */
     MI(2, 0, 'R', "Reply");
     MI(2, 0, 'A', "Reply All");
@@ -575,6 +576,15 @@ static void exec_action(aerion_app_t *app, int id) {
         case ID_SAVE_DRAFT:
             save_draft(app);
             break;
+        case ID_ATTACH: {
+            char chosen[192];
+            if (app->comp.attach_count < 4 &&
+                amiga_wb_open_file_dialog("Attach File", "/sys", "*.*", chosen, sizeof(chosen)) > 0) {
+                snprintf(app->comp.attach_paths[app->comp.attach_count++], 192, "%s", chosen);
+                snprintf(app->status, sizeof(app->status), "Attached: %s", chosen);
+            }
+            break;
+        }
         case ID_INSERT_IMG:
             if (app->comp.attach_count < 4) {
                 snprintf(app->comp.attach_paths[app->comp.attach_count++], 192,
@@ -631,13 +641,19 @@ static void exec_action(aerion_app_t *app, int id) {
             }
             break;
         case ID_EXPORT_VCF: {
-            int n = aerion_export_vcard_file(app, AERION_CONTACTS_PATH);
-            snprintf(app->status, sizeof(app->status), "Exported %d contacts to ENVARC:Aerion/contacts.vcf", n);
+            char chosen[256];
+            if (amiga_wb_save_file_dialog("Export Contacts (vCard)", "/sys", "contacts.vcf", "*.vcf", chosen, sizeof(chosen)) > 0) {
+                int n = aerion_export_vcard_file(app, chosen);
+                snprintf(app->status, sizeof(app->status), "Exported %d contacts to %s", n, chosen);
+            }
             break;
         }
         case ID_IMPORT_VCF: {
-            int n = aerion_import_vcard_file(app, AERION_CONTACTS_PATH);
-            snprintf(app->status, sizeof(app->status), "Loaded %d contacts from contacts.vcf", n);
+            char chosen[256];
+            if (amiga_wb_open_file_dialog("Import Contacts (vCard)", "/sys", "*.vcf", chosen, sizeof(chosen)) > 0) {
+                int n = aerion_import_vcard_file(app, chosen);
+                snprintf(app->status, sizeof(app->status), "Loaded %d contacts from %s", n, chosen);
+            }
             break;
         }
         case ID_CARDDAV:
@@ -774,6 +790,11 @@ static void handle_menu_pick(aerion_app_t *app, uint32_t code) {
         else if (item == 1) aerion_clip_paste(app);
         else if (item == 3) exec_action(app, ID_SEARCH);
         else if (item == 4) exec_action(app, ID_PALETTE);
+        else if (item == 5) {
+            aerion_clip_copy(app);
+            if (app->search_focused && app->search_q[0]) { app->search_q[0] = '\0'; app->dirty = true; }
+            else if (app->view_mode == VIEW_COMPOSE && app->comp.body[0]) { app->comp.body[0] = '\0'; app->dirty = true; }
+        }
     } else if (menu == 2) {
         if (item == 0) exec_action(app, ID_REPLY);
         else if (item == 1) exec_action(app, ID_REPLY_ALL);

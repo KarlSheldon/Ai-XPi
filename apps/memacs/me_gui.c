@@ -515,7 +515,12 @@ static void handle_toolbar(int win, me_ed_t *ed, uint16_t id) {
     (void)win;
     switch (id) {
         case 1:  cmd_new_buf(ed, 1); break;
-        case 2:  me_open_picker(ed, 0, NULL); break;
+        case 2: {
+            char chosen[256];
+            if (amiga_wb_open_file_dialog("Open File", "/sys", "*.*", chosen, sizeof(chosen)) > 0)
+                (void)cmd_open_file_direct(ed, chosen);
+            break;
+        }
         case 3:  cmd_save_file(ed, 1); break;
         case 4:  cmd_kill_region(ed, 1); break;
         case 5:  cmd_copy_region(ed, 1); break;
@@ -541,11 +546,24 @@ static void handle_menu(int win, me_ed_t *ed, int mn, int it) {
     switch (mn) {
         case 0: /* File */
             if (it == 0) cmd_new_buf(ed, 1);
-            else if (it == 1) me_open_picker(ed, 0, NULL);
-            else if (it == 2) me_open_picker(ed, 1, NULL);
-            else if (it == 3) cmd_save_file(ed, 1);
-            else if (it == 4) cmd_write_file(ed, 1);
-            else if (it == 5) {
+            else if (it == 1) {
+                char chosen[256];
+                if (amiga_wb_open_file_dialog("Open File", "/sys", "*.*", chosen, sizeof(chosen)) > 0)
+                    (void)cmd_open_file_direct(ed, chosen);
+            } else if (it == 2) {
+                me_open_picker(ed, 1, NULL);
+            } else if (it == 3) cmd_save_file(ed, 1);
+            else if (it == 4) {
+                char chosen[256];
+                me_buf_t *b = me_cur_buf(ed);
+                if (amiga_wb_save_file_dialog("Save File As", "/sys", b ? b->name : "untitled.txt", "*.*", chosen, sizeof(chosen)) > 0) {
+                    if (b) {
+                        strncpy(b->filename, chosen, sizeof(b->filename) - 1);
+                        b->filename[sizeof(b->filename) - 1] = '\0';
+                        cmd_save_file(ed, 1);
+                    }
+                }
+            } else if (it == 5) {
                 (void)amiga_wb_print_window(win, me_cur_buf(ed)->name, ME_TAB_H,
                                             (unsigned long)(g_h - ME_TAB_H - ME_MINI_H));
                 me_set_status(ed, "Sent '%s' to printer", me_cur_buf(ed)->name);

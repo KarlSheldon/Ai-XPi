@@ -2,6 +2,8 @@
  * Routes __amiga_lvo_call(), library open/close, container mount/unmount, and
  * DataType probing through Linux/m68k syscall #499 (SYS_AMIGA_LVO). */
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 #include "amigaos68k/amiga_lvo.h"
 
 #define SYS_AMIGA_LVO 499L
@@ -407,4 +409,50 @@ int amiga_clip_inject_text(const char *txt, unsigned long len) {
 
 int amiga_clip_sync_disk(int save) {
     return (int)amiga_sys5(AMIGA_LVO_CLIP_CTL, AMIGA_CLIP_OP_SYNC_DISK, (long)(save ? 1 : 0), 0, 0);
+}
+
+int amiga_wb_file_req_ex(int mode, unsigned long flags, const char *title,
+                         const char *init_dir, const char *init_file,
+                         const char *pattern, char *out_path, unsigned long out_cap) {
+    if (!out_path || out_cap == 0) return 0;
+    out_path[0] = '\0';
+    amiga_file_req_ex_t req;
+    memset(&req, 0, sizeof(req));
+    req.mode    = (int32_t)mode;
+    req.flags   = (uint32_t)flags;
+    req.out_cap = (uint32_t)out_cap;
+    req.out_va  = (uint32_t)(uintptr_t)out_path;
+    if (title && title[0]) snprintf(req.title, sizeof(req.title), "%s", title);
+    if (init_dir && init_dir[0]) snprintf(req.init_dir, sizeof(req.init_dir), "%s", init_dir);
+    if (init_file && init_file[0]) snprintf(req.init_file, sizeof(req.init_file), "%s", init_file);
+    if (pattern && pattern[0]) snprintf(req.pattern, sizeof(req.pattern), "%s", pattern);
+    return (int)amiga_sys5(AMIGA_LVO_WB_FILE_REQ_EX, (long)(uintptr_t)&req, 0, 0, 0);
+}
+
+int amiga_wb_open_file_dialog(const char *title, const char *init_dir,
+                              const char *pattern, char *out_path, unsigned long out_cap) {
+    return amiga_wb_file_req_ex(AMIGA_FREQ_MODE_OPEN, 0,
+                                (title && title[0]) ? title : "Open File",
+                                init_dir, "", pattern, out_path, out_cap);
+}
+
+int amiga_wb_save_file_dialog(const char *title, const char *init_dir,
+                              const char *init_file, const char *pattern,
+                              char *out_path, unsigned long out_cap) {
+    return amiga_wb_file_req_ex(AMIGA_FREQ_MODE_SAVE, 0,
+                                (title && title[0]) ? title : "Save File",
+                                init_dir, init_file, pattern, out_path, out_cap);
+}
+
+int amiga_wb_select_folder_dialog(const char *title, const char *init_dir,
+                                  char *out_path, unsigned long out_cap) {
+    return amiga_wb_file_req_ex(AMIGA_FREQ_MODE_FOLDER, 0,
+                                (title && title[0]) ? title : "Select Folder",
+                                init_dir, "", "", out_path, out_cap);
+}
+
+int amiga_wb_file_req(const char *title, int is_save, const char *init_dir,
+                      const char *init_file, char *out_path, unsigned long out_cap) {
+    return amiga_wb_file_req_ex(is_save ? AMIGA_FREQ_MODE_SAVE : AMIGA_FREQ_MODE_OPEN, 0,
+                                title, init_dir, init_file, "#?", out_path, out_cap);
 }

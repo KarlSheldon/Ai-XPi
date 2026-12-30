@@ -137,6 +137,7 @@ typedef struct AsObject {
     int       x, y, w, h;   /* Sheet-space coordinates in pixels (at 100% zoom) */
     int       z_order;
     int       locked;
+    uint8_t   selected;
     /* Image payload (AS_OBJ_IMAGE) */
     uint32_t *argb;
     int       img_w;
@@ -489,6 +490,8 @@ typedef struct AsApp {
     size_t      edit_len;
     size_t      edit_cap;
     size_t      edit_cursor;
+    int         edit_sel_anchor; /* -1 = none */
+    int         modal_sel_anchor;/* -1 = none */
     /* Dragging state */
     int         drag_mode; /* 0=none, 1=sel, 2=col_resize, 3=row_resize, 4=obj_move, 5=obj_resize */
     uint32_t    drag_idx;

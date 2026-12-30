@@ -522,7 +522,7 @@ void fw_app_init(FwApp *app)
     app->caret_visible = 1;
     fw_strlcpy(app->arexx_port_name, "AIWITER.1", sizeof(app->arexx_port_name));
     fw_strlcpy(app->dlg_dir, ".", sizeof(app->dlg_dir));
-    fw_ui_set_status(app, "Ready - AiWiter %s (Amiga 68060)", FW_VERSION);
+    fw_ui_set_status(app, "Ready - AiWriter %s (Amiga 68060)", FW_VERSION);
 }
 
 void fw_app_free(FwApp *app)
@@ -1050,7 +1050,7 @@ static void render_section_lines(FwApp *app, int sec_idx, int pg, int page_x, in
     const FwLayout *lay = &app->layout;
     int sel_p0 = 0, sel_c0 = 0, sel_p1 = 0, sel_c1 = 0;
     int has_sel = (sec_idx == doc->active_sec) && fw_doc_get_sel(doc, &sel_p0, &sel_c0, &sel_p1, &sel_c1);
-    int do_spell = (app->prefs.live_spell || app->spell_marks_active) && (sec_idx == doc->active_sec);
+    int do_spell = (app->prefs.live_spell || app->spell_marks_active);
     int dpi_x = fw_eff_dpi_x(app);
     int dpi_y = fw_eff_dpi_y(app);
     int eff_zoom_y = (app->zoom_pct * dpi_y) / 72;
@@ -1388,7 +1388,7 @@ static void render_dialog(FwApp *app)
     int dh = (app->dlg_id == FW_DLG_CLIPBOARD || app->dlg_id == FW_DLG_AREXX_CONSOLE) ? 330 :
              ((app->dlg_item_count > 8) ? (82 + app->dlg_item_count * 22) : 260);
     int dx, dy, i;
-    const char *title = "AiWiter";
+    const char *title = "AiWriter";
     if (app->dlg_id == FW_DLG_NONE) return;
     if (dw > app->win_w - 40) dw = app->win_w - 40;
     if (dh > app->win_h - 40) dh = app->win_h - 40;
@@ -1427,7 +1427,7 @@ static void render_dialog(FwApp *app)
         case FW_DLG_PRINT:             title = "Print / Export Document"; break;
         case FW_DLG_STYLES:            title = "Styles Manager"; break;
         case FW_DLG_PREFS:             title = "Preferences"; break;
-        case FW_DLG_ABOUT:             title = "About AiWiter"; break;
+        case FW_DLG_ABOUT:             title = "About AiWriter"; break;
         case FW_DLG_HELP:              title = "Quick Reference (F1)"; break;
         case FW_DLG_GOTO:              title = "Go To Page"; break;
         case FW_DLG_MERGE_FIELD:       title = "Insert Merge Field"; break;
@@ -1782,7 +1782,7 @@ static void render_dialog(FwApp *app)
         char port_line[96];
         snprintf(port_line, sizeof(port_line), "ARexx Port: %.40s (rexxsyslib v36+)",
                  app->arexx_port_name[0] ? app->arexx_port_name : "AIWITER.1");
-        draw_text_ui(app, dx + 26, dy + 38, "AiWiter 1.0 (Amiga 68060)", COL_BLUE, 44);
+        draw_text_ui(app, dx + 26, dy + 38, "AiWriter 1.0 (Amiga 68060)", COL_BLUE, 44);
         draw_text_ui(app, dx + 26, dy + 60, "Motorola 68060 Amiga Word Processor", COL_BLACK, 44);
         draw_text_ui(app, dx + 26, dy + 82, "Target: AmigaOS 3.1+ MC68060 + FPU", COL_BLACK, 44);
         draw_text_ui(app, dx + 26, dy + 104, app->native_toolbar_active
@@ -1869,6 +1869,93 @@ void fw_app_apply_fit_zoom(FwApp *app)
     if (target < 25) target = 25;
     if (target > 400) target = 400;
     app->zoom_pct = target;
+}
+
+static const char *fw_hit_tooltip(int kind, int param)
+{
+    if (kind == 1) {
+        switch (param) {
+        case FW_CMD_NEW:               return "New Document";
+        case FW_CMD_OPEN:              return "Open Document (File Browser)";
+        case FW_CMD_SAVE:              return "Save Document";
+        case FW_CMD_PRINT:             return "Print to Printer / Export PDF";
+        case FW_CMD_CUT:               return "Cut Selection to Clipboard (Ctrl+X)";
+        case FW_CMD_COPY:              return "Copy Selection to Clipboard (Ctrl+C)";
+        case FW_CMD_PASTE:             return "Paste from Clipboard (Ctrl+V)";
+        case FW_CMD_UNDO:              return "Undo Last Change (Ctrl+Z)";
+        case FW_CMD_STYLE_BOLD:        return "Bold Text (Ctrl+B)";
+        case FW_CMD_STYLE_ITALIC:      return "Italic Text (Ctrl+I)";
+        case FW_CMD_STYLE_UNDER:       return "Underline Text (Ctrl+U)";
+        case FW_CMD_ALIGN_LEFT:        return "Align Paragraph Left";
+        case FW_CMD_ALIGN_CENTER:      return "Center Paragraph";
+        case FW_CMD_ALIGN_RIGHT:       return "Align Paragraph Right";
+        case FW_CMD_ALIGN_FULL:        return "Justify Paragraph Full";
+        case FW_CMD_FIND:              return "Find & Replace (Ctrl+F)";
+        case FW_CMD_SPELLER:           return "Spell Check Document (Red Underline)";
+        case FW_CMD_ZOOM_OUT:          return "Zoom Out (-)";
+        case FW_CMD_ZOOM_IN:           return "Zoom In (+)";
+        case FW_CMD_TOGGLE_LIVE_SPELL: return "Toggle Live Red-Underline Spell Check";
+        case FW_CMD_CLIP_MANAGER:      return "Open Clipboard Manager";
+        case FW_CMD_AREXX_CONSOLE:     return "Open ARexx Macro Console";
+        case FW_CMD_DPI_CYCLE:         return "Cycle Display DPI";
+        case FW_CMD_INSERT_PB:         return "Insert Page Break";
+        case FW_CMD_INSERT_ILBM:       return "Insert Image / Graphic";
+        case FW_CMD_FONT_PICKER:       return "Choose Font";
+        default: return NULL;
+        }
+    }
+    if (kind == 2) {
+        switch (param) {
+        case 1:  return "Paragraph Style";
+        case 2:  return "Font Family";
+        case 3:  return "Font Size";
+        case 10: return "New Tab Stop: Left-Aligned";
+        case 11: return "New Tab Stop: Right-Aligned";
+        case 12: return "New Tab Stop: Center-Aligned";
+        case 13: return "New Tab Stop: Decimal-Aligned";
+        default: return NULL;
+        }
+    }
+    if (kind == 3) {
+        switch (param) {
+        case FW_TOOL_TEXT:   return "Text Cursor Tool";
+        case FW_TOOL_SELECT: return "Select / Move Object";
+        case FW_TOOL_CROP:   return "Crop Graphic";
+        case FW_TOOL_LINE:   return "Draw Line";
+        case FW_TOOL_ORTHO:  return "Draw Orthogonal Line";
+        case FW_TOOL_BOX:    return "Draw Rectangle";
+        case FW_TOOL_OVAL:   return "Draw Oval / Circle";
+        default: return NULL;
+        }
+    }
+    return NULL;
+}
+
+static void render_hover_tooltip(FwApp *app)
+{
+    int hx = app->hover_x, hy = app->hover_y, i;
+    const char *tip = NULL;
+    if (app->dlg_id != FW_DLG_NONE || hx < 0 || hy < 0 || (hy > 140 && hy < app->win_h - 26)) return;
+    for (i = app->hit_count - 1; i >= 0; i--) {
+        const FwHitBox *h = &app->hits[i];
+        if (hx >= h->x && hx < h->x + h->w && hy >= h->y && hy < h->y + h->h) {
+            tip = fw_hit_tooltip(h->kind, h->param);
+            if (tip) break;
+        }
+    }
+    if (!tip || !tip[0]) return;
+    int tw = (int)strlen(tip) * 7 + 12;
+    int th = 18;
+    int tx = hx + 10;
+    int ty = hy + 16;
+    if (tx + tw + 4 > app->win_w) tx = app->win_w - tw - 4;
+    if (tx < 2) tx = 2;
+    if (ty + th + 4 > app->win_h) ty = hy - th - 6;
+    if (ty < 2) ty = 2;
+    fill_rect(app, tx + 2, ty + 2, tw, th, 0xFF383830U);
+    fill_rect(app, tx, ty, tw, th, 0xFFFFFFD8U);
+    stroke_rect(app, tx, ty, tw, th, 0xFF3A3A28U);
+    draw_text_ui(app, tx + 6, ty + 5, tip, 0xFF181810U, (int)strlen(tip));
 }
 
 void fw_render(FwApp *app)
@@ -1996,7 +2083,7 @@ void fw_render(FwApp *app)
         }
         if (show) {
             render_graphic(app, g, px, py);
-            if (i == app->doc.selected_gfx) {
+            if (g->selected || i == app->doc.selected_gfx) {
                 int gx = px + fw_dp_to_px_x(app, g->x);
                 int gy = py + fw_dp_to_px_y(app, g->y);
                 int gw = fw_dp_to_px_x(app, g->w);
@@ -2124,5 +2211,8 @@ void fw_render(FwApp *app)
 
     /* Modal requester overlay */
     render_dialog(app);
+
+    /* Hover tooltip popup */
+    render_hover_tooltip(app);
     app->dirty_render = 0;
 }

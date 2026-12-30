@@ -159,17 +159,18 @@ static void draw_str(int x, int y, const char *s, uint32_t fg) {
 static void blit_bob(int cx, int cy, int theme) {
     int x0 = cx - BOB_SZ / 2;
     int y0 = cy - BOB_SZ / 2;
+    int r0 = (y0 < HUD_H) ? (HUD_H - y0) : 0;
+    int r1 = (y0 + BOB_SZ > STATUS_Y) ? (STATUS_Y - y0) : BOB_SZ;
+    int c0 = (x0 < 0) ? -x0 : 0;
+    int c1 = (x0 + BOB_SZ > WIN_W) ? (WIN_W - x0) : BOB_SZ;
+    if (r1 <= r0 || c1 <= c0) return;
     const uint32_t *src = g_bob_gfx[theme & 3];
-    for (int j = 0; j < BOB_SZ; j++) {
-        int yy = y0 + j;
-        if (yy < HUD_H || yy >= STATUS_Y) continue;
-        uint32_t *drow = g_fb + yy * WIN_W;
+    for (int j = r0; j < r1; j++) {
+        uint32_t *drow = g_fb + (y0 + j) * WIN_W + x0;
         const uint32_t *srow = src + j * BOB_SZ;
-        for (int i = 0; i < BOB_SZ; i++) {
+        for (int i = c0; i < c1; i++) {
             uint32_t p = srow[i];
-            if (!p) continue; /* transparent color-key */
-            int xx = x0 + i;
-            if ((unsigned)xx < WIN_W) drow[xx] = p;
+            if (p) drow[i] = p;
         }
     }
 }
@@ -338,7 +339,7 @@ int main(int argc, char **argv) {
 
     while (!quit) {
         amiga_wb_event_t ev;
-        int rc = amiga_wb_win_poll_event(win, &ev, 20);
+        int rc = amiga_wb_win_poll_event(win, &ev, 33);
         if (rc < 0) break;
         while (rc > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) { quit = 1; break; }

@@ -428,11 +428,12 @@ int main(int argc, char **argv) {
     amiga_wb_menu_spec_t ms;
     memset(&ms, 0, sizeof(ms));
     ms.attach_to_win = 1;
-    ms.menu_count = 4;
+    ms.menu_count = 5;
     strcpy(ms.menu_titles[0], "Help");
     strcpy(ms.menu_titles[1], "Manuals");
     strcpy(ms.menu_titles[2], "Navigate");
     strcpy(ms.menu_titles[3], "Search");
+    strcpy(ms.menu_titles[4], "Edit");
     int k = 0;
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Reload Library");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Open in AmigaPDF");
@@ -452,15 +453,25 @@ int main(int argc, char **argv) {
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Find in Manual");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Next Hit");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Clear Search");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Cut Query");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Copy Title / Query");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Paste into Search");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
     amiga_wb_tb_strip_spec_t tb;
     memset(&tb, 0, sizeof(tb));
     tb.dock_edge = 0; tb.tile_w = 82; tb.tile_h = 26; tb.pad = 4; tb.gap = 4; tb.count = 9;
-    const struct { uint16_t id, icon; const char *lbl; } btns[9] = {
-        { 1, 13, "Manuals" }, { 2, 10, "Search" }, { 3, 8, "Prev" }, { 4, 15, "Next" },
-        { 5, 13, "Outline" }, { 6, 10, "Zm-" }, { 7, 10, "Zm+" }, { 8, 2, "AmigaPDF" }, { 9, 16, "Print" }
+    const struct { uint16_t id, icon; const char *lbl, *tip; } btns[9] = {
+        { 1, 13, "Manuals",  "Show PDF manual catalog" },
+        { 2, 10, "Search",   "Search manuals" },
+        { 3, 8,  "Prev",     "Previous page" },
+        { 4, 15, "Next",     "Next page" },
+        { 5, 13, "Outline",  "Show document outline" },
+        { 6, 10, "Zm-",      "Zoom out" },
+        { 7, 10, "Zm+",      "Zoom in" },
+        { 8, 2,  "AmigaPDF", "Open manual in AmigaPDF" },
+        { 9, 16, "Print",    "Print current page to printer" }
     };
     for (int i = 0; i < 9; i++) {
         tb.tiles[i].tile_id = btns[i].id;
@@ -469,6 +480,7 @@ int main(int argc, char **argv) {
         tb.tiles[i].gfx_type = 3;
         tb.tiles[i].gfx_ptr = btns[i].icon;
         strcpy(tb.tiles[i].label, btns[i].lbl);
+        strncpy(tb.tiles[i].tooltip, btns[i].tip, sizeof(tb.tiles[i].tooltip) - 1);
     }
     (void)amiga_wb_win_chrome(win, 1, &tb, 0);
 
@@ -567,6 +579,22 @@ int main(int argc, char **argv) {
                         g_cur_hit = (g_cur_hit + 1) % g_num_hits;
                         open_manual_idx(g_hits[g_cur_hit].doc_idx, g_hits[g_cur_hit].page_idx, 1);
                     } else if (it == 3) { g_query[0] = '\0'; g_num_hits = 0; g_cur_hit = -1; }
+                } else if (mn == 4) {
+                    if (it == 0) {
+                        (void)amiga_clip_write_ex(0, g_query, (unsigned long)strlen(g_query), 0, "AiXHelp");
+                        g_query[0] = '\0';
+                    } else if (it == 1) {
+                        const char *txt = g_query[0] ? g_query : (g_doc ? g_doc->title : "AmI x64 Help");
+                        (void)amiga_clip_write_ex(0, txt, (unsigned long)strlen(txt), 0, "AiXHelp");
+                    } else if (it == 2) {
+                        char clip[96];
+                        int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+                        if (n > 0) {
+                            clip[n] = '\0';
+                            copy_str(g_query, sizeof(g_query), clip);
+                            run_search(g_query);
+                        }
+                    }
                 }
                 dirty = 1;
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {

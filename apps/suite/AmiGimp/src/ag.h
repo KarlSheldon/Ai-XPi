@@ -343,6 +343,7 @@ typedef struct AgImage {
     int          modified;
     int          layer_count;
     int          active_layer;
+    uint32_t     sel_layers_mask;
     AgLayer      layers[AG_MAX_LAYERS];
     uint32_t    *composite;
     int          chan_vis[4];

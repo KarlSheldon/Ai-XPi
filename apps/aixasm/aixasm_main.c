@@ -58,6 +58,49 @@ static ax_modal_t g_modal = MOD_NONE;
 /* Editor state */
 static char g_src[32768];
 static int  g_src_len = 0;
+static int  g_src_pos = 0;
+static int  g_src_sel = -1;
+
+static void asm_move_cur(int npos, int shift) {
+    if (npos < 0) npos = 0;
+    if (npos > g_src_len) npos = g_src_len;
+    if (shift) { if (g_src_sel < 0) g_src_sel = g_src_pos; }
+    else g_src_sel = -1;
+    g_src_pos = npos;
+    if (shift && g_src_sel == g_src_pos) g_src_sel = -1;
+}
+
+static void asm_del_sel(void) {
+    if (g_src_sel < 0 || g_src_sel == g_src_pos) { g_src_sel = -1; return; }
+    int s = g_src_sel < g_src_pos ? g_src_sel : g_src_pos;
+    int e = g_src_sel < g_src_pos ? g_src_pos : g_src_sel;
+    if (e > g_src_len) e = g_src_len;
+    memmove(g_src + s, g_src + e, (size_t)(g_src_len - e + 1));
+    g_src_len -= (e - s);
+    g_src_pos = s;
+    g_src_sel = -1;
+}
+
+static void asm_line_move(int dir, int shift) {
+    int ls = g_src_pos;
+    while (ls > 0 && g_src[ls - 1] != '\n') ls--;
+    int col = g_src_pos - ls;
+    if (dir < 0) {
+        if (ls == 0) { asm_move_cur(0, shift); return; }
+        int pe = ls - 1, ps = pe;
+        while (ps > 0 && g_src[ps - 1] != '\n') ps--;
+        int pl = pe - ps;
+        asm_move_cur(ps + (col < pl ? col : pl), shift);
+    } else {
+        int le = g_src_pos;
+        while (le < g_src_len && g_src[le] != '\n') le++;
+        if (le >= g_src_len) { asm_move_cur(g_src_len, shift); return; }
+        int ns = le + 1, ne = ns;
+        while (ne < g_src_len && g_src[ne] != '\n') ne++;
+        int nl = ne - ns;
+        asm_move_cur(ns + (col < nl ? col : nl), shift);
+    }
+}
 static int  g_scroll_line = 0;
 static int  g_cursor_line = 0;
 static int  g_sel_start = -1;
@@ -476,6 +519,12 @@ static void render_ui(int win) {
             else if (g_sel_start >= 0 && ln >= g_sel_start && ln <= g_sel_end) ax_rect(mx, ry, mw, 16, 0xFF243B5AU);
             char num[16]; snprintf(num, sizeof(num), "%3d", ln + 1);
             ax_str(mx + 2, ry, num, 0xFF60708CU, 4);
+            int loff = (int)(lp - g_src);
+            int sel0 = -1, sel1 = -1;
+            if (g_src_sel >= 0 && g_src_sel != g_src_pos) {
+                sel0 = g_src_sel < g_src_pos ? g_src_sel : g_src_pos;
+                sel1 = g_src_sel < g_src_pos ? g_src_pos : g_src_sel;
+            }
             if (ll > 0) {
                 uint8_t cls[256];
                 int dl = ll < 255 ? ll : 255;
@@ -483,8 +532,14 @@ static void render_ui(int win) {
                 int maxc = (mw - 42) / 8;
                 if (dl > maxc) dl = maxc;
                 for (int ci = 0; ci < dl; ci++) {
-                    ax_ch(mx + 38 + ci * 8, ry, (unsigned char)lp[ci], aixasm_tok_color(cls[ci]));
+                    int is_sel = (sel0 >= 0 && loff + ci >= sel0 && loff + ci < sel1);
+                    if (is_sel) ax_rect(mx + 38 + ci * 8, ry, 8, 16, 0xFF2B60A8U);
+                    ax_ch(mx + 38 + ci * 8, ry, (unsigned char)lp[ci], is_sel ? 0xFFFFFFFFU : aixasm_tok_color(cls[ci]));
                 }
+            }
+            if (g_src_pos >= loff && g_src_pos <= loff + ll) {
+                int cx = mx + 38 + (g_src_pos - loff) * 8;
+                if (cx < mx + mw - 2) ax_rect(cx, ry, 2, 16, 0xFF7FC8FFU);
             }
         }
     } else if (g_tab == TAB_DISASM) {
@@ -903,53 +958,70 @@ int main(int argc, char **argv) {
     amiga_wb_menu_spec_t ms;
     memset(&ms, 0, sizeof(ms));
     ms.attach_to_win = 1;
-    ms.menu_count = 7;
+    ms.menu_count = 8;
     strcpy(ms.menu_titles[0], "File");
-    strcpy(ms.menu_titles[1], "Assemble");
-    strcpy(ms.menu_titles[2], "Import");
-    strcpy(ms.menu_titles[3], "Debug");
-    strcpy(ms.menu_titles[4], "Views");
-    strcpy(ms.menu_titles[5], "Gemini AI");
-    strcpy(ms.menu_titles[6], "Help");
+    strcpy(ms.menu_titles[1], "Edit");
+    strcpy(ms.menu_titles[2], "Assemble");
+    strcpy(ms.menu_titles[3], "Import");
+    strcpy(ms.menu_titles[4], "Debug");
+    strcpy(ms.menu_titles[5], "Views");
+    strcpy(ms.menu_titles[6], "Gemini AI");
+    strcpy(ms.menu_titles[7], "Help");
     int k = 0;
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "New Source");
-    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Open...");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save As...");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Print...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Quit");
-    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Assemble to Hunk");
-    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Assemble Object (.o)");
-    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Run Native");
-    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Mode: Fixed/Reloc");
-    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Mode: PC-Relative (PIC)");
-    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "From Memory Address...");
-    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "From Running Task...");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Step Into (F7)");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Step Over (F8)");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Continue (F9)");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Reset CPU");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Run Profiler");
-    for (int t = 0; t < 8; t++) { ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, g_tab_names[t]); }
-    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Search Reference...");
-    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Explain Code Block");
-    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Optimize for 68060");
-    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Gemini Settings...");
-    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "About AmI x64 Asm 1.0");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Cut (Ctrl+X)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Copy (Ctrl+C)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Paste (Ctrl+V)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Select All (Ctrl+A)");
+    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Assemble to Hunk (F5)");
+    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Assemble Object (.o)");
+    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Run Native");
+    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Mode: Fixed/Reloc");
+    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Mode: PC-Relative (PIC)");
+    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "From Memory Address...");
+    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "From Running Task...");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Step Into (F7)");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Step Over (F8)");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Continue (F9)");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Reset CPU");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Run Profiler");
+    for (int t = 0; t < 8; t++) { ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, g_tab_names[t]); }
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "Search Reference...");
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "Explain Code Block");
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "Optimize for 68060");
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "Gemini Settings...");
+    ms.items[k].menu_idx = 7; strcpy(ms.items[k++].label, "About AmI x64 Asm 1.0 (F1)");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
     amiga_wb_tb_strip_spec_t tb;
     memset(&tb, 0, sizeof(tb));
-    tb.dock_edge = 0; tb.tile_w = 64; tb.tile_h = 26; tb.pad = 3; tb.gap = 3; tb.count = 10;
-    const struct { uint16_t id, icon; const char *lbl; } btns[10] = {
-        { 1, 1, "New" }, { 2, 3, "Save" }, { 3, 15, "Asm" }, { 4, 14, "Obj" }, { 5, 15, "Run" },
-        { 6, 13, "Step" }, { 7, 16, "Prof" }, { 8, 2, "ImpMem" }, { 9, 12, "Mon" }, { 10, 21, "Gemini" }
+    tb.dock_edge = 0; tb.tile_w = 60; tb.tile_h = 26; tb.pad = 3; tb.gap = 3; tb.count = 11;
+    const struct { uint16_t id, icon; const char *lbl; const char *tip; } btns[11] = {
+        { 1,  1,  "New",    "New 68060 assembly buffer" },
+        { 11, 2,  "Open",   "Open .s / .asm file (File Browser)" },
+        { 2,  3,  "Save",   "Save assembly source (File Browser)" },
+        { 3,  15, "Asm",    "Assemble to Hunk (F5)" },
+        { 4,  14, "Obj",    "Assemble object file (.o)" },
+        { 5,  15, "Run",    "Run native executable" },
+        { 6,  13, "Step",   "Step into instruction (F7)" },
+        { 7,  16, "Prof",   "Run profiler" },
+        { 8,  2,  "ImpMem", "Import & disassemble memory" },
+        { 9,  12, "Mon",    "Open machine monitor" },
+        { 10, 21, "Gemini", "Open Gemini AI assistant" }
     };
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         tb.tiles[i].tile_id = btns[i].id;
         tb.tiles[i].menu_code = 0xFFFF;
         tb.tiles[i].flags = 0x0010;
         tb.tiles[i].gfx_type = 3;
         tb.tiles[i].gfx_ptr = btns[i].icon;
         strcpy(tb.tiles[i].label, btns[i].lbl);
+        strcpy(tb.tiles[i].tooltip, btns[i].tip);
     }
     (void)amiga_wb_win_chrome(win, 1, &tb, 0);
 
@@ -983,8 +1055,27 @@ int main(int argc, char **argv) {
         if (amiga_wb_win_poll_event(win, &ev, 25) > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) running = 0;
             else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
-                if (ev.code == 1) load_default_sample();
-                else if (ev.code == 2 && g_cur_file[0]) (void)aixasm_write_file(g_cur_file, g_src, (size_t)g_src_len);
+                if (ev.code == 1) { load_default_sample(); g_src_pos = g_src_len; g_src_sel = -1; }
+                else if (ev.code == 11) {
+                    char p[256];
+                    if (amiga_wb_open_file_dialog("Open Assembly Source", "/sys/Examples", "*.s;*.asm;*.i;*.txt", p, sizeof(p)) > 0) {
+                        size_t sz = 0; char *b = aixasm_read_file(p, &sz);
+                        if (b) {
+                            if (sz >= sizeof(g_src)) sz = sizeof(g_src) - 1;
+                            memcpy(g_src, b, sz); g_src[sz] = 0; g_src_len = (int)sz; free(b);
+                            g_src_pos = 0; g_src_sel = -1;
+                            snprintf(g_cur_file, sizeof(g_cur_file), "%s", p);
+                        }
+                    }
+                }
+                else if (ev.code == 2) {
+                    if (!g_cur_file[0]) {
+                        char p[256];
+                        if (amiga_wb_save_file_dialog("Save Assembly Source", "/sys/Examples", "untitled.s", "*.s;*.asm", p, sizeof(p)) > 0)
+                            snprintf(g_cur_file, sizeof(g_cur_file), "%s", p);
+                    }
+                    if (g_cur_file[0]) (void)aixasm_write_file(g_cur_file, g_src, (size_t)g_src_len);
+                }
                 else if (ev.code == 3) (void)do_assemble(0);
                 else if (ev.code == 4) (void)do_assemble(1);
                 else if (ev.code == 5) do_run_native();
@@ -997,26 +1088,82 @@ int main(int argc, char **argv) {
             } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
                 uint16_t mn = (uint16_t)(ev.code & 0x1F);
                 uint16_t it = (uint16_t)((ev.code >> 5) & 0x3F);
-                if (mn == 0 && it == 0) load_default_sample();
-                else if (mn == 0 && it == 2) running = 0;
-                else if (mn == 1 && it == 0) (void)do_assemble(0);
-                else if (mn == 1 && it == 1) (void)do_assemble(1);
-                else if (mn == 1 && it == 2) do_run_native();
-                else if (mn == 1 && it == 3) { g_mode = AIXASM_MODE_FIXED; strcpy(g_status, "Mode: FIXED (HUNK_RELOC32)"); }
-                else if (mn == 1 && it == 4) { g_mode = AIXASM_MODE_PIC; strcpy(g_status, "Mode: PIC (PC-Relative, 0 relocs)"); }
-                else if (mn == 2 && it == 0) g_modal = MOD_IMPORT_MEM;
-                else if (mn == 2 && it == 1) { g_task_count = amiga_mem_list_tasks(g_tasks, 32); g_modal = MOD_IMPORT_TASK; }
-                else if (mn == 3 && it == 0) { (void)aixasm_dbg_step_into(&g_dbg); g_tab = TAB_DEBUG; }
-                else if (mn == 3 && it == 1) { (void)aixasm_dbg_step_over(&g_dbg, 50000U); g_tab = TAB_DEBUG; }
-                else if (mn == 3 && it == 2) { (void)aixasm_dbg_continue(&g_dbg, 50000U); g_tab = TAB_DEBUG; }
-                else if (mn == 3 && it == 3) { aixasm_dbg_reset(&g_dbg); g_tab = TAB_DEBUG; }
-                else if (mn == 3 && it == 4) { (void)aixasm_dbg_continue(&g_dbg, 50000U); refresh_prof_text(); g_tab = TAB_PROF; }
-                else if (mn == 4 && it < 8) g_tab = (ax_tab_t)it;
-                else if (mn == 5 && it == 0) { g_tab = TAB_GEMINI; }
-                else if (mn == 5 && it == 1) { g_tab = TAB_GEMINI; start_gemini_async(AIXASM_AI_EXPLAIN); }
-                else if (mn == 5 && it == 2) { g_tab = TAB_GEMINI; start_gemini_async(AIXASM_AI_OPTIMIZE); }
-                else if (mn == 5 && it == 3) { g_modal = MOD_GEMINI_CFG; }
-                else if (mn == 6 && it == 0) strcpy(g_status, "AmI x64 Asm 1.0 — AmI x64 v0.7 68060 IDE (ASM/LINK/DBG/PROF/MON/AI)");
+                if (mn == 0 && it == 0) { load_default_sample(); g_src_pos = g_src_len; g_src_sel = -1; }
+                else if (mn == 0 && it == 1) {
+                    char p[256];
+                    if (amiga_wb_open_file_dialog("Open Assembly Source", "/sys/Examples", "*.s;*.asm;*.i;*.txt", p, sizeof(p)) > 0) {
+                        size_t sz = 0; char *b = aixasm_read_file(p, &sz);
+                        if (b) {
+                            if (sz >= sizeof(g_src)) sz = sizeof(g_src) - 1;
+                            memcpy(g_src, b, sz); g_src[sz] = 0; g_src_len = (int)sz; free(b);
+                            g_src_pos = 0; g_src_sel = -1;
+                            snprintf(g_cur_file, sizeof(g_cur_file), "%s", p);
+                        }
+                    }
+                } else if (mn == 0 && it == 2) {
+                    char p[256];
+                    if (amiga_wb_save_file_dialog("Save Assembly Source As", "/sys/Examples", g_cur_file[0] ? g_cur_file : "untitled.s", "*.s;*.asm", p, sizeof(p)) > 0) {
+                        snprintf(g_cur_file, sizeof(g_cur_file), "%s", p);
+                        (void)aixasm_write_file(g_cur_file, g_src, (size_t)g_src_len);
+                    }
+                } else if (mn == 0 && it == 3) (void)amiga_wb_print_window(win, g_cur_file[0] ? g_cur_file : "AmI x64 Asm", 0, 0);
+                else if (mn == 0 && it == 4) running = 0;
+                else if (mn == 1 && (it == 0 || it == 1)) {
+                    int s = (g_src_sel >= 0 && g_src_sel != g_src_pos) ? (g_src_sel < g_src_pos ? g_src_sel : g_src_pos) : 0;
+                    int e = (g_src_sel >= 0 && g_src_sel != g_src_pos) ? (g_src_sel < g_src_pos ? g_src_pos : g_src_sel) : g_src_len;
+                    if (e > s) {
+                        (void)amiga_clip_write_ex(0, g_src + s, (unsigned long)(e - s), 0U, "AmIx64Asm");
+                        if (it == 0) { memmove(g_src + s, g_src + e, (size_t)(g_src_len - e + 1)); g_src_len -= (e - s); g_src_pos = s; g_src_sel = -1; }
+                    }
+                } else if (mn == 1 && it == 2) {
+                    char cb[2048]; int got = amiga_clip_read(0, cb, sizeof(cb) - 1);
+                    if (got > 0) {
+                        asm_del_sel();
+                        if (g_src_len + got < (int)sizeof(g_src) - 2) {
+                            memmove(g_src + g_src_pos + got, g_src + g_src_pos, (size_t)(g_src_len - g_src_pos + 1));
+                            memcpy(g_src + g_src_pos, cb, (size_t)got);
+                            g_src_len += got; g_src_pos += got;
+                        }
+                    }
+                } else if (mn == 1 && it == 3) { g_src_sel = 0; g_src_pos = g_src_len; }
+                else if (mn == 2 && it == 0) (void)do_assemble(0);
+                else if (mn == 2 && it == 1) (void)do_assemble(1);
+                else if (mn == 2 && it == 2) do_run_native();
+                else if (mn == 2 && it == 3) { g_mode = AIXASM_MODE_FIXED; strcpy(g_status, "Mode: FIXED (HUNK_RELOC32)"); }
+                else if (mn == 2 && it == 4) { g_mode = AIXASM_MODE_PIC; strcpy(g_status, "Mode: PIC (PC-Relative, 0 relocs)"); }
+                else if (mn == 3 && it == 0) g_modal = MOD_IMPORT_MEM;
+                else if (mn == 3 && it == 1) { g_task_count = amiga_mem_list_tasks(g_tasks, 32); g_modal = MOD_IMPORT_TASK; }
+                else if (mn == 4 && it == 0) { (void)aixasm_dbg_step_into(&g_dbg); g_tab = TAB_DEBUG; }
+                else if (mn == 4 && it == 1) { (void)aixasm_dbg_step_over(&g_dbg, 50000U); g_tab = TAB_DEBUG; }
+                else if (mn == 4 && it == 2) { (void)aixasm_dbg_continue(&g_dbg, 50000U); g_tab = TAB_DEBUG; }
+                else if (mn == 4 && it == 3) { aixasm_dbg_reset(&g_dbg); g_tab = TAB_DEBUG; }
+                else if (mn == 4 && it == 4) { (void)aixasm_dbg_continue(&g_dbg, 50000U); refresh_prof_text(); g_tab = TAB_PROF; }
+                else if (mn == 5 && it < 8) g_tab = (ax_tab_t)it;
+                else if (mn == 6 && it == 0) { g_tab = TAB_GEMINI; }
+                else if (mn == 6 && it == 1) { g_tab = TAB_GEMINI; start_gemini_async(AIXASM_AI_EXPLAIN); }
+                else if (mn == 6 && it == 2) { g_tab = TAB_GEMINI; start_gemini_async(AIXASM_AI_OPTIMIZE); }
+                else if (mn == 6 && it == 3) { g_modal = MOD_GEMINI_CFG; }
+                else if (mn == 7 && it == 0) strcpy(g_status, "AmI x64 Asm 1.0 - Arrows move, Shift+Arrows select, F5 Asm, F7/F8/F9 Debug");
+                render_ui(win);
+            } else if (ev.type == AMIGA_WB_EV_RAWKEY) {
+                int shift = (ev.qual & 0x0003U) ? 1 : 0;
+                if (ev.code == 0x50) strcpy(g_status, "Help: Arrows move, Shift+Arrows select, F5 Asm, F7 StepInto, F8 StepOver, F9 Cont");
+                else if (ev.code == 0x54) (void)do_assemble(0);
+                else if (ev.code == 0x56) { (void)aixasm_dbg_step_into(&g_dbg); g_tab = TAB_DEBUG; }
+                else if (ev.code == 0x57) { (void)aixasm_dbg_step_over(&g_dbg, 50000U); g_tab = TAB_DEBUG; }
+                else if (ev.code == 0x58) { (void)aixasm_dbg_continue(&g_dbg, 50000U); g_tab = TAB_DEBUG; }
+                else if (g_tab == TAB_EDITOR) {
+                    if (ev.code == 0x4F) asm_move_cur(g_src_pos - 1, shift);
+                    else if (ev.code == 0x4E) asm_move_cur(g_src_pos + 1, shift);
+                    else if (ev.code == 0x4C) asm_line_move(-1, shift);
+                    else if (ev.code == 0x4D) asm_line_move(1, shift);
+                    else if (ev.code == 0x70) { int ls = g_src_pos; while (ls > 0 && g_src[ls - 1] != '\n') ls--; asm_move_cur(ls, shift); }
+                    else if (ev.code == 0x71) { int le = g_src_pos; while (le < g_src_len && g_src[le] != '\n') le++; asm_move_cur(le, shift); }
+                    else if (ev.code == 0x46) {
+                        if (g_src_sel >= 0 && g_src_sel != g_src_pos) asm_del_sel();
+                        else if (g_src_pos < g_src_len) { memmove(g_src + g_src_pos, g_src + g_src_pos + 1, (size_t)(g_src_len - g_src_pos)); g_src_len--; }
+                    }
+                }
                 render_ui(win);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 if (g_modal == MOD_IMPORT_MEM) {
@@ -1116,9 +1263,18 @@ int main(int argc, char **argv) {
                     else if (ch >= 32 && ch <= 126 && l + 1 < sizeof(g_gemini_query)) { g_gemini_query[l] = (char)ch; g_gemini_query[l + 1] = 0; }
                 } else if (g_tab == TAB_EDITOR) {
                     if (ch == 0x1B) running = 0;
-                    else if ((ch == 8 || ch == 127) && g_src_len > 0) g_src[--g_src_len] = 0;
-                    else if ((ch == '\r' || ch == '\n') && g_src_len < (int)sizeof(g_src) - 2) { g_src[g_src_len++] = '\n'; g_src[g_src_len] = 0; }
-                    else if (ch >= 32 && ch <= 126 && g_src_len < (int)sizeof(g_src) - 2) { g_src[g_src_len++] = (char)ch; g_src[g_src_len] = 0; }
+                    else if (ch == 1) { g_src_sel = 0; g_src_pos = g_src_len; }
+                    else if (ch == 8 || ch == 127) {
+                        if (g_src_sel >= 0 && g_src_sel != g_src_pos) asm_del_sel();
+                        else if (g_src_pos > 0) { memmove(g_src + g_src_pos - 1, g_src + g_src_pos, (size_t)(g_src_len - g_src_pos + 1)); g_src_pos--; g_src_len--; }
+                    } else if (ch == '\r' || ch == '\n') {
+                        asm_del_sel();
+                        if (g_src_len < (int)sizeof(g_src) - 2) { memmove(g_src + g_src_pos + 1, g_src + g_src_pos, (size_t)(g_src_len - g_src_pos + 1)); g_src[g_src_pos++] = '\n'; g_src_len++; }
+                    } else if (ch >= 32 && ch <= 126 && g_src_len < (int)sizeof(g_src) - 2) {
+                        asm_del_sel();
+                        memmove(g_src + g_src_pos + 1, g_src + g_src_pos, (size_t)(g_src_len - g_src_pos + 1));
+                        g_src[g_src_pos++] = (char)ch; g_src_len++;
+                    }
                 } else if (ch == 0x1B) {
                     running = 0;
                 }

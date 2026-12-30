@@ -704,6 +704,27 @@ void ide_render(IdeState *ide)
             }
             snprintf(lnbuf, sizeof(lnbuf), "%5lu", (unsigned long)ln->lineno);
             gfx_draw_text_raw(g, 10, y, lnbuf, c.ed_ln, c.ed_gutter, 0, 1);
+            if (ide->sel_active && !ide->focus_console) {
+                int l0 = ide->sel_anchor_line, c0 = ide->sel_anchor_col;
+                int l1 = ide->cur_line, c1 = ide->cur_col;
+                if (l0 > l1 || (l0 == l1 && c0 > c1)) {
+                    int tl = l0, tc = c0; l0 = l1; c0 = c1; l1 = tl; c1 = tc;
+                }
+                if (li >= l0 && li <= l1 && (l0 != l1 || c0 != c1)) {
+                    int tlen = (int)strlen(txt);
+                    int s0 = (li == l0) ? c0 : 0;
+                    int s1 = (li == l1) ? c1 : tlen;
+                    if (s0 < 0) s0 = 0;
+                    if (s1 > tlen) s1 = tlen;
+                    if (s1 > s0) {
+                        int hx0 = gutter_w + 4 + s0 * 8;
+                        int hx1 = gutter_w + 4 + s1 * 8;
+                        if (hx0 < gutter_w) hx0 = gutter_w;
+                        if (hx1 > g->width) hx1 = g->width;
+                        if (hx1 > hx0) gfx_fill_rect_raw(g, hx0, y - 1, hx1 - hx0, line_h, 3);
+                    }
+                }
+            }
             draw_syntax_line(g, gutter_w + 4, y, g->width - 4, txt, &c, row_bg);
             if (!ide->focus_console && li == ide->cur_line && ide->dialog == IDE_DLG_NONE) {
                 int cx = gutter_w + 4 + ide->cur_col * 8;
@@ -823,50 +844,133 @@ static void dispatch_action(IdeState *ide, int id)
         ide_sync_edit_buf_from_line(ide);
         ide_console_append(ide, "New program.\n", 13);
         break;
-    case 102: /* Open */
-        ide->dialog = IDE_DLG_OPEN;
-        ide->dlg_input[0] = '\0'; ide->dlg_pos = 0;
-        refresh_dir_listing(ide);
+    case 102: { /* Open via unified file browser */
+        extern int ab_plat_file_req(int is_save, const char *title, const char *init_file, char *out_path, size_t cap) __attribute__((weak));
+        char chosen[256];
+        if (ab_plat_file_req && ab_plat_file_req(0, "Open ABasiC Program", "", chosen, sizeof(chosen)) > 0) {
+            if (ab_prog_load(ide->ab, chosen, 0, 1) == 0) {
+                ide->cur_line = 0; ide->cur_col = 0; ide->scroll_row = 0;
+                ide->sel_active = 0;
+                ide_sync_edit_buf_from_line(ide);
+                ide_console_append(ide, "Loaded.\n", 8);
+            } else {
+                ide_console_append(ide, "Load failed.\n", 13);
+            }
+        } else if (!ab_plat_file_req) {
+            ide->dialog = IDE_DLG_OPEN;
+            ide->dlg_input[0] = '\0'; ide->dlg_pos = 0;
+            refresh_dir_listing(ide);
+        }
         break;
+    }
     case 103: /* Save */
         ide_commit_edit_buf(ide);
         if (ide->ab->current_file[0]) {
             ab_prog_save(ide->ab, ide->ab->current_file, 1, 1);
             ide_console_append(ide, "Saved.\n", 7);
         } else {
+            extern int ab_plat_file_req(int is_save, const char *title, const char *init_file, char *out_path, size_t cap) __attribute__((weak));
+            char chosen[256];
+            if (ab_plat_file_req && ab_plat_file_req(1, "Save ABasiC Program", "untitled.bas", chosen, sizeof(chosen)) > 0) {
+                ab_prog_save(ide->ab, chosen, 1, 1);
+                ide_console_append(ide, "Saved.\n", 7);
+            } else if (!ab_plat_file_req) {
+                ide->dialog = IDE_DLG_SAVE;
+                snprintf(ide->dlg_input, sizeof(ide->dlg_input), "untitled.bas");
+                ide->dlg_pos = (int)strlen(ide->dlg_input);
+                refresh_dir_listing(ide);
+            }
+        }
+        break;
+    case 104: { /* Save As */
+        extern int ab_plat_file_req(int is_save, const char *title, const char *init_file, char *out_path, size_t cap) __attribute__((weak));
+        char chosen[256];
+        ide_commit_edit_buf(ide);
+        if (ab_plat_file_req && ab_plat_file_req(1, "Save ABasiC Program As", ide->ab->current_file[0] ? ide->ab->current_file : "untitled.bas", chosen, sizeof(chosen)) > 0) {
+            ab_prog_save(ide->ab, chosen, 1, 1);
+            ide_console_append(ide, "Saved.\n", 7);
+        } else if (!ab_plat_file_req) {
             ide->dialog = IDE_DLG_SAVE;
-            snprintf(ide->dlg_input, sizeof(ide->dlg_input), "untitled.bas");
+            snprintf(ide->dlg_input, sizeof(ide->dlg_input), "%.255s",
+                     ide->ab->current_file[0] ? ide->ab->current_file : "untitled.bas");
             ide->dlg_pos = (int)strlen(ide->dlg_input);
             refresh_dir_listing(ide);
         }
         break;
-    case 104: /* Save As */
-        ide_commit_edit_buf(ide);
-        ide->dialog = IDE_DLG_SAVE;
-        snprintf(ide->dlg_input, sizeof(ide->dlg_input), "%.255s",
-                 ide->ab->current_file[0] ? ide->ab->current_file : "untitled.bas");
-        ide->dlg_pos = (int)strlen(ide->dlg_input);
-        refresh_dir_listing(ide);
-        break;
+    }
     case 109: /* Quit */
         ide->running = 0;
         break;
-    case 201: /* Cut line */
+    case 201: /* Cut selection or line */
+        if (ide->sel_active && ide->sel_anchor_line == ide->cur_line) {
+            int s = ide->sel_anchor_col < ide->cur_col ? ide->sel_anchor_col : ide->cur_col;
+            int e = ide->sel_anchor_col < ide->cur_col ? ide->cur_col : ide->sel_anchor_col;
+            int l = (int)strlen(ide->edit_buf);
+            if (s < 0) s = 0;
+            if (e > l) e = l;
+            if (e > s) {
+                int n = e - s;
+                if (n >= (int)sizeof(ide->clipboard)) n = (int)sizeof(ide->clipboard) - 1;
+                memcpy(ide->clipboard, ide->edit_buf + s, (size_t)n);
+                ide->clipboard[n] = '\0';
+                memmove(ide->edit_buf + s, ide->edit_buf + e, (size_t)(l - e + 1));
+                ide->cur_col = s;
+                ide->sel_active = 0;
+                ide->edit_dirty = 1;
+                break;
+            }
+        }
         snprintf(ide->clipboard, sizeof(ide->clipboard), "%s", ide->edit_buf);
         if ((size_t)ide->cur_line < ide->ab->line_count) {
             ab_prog_delete_line(ide->ab, ide->ab->lines[ide->cur_line].lineno);
             if (ide->cur_line >= (int)ide->ab->line_count && ide->cur_line > 0) ide->cur_line--;
+            ide->sel_active = 0;
             ide_sync_edit_buf_from_line(ide);
         }
         break;
-    case 202: /* Copy line */
+    case 202: /* Copy selection or line */
+        if (ide->sel_active && ide->sel_anchor_line == ide->cur_line) {
+            int s = ide->sel_anchor_col < ide->cur_col ? ide->sel_anchor_col : ide->cur_col;
+            int e = ide->sel_anchor_col < ide->cur_col ? ide->cur_col : ide->sel_anchor_col;
+            int l = (int)strlen(ide->edit_buf);
+            if (s < 0) s = 0;
+            if (e > l) e = l;
+            if (e > s) {
+                int n = e - s;
+                if (n >= (int)sizeof(ide->clipboard)) n = (int)sizeof(ide->clipboard) - 1;
+                memcpy(ide->clipboard, ide->edit_buf + s, (size_t)n);
+                ide->clipboard[n] = '\0';
+                break;
+            }
+        }
         snprintf(ide->clipboard, sizeof(ide->clipboard), "%s", ide->edit_buf);
         break;
-    case 203: /* Paste line */
+    case 203: /* Paste */
         if (ide->clipboard[0]) {
-            snprintf(ide->edit_buf, sizeof(ide->edit_buf), "%s", ide->clipboard);
-            ide->edit_dirty = 1;
-            ide_commit_edit_buf(ide);
+            if (ide->sel_active && ide->sel_anchor_line == ide->cur_line) {
+                int s = ide->sel_anchor_col < ide->cur_col ? ide->sel_anchor_col : ide->cur_col;
+                int e = ide->sel_anchor_col < ide->cur_col ? ide->cur_col : ide->sel_anchor_col;
+                int l = (int)strlen(ide->edit_buf);
+                if (s < 0) s = 0;
+                if (e > l) e = l;
+                if (e > s) {
+                    memmove(ide->edit_buf + s, ide->edit_buf + e, (size_t)(l - e + 1));
+                    ide->cur_col = s;
+                }
+                ide->sel_active = 0;
+            }
+            int l = (int)strlen(ide->edit_buf);
+            int pl = (int)strlen(ide->clipboard);
+            if (l + pl < ABASIC_MAX_LINE_LEN) {
+                memmove(ide->edit_buf + ide->cur_col + pl, ide->edit_buf + ide->cur_col, (size_t)(l - ide->cur_col + 1));
+                memcpy(ide->edit_buf + ide->cur_col, ide->clipboard, (size_t)pl);
+                ide->cur_col += pl;
+                ide->edit_dirty = 1;
+            } else {
+                snprintf(ide->edit_buf, sizeof(ide->edit_buf), "%s", ide->clipboard);
+                ide->edit_dirty = 1;
+                ide_commit_edit_buf(ide);
+            }
         }
         break;
     case 204: /* Find */
@@ -1392,23 +1496,69 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
         } else if (ev->y >= ide->split_y) {
             ide_commit_edit_buf(ide);
             ide->focus_console = 1;
+            ide->sel_dragging = 0;
             return 1;
         } else {
             int row = (ev->y - ide->toolbar_h) / 10 + ide->scroll_row;
             ide_commit_edit_buf(ide);
             ide->focus_console = 0;
             if (row >= 0 && (size_t)row < ide->ab->line_count) {
-                ide->cur_line = row;
                 if (ev->x < 56) {
+                    ide->cur_line = row;
                     ide->ab->lines[row].breakpoint ^= 1;
+                    ide->sel_active = 0;
                 } else {
-                    ide->cur_col = (ev->x - 60) / 8;
-                    if (ide->cur_col < 0) ide->cur_col = 0;
+                    int col = (ev->x - 60) / 8;
+                    if (col < 0) col = 0;
+                    if (ev->mods & GFX_MOD_SHIFT) {
+                        if (!ide->sel_active) {
+                            ide->sel_anchor_line = ide->cur_line;
+                            ide->sel_anchor_col = ide->cur_col;
+                            ide->sel_active = 1;
+                        }
+                    } else {
+                        ide->sel_active = 0;
+                        ide->sel_anchor_line = row;
+                        ide->sel_anchor_col = col;
+                    }
+                    ide->cur_line = row;
+                    ide_sync_edit_buf_from_line(ide);
+                    {
+                        int l = (int)strlen(ide->edit_buf);
+                        if (col > l) col = l;
+                    }
+                    if (!(ev->mods & GFX_MOD_SHIFT)) ide->sel_anchor_col = col;
+                    ide->cur_col = col;
+                    ide->sel_dragging = 1;
+                    return 1;
                 }
                 ide_sync_edit_buf_from_line(ide);
             }
             return 1;
         }
+    }
+    if (ev->type == GFX_EVT_MOUSE_MOVE && ide->sel_dragging && !ide->focus_console && ide->dialog == IDE_DLG_NONE) {
+        if (ev->y >= ide->toolbar_h && ev->y < ide->split_y && ide->ab->line_count > 0) {
+            int row = (ev->y - ide->toolbar_h) / 10 + ide->scroll_row;
+            int col = (ev->x - 60) / 8;
+            if (row < 0) row = 0;
+            if (row >= (int)ide->ab->line_count) row = (int)ide->ab->line_count - 1;
+            if (col < 0) col = 0;
+            if (row != ide->cur_line) {
+                ide_commit_edit_buf(ide);
+                ide->cur_line = row;
+                ide_sync_edit_buf_from_line(ide);
+            }
+            int l = (int)strlen(ide->edit_buf);
+            if (col > l) col = l;
+            ide->cur_col = col;
+            ide->sel_active = (ide->cur_line != ide->sel_anchor_line || ide->cur_col != ide->sel_anchor_col);
+            return 1;
+        }
+    }
+    if (ev->type == GFX_EVT_MOUSE_UP && ide->sel_dragging) {
+        ide->sel_dragging = 0;
+        return 1;
     }
 
     if (ev->type == GFX_EVT_KEY) {
@@ -1430,6 +1580,18 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
         if ((ev->mods & GFX_MOD_CTRL) && (k == 'g' || k == 'G' || k == 7)) { dispatch_action(ide, 602); return 1; }
         if ((ev->mods & GFX_MOD_CTRL) && (k == 'p' || k == 'P' || k == 16)) { dispatch_action(ide, 603); return 1; }
         if ((ev->mods & GFX_MOD_CTRL) && (k == 'k' || k == 'K' || k == 11)) { dispatch_action(ide, 601); return 1; }
+        if ((ev->mods & GFX_MOD_CTRL) && (k == 'x' || k == 'X' || k == 24)) { dispatch_action(ide, 201); return 1; }
+        if ((ev->mods & GFX_MOD_CTRL) && (k == 'c' || k == 'C' || k == 3))  { dispatch_action(ide, 202); return 1; }
+        if ((ev->mods & GFX_MOD_CTRL) && (k == 'v' || k == 'V' || k == 22)) { dispatch_action(ide, 203); return 1; }
+        if ((ev->mods & GFX_MOD_CTRL) && (k == 'a' || k == 'A' || k == 1)) {
+            if (!ide->focus_console) {
+                ide->sel_anchor_line = ide->cur_line;
+                ide->sel_anchor_col = 0;
+                ide->cur_col = (int)strlen(ide->edit_buf);
+                ide->sel_active = (ide->cur_col > 0);
+            }
+            return 1;
+        }
 
         if (ide->focus_console) {
             if (k == '\r' || k == '\n') {
@@ -1457,22 +1619,56 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
             }
         } else {
             int len = (int)strlen(ide->edit_buf);
-            if (k == GFX_KEY_UP && ide->cur_line > 0) {
-                ide_commit_edit_buf(ide);
-                ide->cur_line--;
-                ide_sync_edit_buf_from_line(ide);
+            int shift = (ev->mods & GFX_MOD_SHIFT) ? 1 : 0;
+            if (k == GFX_KEY_UP || k == GFX_KEY_DOWN || k == GFX_KEY_LEFT ||
+                k == GFX_KEY_RIGHT || k == GFX_KEY_HOME || k == GFX_KEY_END) {
+                if (shift) {
+                    if (!ide->sel_active) {
+                        ide->sel_anchor_line = ide->cur_line;
+                        ide->sel_anchor_col = ide->cur_col;
+                        ide->sel_active = 1;
+                    }
+                } else {
+                    ide->sel_active = 0;
+                }
+                if (k == GFX_KEY_UP && ide->cur_line > 0) {
+                    ide_commit_edit_buf(ide);
+                    ide->cur_line--;
+                    ide_sync_edit_buf_from_line(ide);
+                    if (ide->cur_col > (int)strlen(ide->edit_buf)) ide->cur_col = (int)strlen(ide->edit_buf);
+                } else if (k == GFX_KEY_DOWN && ide->cur_line + 1 < (int)ide->ab->line_count) {
+                    ide_commit_edit_buf(ide);
+                    ide->cur_line++;
+                    ide_sync_edit_buf_from_line(ide);
+                    if (ide->cur_col > (int)strlen(ide->edit_buf)) ide->cur_col = (int)strlen(ide->edit_buf);
+                } else if (k == GFX_KEY_LEFT) {
+                    if (ide->cur_col > 0) ide->cur_col--;
+                    else if (ide->cur_line > 0) {
+                        ide_commit_edit_buf(ide);
+                        ide->cur_line--;
+                        ide_sync_edit_buf_from_line(ide);
+                        ide->cur_col = (int)strlen(ide->edit_buf);
+                    }
+                } else if (k == GFX_KEY_RIGHT) {
+                    if (ide->cur_col < len) ide->cur_col++;
+                    else if (ide->cur_line + 1 < (int)ide->ab->line_count) {
+                        ide_commit_edit_buf(ide);
+                        ide->cur_line++;
+                        ide_sync_edit_buf_from_line(ide);
+                        ide->cur_col = 0;
+                    }
+                } else if (k == GFX_KEY_HOME) {
+                    ide->cur_col = 0;
+                } else if (k == GFX_KEY_END) {
+                    ide->cur_col = len;
+                }
+                if (shift && ide->cur_line == ide->sel_anchor_line && ide->cur_col == ide->sel_anchor_col)
+                    ide->sel_active = 0;
                 return 1;
             }
-            if (k == GFX_KEY_DOWN && ide->cur_line + 1 < (int)ide->ab->line_count) {
-                ide_commit_edit_buf(ide);
-                ide->cur_line++;
-                ide_sync_edit_buf_from_line(ide);
-                return 1;
-            }
-            if (k == GFX_KEY_LEFT && ide->cur_col > 0) { ide->cur_col--; return 1; }
-            if (k == GFX_KEY_RIGHT && ide->cur_col < len) { ide->cur_col++; return 1; }
             if (k == '\r' || k == '\n') {
                 uint32_t new_ln = 10;
+                ide->sel_active = 0;
                 ide_commit_edit_buf(ide);
                 if (ide->ab->line_count > 0) {
                     if ((size_t)ide->cur_line + 1 < ide->ab->line_count) {
@@ -1489,20 +1685,57 @@ int ide_handle_event(IdeState *ide, const GfxEvent *ev)
                 ide_sync_edit_buf_from_line(ide);
                 return 1;
             }
-            if (k == '\b' && ide->cur_col > 0) {
-                memmove(&ide->edit_buf[ide->cur_col - 1], &ide->edit_buf[ide->cur_col],
-                        (size_t)(len - ide->cur_col + 1));
-                ide->cur_col--;
-                ide->edit_dirty = 1;
-                return 1;
+            if (k == '\b' || k == 127) {
+                if (ide->sel_active && ide->sel_anchor_line == ide->cur_line && ide->sel_anchor_col != ide->cur_col) {
+                    int s = ide->sel_anchor_col < ide->cur_col ? ide->sel_anchor_col : ide->cur_col;
+                    int e = ide->sel_anchor_col < ide->cur_col ? ide->cur_col : ide->sel_anchor_col;
+                    if (s < 0) s = 0;
+                    if (e > len) e = len;
+                    memmove(&ide->edit_buf[s], &ide->edit_buf[e], (size_t)(len - e + 1));
+                    ide->cur_col = s;
+                    ide->sel_active = 0;
+                    ide->edit_dirty = 1;
+                    return 1;
+                }
+                if (ide->cur_col > 0) {
+                    memmove(&ide->edit_buf[ide->cur_col - 1], &ide->edit_buf[ide->cur_col],
+                            (size_t)(len - ide->cur_col + 1));
+                    ide->cur_col--;
+                    ide->sel_active = 0;
+                    ide->edit_dirty = 1;
+                    return 1;
+                }
             }
-            if (k == GFX_KEY_DELETE && ide->cur_col < len) {
-                memmove(&ide->edit_buf[ide->cur_col], &ide->edit_buf[ide->cur_col + 1],
-                        (size_t)(len - ide->cur_col));
-                ide->edit_dirty = 1;
-                return 1;
+            if (k == GFX_KEY_DELETE) {
+                if (ide->sel_active && ide->sel_anchor_line == ide->cur_line && ide->sel_anchor_col != ide->cur_col) {
+                    int s = ide->sel_anchor_col < ide->cur_col ? ide->sel_anchor_col : ide->cur_col;
+                    int e = ide->sel_anchor_col < ide->cur_col ? ide->cur_col : ide->sel_anchor_col;
+                    if (s < 0) s = 0;
+                    if (e > len) e = len;
+                    memmove(&ide->edit_buf[s], &ide->edit_buf[e], (size_t)(len - e + 1));
+                    ide->cur_col = s;
+                    ide->sel_active = 0;
+                    ide->edit_dirty = 1;
+                    return 1;
+                }
+                if (ide->cur_col < len) {
+                    memmove(&ide->edit_buf[ide->cur_col], &ide->edit_buf[ide->cur_col + 1],
+                            (size_t)(len - ide->cur_col));
+                    ide->edit_dirty = 1;
+                    return 1;
+                }
             }
             if (k >= 32 && k <= 126 && len + 1 < ABASIC_MAX_LINE_LEN) {
+                if (ide->sel_active && ide->sel_anchor_line == ide->cur_line && ide->sel_anchor_col != ide->cur_col) {
+                    int s = ide->sel_anchor_col < ide->cur_col ? ide->sel_anchor_col : ide->cur_col;
+                    int e = ide->sel_anchor_col < ide->cur_col ? ide->cur_col : ide->sel_anchor_col;
+                    if (s < 0) s = 0;
+                    if (e > len) e = len;
+                    memmove(&ide->edit_buf[s], &ide->edit_buf[e], (size_t)(len - e + 1));
+                    ide->cur_col = s;
+                    len = (int)strlen(ide->edit_buf);
+                    ide->sel_active = 0;
+                }
                 memmove(&ide->edit_buf[ide->cur_col + 1], &ide->edit_buf[ide->cur_col],
                         (size_t)(len - ide->cur_col + 1));
                 ide->edit_buf[ide->cur_col++] = (char)k;

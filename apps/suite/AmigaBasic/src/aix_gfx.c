@@ -199,6 +199,73 @@ static void sync_lut(const GfxContext *g)
     for (int i = 0; i < 256; i++) s_lut[i] = g->palette_argb[i] | 0xFF000000U;
 }
 
+int ab_plat_file_req(int is_save, const char *title, const char *init_file, char *out_path, size_t cap)
+{
+    if (!out_path || cap == 0) return 0;
+    return amiga_wb_file_req_ex(is_save ? AMIGA_FREQ_MODE_SAVE : AMIGA_FREQ_MODE_OPEN, 0,
+                                title ? title : (is_save ? "Save BASIC" : "Open BASIC"),
+                                "/sys/Examples", init_file ? init_file : "",
+                                "*.bas;*.b;*.txt", out_path, (unsigned long)cap) > 0 ? 1 : 0;
+}
+
+static void attach_ab_menus(int win)
+{
+    amiga_wb_menu_spec_t ms;
+    int n = 0;
+    memset(&ms, 0, sizeof(ms));
+    ms.menu_count = 4;
+    strcpy(ms.menu_titles[0], "Project");
+    strcpy(ms.menu_titles[1], "Edit");
+    strcpy(ms.menu_titles[2], "Run");
+    strcpy(ms.menu_titles[3], "Help");
+    #define MI(m, fl, sc, lb) do { \
+        ms.items[n].menu_idx = (m); ms.items[n].flags = (fl); \
+        ms.items[n].shortcut = (sc); snprintf(ms.items[n].label, 40, "%s", (lb)); n++; \
+    } while (0)
+    MI(0, 0, 'N', "New");
+    MI(0, 0, 'O', "Open...");
+    MI(0, 0, 'S', "Save");
+    MI(0, 0, 0,   "Save As...");
+    MI(0, 0, 'P', "Print...");
+    MI(0, 1, 0,   "");
+    MI(0, 0, 'Q', "Quit");
+    MI(1, 0, 'X', "Cut");
+    MI(1, 0, 'C', "Copy");
+    MI(1, 0, 'V', "Paste");
+    MI(1, 1, 0,   "");
+    MI(1, 0, 'F', "Find...");
+    MI(1, 0, 0,   "Clear Line");
+    MI(2, 0, 'R', "Run (F5)");
+    MI(2, 0, 0,   "Step (F8)");
+    MI(2, 0, 0,   "Stop");
+    MI(2, 0, 'B', "Breakpoint");
+    MI(2, 0, 0,   "Variables (F6)");
+    MI(2, 0, 0,   "Output (F10)");
+    MI(2, 0, 0,   "GitHub");
+    MI(3, 0, 'H', "Reference (F1)");
+    #undef MI
+    ms.item_count = (uint32_t)n;
+    (void)amiga_wb_win_chrome(win, 0, &ms, 1);
+}
+
+static int menu_to_ab_cmd(uint32_t code)
+{
+    int m = (int)(code & 0x1FU), it = (int)((code >> 5) & 0x3FU);
+    if (m == 0) {
+        static const int c[7] = { 101, 102, 103, 104, 105, 0, 109 };
+        return (it >= 0 && it < 7) ? c[it] : 0;
+    } else if (m == 1) {
+        static const int c[6] = { 201, 202, 203, 0, 204, 205 };
+        return (it >= 0 && it < 6) ? c[it] : 0;
+    } else if (m == 2) {
+        static const int c[7] = { 301, 302, 303, 304, 305, 306, 602 };
+        return (it >= 0 && it < 7) ? c[it] : 0;
+    } else if (m == 3) {
+        return 501;
+    }
+    return 0;
+}
+
 int gfx_plat_open(GfxContext *g, int display_pref, int width, int height,
                   int depth, int is_ide, const char *title,
                   char *errbuf, size_t errcap)
@@ -217,8 +284,10 @@ int gfx_plat_open(GfxContext *g, int display_pref, int width, int height,
 
     if (s_wb_win >= 0) amiga_wb_win_close(s_wb_win);
     s_wb_win = amiga_wb_win_open_at(title ? title : "AmigaBasic (AmI x64 OS RTG)",
-                                    32, 28, (unsigned long)width, (unsigned long)height, 0UL);
+                                    32, 28, (unsigned long)width, (unsigned long)height,
+                                    is_ide ? AMIGA_WB_WIN_MENU : 0UL);
     if (s_wb_win < 0) return -1;
+    if (is_ide) attach_ab_menus(s_wb_win);
     if (s_argb_w != width || s_argb_h != height) {
         free(s_argb);
         s_argb = (uint32_t *)malloc((size_t)width * (size_t)height * 4U);
@@ -260,12 +329,55 @@ void gfx_plat_present(GfxContext *g)
     }
 }
 
+static unsigned int qual_to_gfx_mods(uint32_t q)
+{
+    unsigned int m = 0;
+    if (q & 0x0003U) m |= GFX_MOD_SHIFT;
+    if (q & 0x0008U) m |= GFX_MOD_CTRL;
+    if (q & 0x0030U) m |= GFX_MOD_ALT;
+    if (q & 0x00C0U) m |= GFX_MOD_AMIGA;
+    return m;
+}
+
+static int rawkey_to_gfx_key(uint32_t rk)
+{
+    switch (rk & 0x7FU) {
+    case 0x4C: return GFX_KEY_UP;
+    case 0x4D: return GFX_KEY_DOWN;
+    case 0x4E: return GFX_KEY_RIGHT;
+    case 0x4F: return GFX_KEY_LEFT;
+    case 0x70: return GFX_KEY_HOME;
+    case 0x71: return GFX_KEY_END;
+    case 0x48: case 0x3F: return GFX_KEY_PGUP;
+    case 0x49: case 0x1F: return GFX_KEY_PGDN;
+    case 0x41: return '\b';
+    case 0x46: return GFX_KEY_DELETE;
+    case 0x44: return '\r';
+    case 0x42: return '\t';
+    case 0x45: return 27;
+    case 0x5F: return GFX_KEY_HELP;
+    case 0x50: return GFX_KEY_F1;
+    case 0x51: return GFX_KEY_F2;
+    case 0x52: return GFX_KEY_F3;
+    case 0x53: return GFX_KEY_F4;
+    case 0x54: return GFX_KEY_F5;
+    case 0x55: return GFX_KEY_F6;
+    case 0x56: return GFX_KEY_F7;
+    case 0x57: return GFX_KEY_F8;
+    case 0x58: return GFX_KEY_F9;
+    case 0x59: return GFX_KEY_F10;
+    default:   return 0;
+    }
+}
+
 static int poll_one(GfxContext *g, GfxEvent *ev, unsigned long wait_ms)
 {
     amiga_wb_event_t wev;
     if (!ev || s_wb_win < 0) return 0;
     memset(ev, 0, sizeof(*ev));
     if (amiga_wb_win_poll_event(s_wb_win, &wev, wait_ms) > 0) {
+        unsigned int mods = qual_to_gfx_mods(wev.qual);
+        ev->mods = mods;
         if (wev.type == AMIGA_WB_EV_CLOSE) { ev->type = GFX_EVT_CLOSE; return 1; }
         if (wev.type == AMIGA_WB_EV_MOUSE_DOWN) {
             ev->type = GFX_EVT_MOUSE_DOWN; ev->x = wev.x; ev->y = wev.y;
@@ -282,8 +394,20 @@ static int poll_one(GfxContext *g, GfxEvent *ev, unsigned long wait_ms)
             if (g) { g->mouse_x = wev.x; g->mouse_y = wev.y; }
             return 1;
         }
+        if (wev.type == AMIGA_WB_EV_MENUPICK) {
+            int cid = menu_to_ab_cmd(wev.code);
+            if (cid == 105) { (void)amiga_wb_print_window(s_wb_win, "AmigaBasic Program", 0, 0); return 0; }
+            if (cid) { ev->type = GFX_EVT_MENU; ev->menu_id = cid; return 1; }
+            return 0;
+        }
+        if (wev.type == AMIGA_WB_EV_RAWKEY) {
+            int k = rawkey_to_gfx_key(wev.code);
+            if (k) { ev->type = GFX_EVT_KEY; ev->key = k; return 1; }
+        }
         if (wev.type == AMIGA_WB_EV_KEY) {
-            ev->type = GFX_EVT_KEY; ev->key = (int)(wev.code & 0xFFU); return 1;
+            int k = (int)(wev.code & 0xFFU);
+            if ((mods & GFX_MOD_CTRL) && k >= 1 && k <= 26) k = 'a' + (k - 1);
+            ev->type = GFX_EVT_KEY; ev->key = k; return 1;
         }
     }
     if (s_hold_ms > 0) {

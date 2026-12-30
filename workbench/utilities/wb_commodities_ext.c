@@ -190,6 +190,7 @@ static void winsw_cmd(LONG cmd) {
 
 #define WS_MAX_WINS 24
 typedef struct ws_st {
+    struct Window *self_win;
     struct Window *wins[WS_MAX_WINS];
     char labels[WS_MAX_WINS + 1][72];
     const char *ptrs[WS_MAX_WINS + 1];
@@ -197,17 +198,35 @@ typedef struct ws_st {
     struct Gadget *glist, *g_list;
 } ws_st_t;
 
+static struct Window *g_winsw_win = NULL;
+
+static BOOL ws_win_is_live(struct Window *target) {
+    if (!target) return FALSE;
+    struct Window *all[64];
+    int n = intuition_get_window_list(all, 64);
+    for (int i = 0; i < n; i++) {
+        if (all[i] == target) return TRUE;
+    }
+    return FALSE;
+}
+
 static void ws_refresh(ws_st_t *ws) {
-    ws->count = intuition_get_window_list(ws->wins, WS_MAX_WINS);
-    for (int i = 0; i < ws->count; i++) {
-        struct Window *tw = ws->wins[i];
-        const char *ttl = (tw && tw->Title) ? tw->Title : "(untitled)";
-        wb_snprintf(ws->labels[i], sizeof(ws->labels[i]), "%s%s (%dx%d)",
-                    (tw && tw->IsIconified) ? "[Icon] " : "", ttl,
-                    tw ? (int)tw->Width : 0, tw ? (int)tw->Height : 0);
-        ws->ptrs[i] = ws->labels[i];
+    struct Window *all[WS_MAX_WINS + 1];
+    int total = intuition_get_window_list(all, WS_MAX_WINS + 1);
+    ws->count = 0;
+    for (int i = 0; i < total && ws->count < WS_MAX_WINS; i++) {
+        struct Window *tw = all[i];
+        if (!tw || tw == ws->self_win) continue;
+        ws->wins[ws->count] = tw;
+        const char *ttl = (tw->Title) ? tw->Title : "(untitled)";
+        wb_snprintf(ws->labels[ws->count], sizeof(ws->labels[ws->count]), "%s%s (%dx%d)",
+                    tw->IsIconified ? "[Icon] " : "", ttl,
+                    (int)tw->Width, (int)tw->Height);
+        ws->ptrs[ws->count] = ws->labels[ws->count];
+        ws->count++;
     }
     ws->ptrs[ws->count] = NULL;
+    if (ws->sel < 0) ws->sel = 0;
     if (ws->sel >= ws->count) ws->sel = (ws->count > 0) ? ws->count - 1 : 0;
     gt_gadget_ext_t *lex = gt_ensure_ext(ws->g_list);
     if (lex) {
@@ -217,8 +236,16 @@ static void ws_refresh(ws_st_t *ws) {
     }
 }
 static void ws_close(struct Window *w) {
-    ws_st_t *ws = (ws_st_t *)w->UserData; struct Gadget *gl = ws ? ws->glist : NULL;
-    w->UserData = NULL; CloseWindow(w); if (gl) FreeGadgets(gl); if (ws) wb_free(ws);
+    if (!w) return;
+    ws_st_t *ws = (ws_st_t *)w->UserData;
+    struct Gadget *gl = ws ? ws->glist : NULL;
+    w->UserData = NULL;
+    w->OnClose = NULL;
+    w->OnEvent = NULL;
+    if (g_winsw_win == w) g_winsw_win = NULL;
+    CloseWindow(w);
+    if (gl) FreeGadgets(gl);
+    if (ws) wb_free(ws);
 }
 static void ws_ev(struct Window *w, struct IntuiMessage *m) {
     ws_st_t *ws = (ws_st_t *)w->UserData;
@@ -231,20 +258,22 @@ static void ws_ev(struct Window *w, struct IntuiMessage *m) {
         else if (g->GadgetID == 6) { ws_refresh(ws); }
         else if (ws->sel >= 0 && ws->sel < ws->count) {
             struct Window *tw = ws->wins[ws->sel];
-            if (g->GadgetID == 2 && tw) {
+            if (!ws_win_is_live(tw)) { ws_refresh(ws); intuition_redraw_window(w); return; }
+            if (g->GadgetID == 2) {
                 if (tw->IsIconified) UniconifyWindow(tw);
                 WindowToFront(tw);
                 ActivateWindow(tw);
                 intuition_redraw_all();
                 return;
-            } else if (g->GadgetID == 3 && tw) {
+            } else if (g->GadgetID == 3) {
                 if (tw->IsIconified) UniconifyWindow(tw);
                 ws_refresh(ws);
-            } else if (g->GadgetID == 4 && tw) {
+            } else if (g->GadgetID == 4) {
                 if (!tw->IsIconified) IconifyWindow(tw);
                 ws_refresh(ws);
-            } else if (g->GadgetID == 5 && tw && tw != w) {
+            } else if (g->GadgetID == 5 && tw != w) {
                 if (tw->OnClose) tw->OnClose(tw);
+                else if (tw->OnEvent || tw->UserPort) intuition_post_msg(tw, IDCMP_CLOSEWINDOW, 0, 0, NULL);
                 else CloseWindow(tw);
                 ws_refresh(ws);
             }
@@ -253,6 +282,15 @@ static void ws_ev(struct Window *w, struct IntuiMessage *m) {
     }
 }
 void wb_app_winswitcher(void) {
+    if (g_winsw_win && ws_win_is_live(g_winsw_win)) {
+        ws_st_t *ws = (ws_st_t *)g_winsw_win->UserData;
+        if (g_winsw_win->IsIconified) UniconifyWindow(g_winsw_win);
+        WindowToFront(g_winsw_win);
+        ActivateWindow(g_winsw_win);
+        if (ws) ws_refresh(ws);
+        intuition_redraw_all();
+        return;
+    }
     ws_st_t *ws = (ws_st_t *)wb_zalloc(sizeof(ws_st_t));
     if (!ws) return;
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
@@ -277,8 +315,16 @@ void wb_app_winswitcher(void) {
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)ws }, { TAG_DONE, 0 }
     };
     struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) { w->OnEvent = ws_ev; w->OnClose = ws_close; }
-    else { FreeGadgets(glist); wb_free(ws); }
+    if (w) {
+        w->OnEvent = ws_ev;
+        w->OnClose = ws_close;
+        ws->self_win = w;
+        g_winsw_win = w;
+        ws_refresh(ws);
+    } else {
+        FreeGadgets(glist);
+        wb_free(ws);
+    }
     intuition_redraw_all();
 }
 

@@ -206,12 +206,13 @@ static void setup_chrome(opus_app_t *app) {
     amiga_wb_menu_spec_t ms;
     memset(&ms, 0, sizeof(ms));
     ms.attach_to_win = 1;
-    ms.menu_count = 5;
+    ms.menu_count = 6;
     strcpy(ms.menu_titles[0], "Project");
     strcpy(ms.menu_titles[1], "Files");
     strcpy(ms.menu_titles[2], "Listers");
     strcpy(ms.menu_titles[3], "Buttons");
     strcpy(ms.menu_titles[4], "Tools");
+    strcpy(ms.menu_titles[5], "Edit");
     int k = 0;
     /* Project (0) */
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Open Selected");
@@ -219,9 +220,9 @@ static void setup_chrome(opus_app_t *app) {
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "View Hex");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Edit (MEmacs)");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Open WB Drawer");
-    ms.items[k].menu_idx = 0; ms.items[k].flags = 1; strcpy(ms.items[k++].label, "-");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save Config");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Reload Config");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Print...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "About AmI x64 Opus");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Quit");
     /* Files (1) */
@@ -243,7 +244,6 @@ static void setup_chrome(opus_app_t *app) {
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Select None");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Invert Selection");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Select Pattern...");
-    ms.items[k].menu_idx = 2; ms.items[k].flags = 1; strcpy(ms.items[k++].label, "-");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Swap Left/Right");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Dest = Source");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Parent Dir");
@@ -256,8 +256,6 @@ static void setup_chrome(opus_app_t *app) {
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Bank 1: FileOps");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Bank 2: Apps/Rx");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Bank 3: User");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Bank 4: User");
-    ms.items[k].menu_idx = 3; ms.items[k].flags = 1; strcpy(ms.items[k++].label, "-");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Toggle Edit Mode");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Edit Bank Btn 1");
     ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Save Button Bank");
@@ -266,6 +264,10 @@ static void setup_chrome(opus_app_t *app) {
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Find Files...");
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Shell Command...");
     ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Run ARexx...");
+    /* Edit (5) */
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Cut Path");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Copy Path");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Paste Path");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(app->win, 0, &ms, 1);
 
@@ -864,8 +866,21 @@ static void handle_menu(opus_app_t *app, int mn, int it) {
             case 2: opus_op_open_viewer(app, 1); break;
             case 3: opus_exec_app(app, "/usr/bin/memacs {f}", 1); break;
             case 4: opus_exec_builtin(app, "OPENWB"); break;
-            case 6: opus_save_config(app, 1); break;
-            case 7: opus_load_config(app); opus_set_status(app, COL_OK, "Reloaded config"); break;
+            case 5: opus_save_config(app, 1); break;
+            case 6: opus_load_config(app); opus_set_status(app, COL_OK, "Reloaded config"); break;
+            case 7: {
+                opus_pane_t *p = &app->pane[app->active];
+                if (p->cursor >= 0 && p->cursor < p->count && !p->entries[p->cursor].is_dir) {
+                    char fp[512];
+                    snprintf(fp, sizeof(fp), "%s/%s", p->path, p->entries[p->cursor].name);
+                    (void)amiga_wb_print_file(fp);
+                    opus_set_status(app, COL_OK, "Printing file (PDF default if no printer)");
+                } else {
+                    (void)amiga_wb_print_window(app->win, "AmI x64 Opus", 0, 0);
+                    opus_set_status(app, COL_OK, "Printing lister (PDF default if no printer)");
+                }
+                break;
+            }
             case 8: app->modal = MODAL_ABOUT; break;
             case 9: app->running = 0; break;
         }
@@ -892,28 +907,50 @@ static void handle_menu(opus_app_t *app, int mn, int it) {
             case 1: opus_exec_builtin(app, "NONE"); break;
             case 2: opus_exec_builtin(app, "INVERT"); break;
             case 3: opus_open_prompt(app, PRM_SELECT_PAT, "Select Pattern", "Glob pattern (e.g. *.c):", "*.txt"); break;
-            case 5: opus_exec_builtin(app, "SWAP"); break;
-            case 6: opus_exec_builtin(app, "CLONEPANE"); break;
-            case 7: opus_exec_builtin(app, "PARENT"); break;
-            case 8: opus_open_prompt(app, PRM_GOTO_PATH, "Go To Directory", "Path (POSIX or SYS:/RAM:/DH1:):", p->path); break;
-            case 9: p->sort_mode = OPUS_SORT_NAME; opus_pane_rescan(p); break;
-            case 10: p->sort_mode = OPUS_SORT_SIZE; opus_pane_rescan(p); break;
-            case 11: p->sort_mode = OPUS_SORT_DATE; opus_pane_rescan(p); break;
-            case 12: p->show_hidden = !p->show_hidden; opus_pane_rescan(p); break;
+            case 4: opus_exec_builtin(app, "SWAP"); break;
+            case 5: opus_exec_builtin(app, "CLONEPANE"); break;
+            case 6: opus_exec_builtin(app, "PARENT"); break;
+            case 7: opus_open_prompt(app, PRM_GOTO_PATH, "Go To Directory", "Path (POSIX or SYS:/RAM:/DH1:):", p->path); break;
+            case 8: p->sort_mode = OPUS_SORT_NAME; opus_pane_rescan(p); break;
+            case 9: p->sort_mode = OPUS_SORT_SIZE; opus_pane_rescan(p); break;
+            case 10: p->sort_mode = OPUS_SORT_DATE; opus_pane_rescan(p); break;
+            case 11: p->show_hidden = !p->show_hidden; opus_pane_rescan(p); break;
         }
     } else if (mn == 3) {
         switch (it) {
-            case 0: case 1: case 2: case 3: app->bank_page = it; break;
-            case 5: opus_exec_builtin(app, "EDITMODE"); sync_edit_tb_tile(app); break;
-            case 6: opus_open_btn_editor(app, app->bank_page * OPUS_BANK_PER_PG); break;
-            case 7: opus_save_config(app, 1); break;
-            case 8: opus_open_confirm(app, CFM_RESET_BANK, 0, "Reset Buttons", "Restore default Directory Opus button banks?"); break;
+            case 0: case 1: case 2: app->bank_page = it; break;
+            case 3: opus_exec_builtin(app, "EDITMODE"); sync_edit_tb_tile(app); break;
+            case 4: opus_open_btn_editor(app, app->bank_page * OPUS_BANK_PER_PG); break;
+            case 5: opus_save_config(app, 1); break;
+            case 6: opus_open_confirm(app, CFM_RESET_BANK, 0, "Reset Buttons", "Restore default Directory Opus button banks?"); break;
         }
     } else if (mn == 4) {
         switch (it) {
             case 0: opus_exec_builtin(app, "FIND"); break;
             case 1: opus_exec_builtin(app, "SHELL"); break;
             case 2: opus_exec_builtin(app, "AREXX"); break;
+        }
+    } else if (mn == 5) {
+        opus_pane_t *p = &app->pane[app->active];
+        if (it == 0 || it == 1) {
+            char txt[512];
+            txt[0] = '\0';
+            if (p->cursor >= 0 && p->cursor < p->count) {
+                snprintf(txt, sizeof(txt), "%s/%s", p->path, p->entries[p->cursor].name);
+            } else {
+                strncpy(txt, p->path, sizeof(txt) - 1);
+                txt[sizeof(txt) - 1] = '\0';
+            }
+            (void)amiga_clip_write_ex(0, txt, (unsigned long)strlen(txt), 0, "AiXOpus");
+            opus_set_status(app, COL_TEXT, it == 0 ? "Cut path to clipboard: %s" : "Copied path to clipboard: %s", txt);
+        } else if (it == 2) {
+            char clip[256];
+            int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+            if (n > 0) {
+                clip[n] = '\0';
+                opus_pane_set_path(p, clip, 1);
+                opus_set_status(app, COL_TEXT, "Navigated to clipboard path: %s", clip);
+            }
         }
     }
     app->needs_redraw = 1;

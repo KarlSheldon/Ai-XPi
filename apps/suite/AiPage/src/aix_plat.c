@@ -117,6 +117,71 @@ static void aix_get_date_str(char *buf, size_t cap)
     else fw_strlcpy(buf, AP_DATE, cap);
 }
 
+static int s_ap_wb_win = -1;
+
+static int aix_file_req(ApApp *app, int is_save, const char *title,
+                        const char *dir, const char *def_file,
+                        char *out_path, size_t out_cap)
+{
+    (void)app;
+    if (!out_path || out_cap == 0) return 0;
+    return amiga_wb_file_req(title, is_save, dir, def_file, out_path, (unsigned long)out_cap) > 0 ? 1 : 0;
+}
+
+int ap_plat_print_doc(ApApp *app)
+{
+    if (s_ap_wb_win < 0 || !app) return 0;
+    if (amiga_wb_print_window(s_ap_wb_win, "AiPage Document", 0, 0) >= 0) {
+        ap_set_status(app, "Sent page to Printer Requester");
+        return 1;
+    }
+    return 0;
+}
+
+static uint32_t qual_to_ap_mods(uint32_t q)
+{
+    uint32_t m = 0;
+    if (q & 0x0003U) m |= AP_MOD_SHIFT;
+    if (q & 0x0008U) m |= AP_MOD_CTRL;
+    if (q & 0x0030U) m |= AP_MOD_ALT;
+    if (q & 0x00C0U) m |= AP_MOD_AMIGA;
+    return m;
+}
+
+static int rawkey_to_ap_key(uint32_t rk)
+{
+    switch (rk & 0x7FU) {
+    case 0x4F: return AP_KEY_LEFT;
+    case 0x4E: return AP_KEY_RIGHT;
+    case 0x4C: return AP_KEY_UP;
+    case 0x4D: return AP_KEY_DOWN;
+    case 0x41: return AP_KEY_BACKSPACE;
+    case 0x46: return AP_KEY_DELETE;
+    case 0x44: return AP_KEY_RETURN;
+    case 0x42: return AP_KEY_TAB;
+    case 0x45: return AP_KEY_ESC;
+    case 0x70: return AP_KEY_HOME;
+    case 0x71: return AP_KEY_END;
+    case 0x48: case 0x3F: return AP_KEY_PGUP;
+    case 0x49: case 0x1F: return AP_KEY_PGDN;
+    case 0x50: return AP_KEY_F1;
+    case 0x51: return AP_KEY_F2;
+    case 0x52: return AP_KEY_F3;
+    case 0x53: return AP_KEY_F4;
+    case 0x54: return AP_KEY_F5;
+    default:   return AP_KEY_NONE;
+    }
+}
+
+static unsigned long ap_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (unsigned long)(ts.tv_sec * 1000UL + (unsigned long)(ts.tv_nsec / 1000000L));
+    }
+    return 0UL;
+}
+
 static void attach_ap_menus(int wb_win)
 {
     amiga_wb_menu_spec_t ms;
@@ -135,12 +200,17 @@ static void attach_ap_menus(int wb_win)
     MI(0, 0, 'N', "New");
     MI(0, 0, 'O', "Open...");
     MI(0, 0, 'S', "Save");
-    MI(0, 0, 'P', "Export PDF...");
+    MI(0, 0, 'P', "Print...");
+    MI(0, 0, 0,   "Export PDF...");
     MI(0, 1, 0,   "");
     MI(0, 0, 'Q', "Quit");
     MI(1, 0, 'Z', "Undo");
+    MI(1, 1, 0,   "");
+    MI(1, 0, 'X', "Cut");
     MI(1, 0, 'C', "Copy");
     MI(1, 0, 'V', "Paste");
+    MI(1, 0, 'A', "Select All");
+    MI(1, 1, 0,   "");
     MI(1, 0, 'K', "Check Spelling (UK)");
     MI(2, 0, 0,   "Add Page");
     MI(2, 0, 0,   "New Text Box");
@@ -160,13 +230,16 @@ static int menu_to_ap_cmd(uint32_t code)
         if (it == 0) return AP_CMD_NEW;
         if (it == 1) return AP_CMD_OPEN;
         if (it == 2) return AP_CMD_SAVE;
-        if (it == 3) return AP_CMD_EXPORT_PDF_DOC;
-        if (it == 5) return AP_CMD_QUIT;
+        if (it == 3) return AP_CMD_PRINT;
+        if (it == 4) return AP_CMD_EXPORT_PDF_DOC;
+        if (it == 6) return AP_CMD_QUIT;
     } else if (m == 1) {
         if (it == 0) return AP_CMD_UNDO;
-        if (it == 1) return AP_CMD_COPY;
-        if (it == 2) return AP_CMD_PASTE;
-        if (it == 3) return AP_CMD_SPELL_CHECK;
+        if (it == 2) return AP_CMD_CUT;
+        if (it == 3) return AP_CMD_COPY;
+        if (it == 4) return AP_CMD_PASTE;
+        if (it == 5) return AP_CMD_SELECT_ALL;
+        if (it == 7) return AP_CMD_SPELL_CHECK;
     } else if (m == 2) {
         if (it == 0) return AP_CMD_PAGE_ADD;
         if (it == 1) return AP_CMD_TOOL_TEXT;
@@ -183,9 +256,12 @@ static int menu_to_ap_cmd(uint32_t code)
 int ap_plat_run(ApApp *app)
 {
     int wb_win, rexx_h, hold_ms = 0, elapsed = 0;
+    unsigned long last_click_ms = 0;
+    int last_cx = -100, last_cy = -100;
     const char *henv = getenv("AIX_HOLD_MS");
     if (henv && henv[0]) hold_ms = atoi(henv);
 
+    app->plat_file_req        = aix_file_req;
     app->plat_clip_write      = aix_clip_write;
     app->plat_clip_read       = aix_clip_read;
     app->plat_dt_load_picture = aix_dt_load_picture;
@@ -208,6 +284,7 @@ int ap_plat_run(ApApp *app)
         fprintf(stderr, "AiPage: failed to open Workbench window\n");
         return 1;
     }
+    s_ap_wb_win = wb_win;
     attach_ap_menus(wb_win);
 
     amiga_wb_event_t ev;
@@ -236,6 +313,7 @@ int ap_plat_run(ApApp *app)
     while (app->running) {
         int got = amiga_wb_win_poll_event(wb_win, &ev, 25);
         if (got > 0) {
+            uint32_t mods = qual_to_ap_mods(ev.qual);
             if (ev.type == AMIGA_WB_EV_CLOSE) {
                 app->running = 0;
             } else if (ev.type == AMIGA_WB_EV_RESIZE && ev.w >= 320 && ev.h >= 200) {
@@ -246,13 +324,30 @@ int ap_plat_run(ApApp *app)
                 int cmd = menu_to_ap_cmd(ev.code);
                 if (cmd) ap_exec_cmd(app, cmd);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
-                ap_handle_mouse_down(app, ev.x, ev.y, 0, 0, 0);
+                unsigned long now = ap_now_ms();
+                int dx = ev.x - last_cx, dy = ev.y - last_cy;
+                int dbl = (now > 0 && now - last_click_ms <= 350UL && dx >= -6 && dx <= 6 && dy >= -6 && dy <= 6);
+                last_click_ms = dbl ? 0UL : now;
+                last_cx = ev.x; last_cy = ev.y;
+                ap_handle_mouse_down(app, ev.x, ev.y, 0, dbl, mods);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_MOVE) {
-                ap_handle_mouse_move(app, ev.x, ev.y, 0);
+                ap_handle_mouse_move(app, ev.x, ev.y, mods);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_UP) {
                 ap_handle_mouse_up(app, ev.x, ev.y, 0);
+            } else if (ev.type == AMIGA_WB_EV_RAWKEY) {
+                int k = rawkey_to_ap_key(ev.code);
+                if (k != AP_KEY_NONE) ap_handle_key(app, k, 0, mods);
             } else if (ev.type == AMIGA_WB_EV_KEY) {
-                ap_handle_key(app, 0, (char)(ev.code & 0xFFU), 0);
+                char ch = (char)(ev.code & 0xFFU);
+                int k = AP_KEY_NONE;
+                if (ch == '\r' || ch == '\n') k = AP_KEY_RETURN;
+                else if (ch == '\b' || ch == 127) k = AP_KEY_BACKSPACE;
+                else if (ch == '\t') k = AP_KEY_TAB;
+                else if (ch == 0x1B) k = AP_KEY_ESC;
+                if ((mods & AP_MOD_CTRL) && (unsigned char)ch >= 1 && (unsigned char)ch <= 26) {
+                    ch = (char)('a' + ((unsigned char)ch - 1));
+                }
+                ap_handle_key(app, k, ch, mods);
             }
         }
         if (rexx_h >= 0) {

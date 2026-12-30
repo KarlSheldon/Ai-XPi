@@ -6,8 +6,8 @@
 
 static void print_help(void)
 {
-    printf("AiWiter %s (%s) - Amiga 68060 Word Processor\n", FW_VERSION, FW_DATE);
-    printf("Usage: AiWiter [options] [document]\n");
+    printf("AiWriter %s (%s) - Amiga 68060 Word Processor\n", FW_VERSION, FW_DATE);
+    printf("Usage: AiWriter [options] [document]\n");
     printf("Screen & Toolbar Options:\n");
     printf("  -WB                 Open on Workbench public screen (default)\n");
     printf("  -CL, --rtg          Open custom CyberGraphX RTG screen\n");
@@ -187,7 +187,7 @@ int main(int argc, char **argv)
     else if (app.opts.init_zoom >= 25 && app.opts.init_zoom <= 400) app.zoom_pct = app.opts.init_zoom;
 
     if (app.opts.batch_version) {
-        printf("AiWiter %s (%s) - AmigaOS 3.1+ MC68060/FPU (DataTypes / IFF Clipboard / Multi-Format)\n",
+        printf("AiWriter %s (%s) - AmigaOS 3.1+ MC68060/FPU (DataTypes / IFF Clipboard / Multi-Format)\n",
                FW_VERSION, FW_DATE);
         fw_app_free(&app);
         return 0;
@@ -203,7 +203,7 @@ int main(int argc, char **argv)
     for (i = 0; i < app.opts.extra_font_count; i++) {
         int fid = fw_fonts_open_file(app.opts.extra_fonts[i]);
         if (fid < 0) {
-            fprintf(stderr, "AiWiter: failed to load font '%s'\n", app.opts.extra_fonts[i]);
+            fprintf(stderr, "AiWriter: failed to load font '%s'\n", app.opts.extra_fonts[i]);
         }
     }
     for (i = 0; i < app.opts.extra_wb_font_count; i++) {
@@ -218,7 +218,7 @@ int main(int argc, char **argv)
         }
         fid = fw_fonts_open_amiga(spec, sz);
         if (fid < 0) {
-            fprintf(stderr, "AiWiter: failed to load Workbench font '%s'\n", app.opts.extra_wb_fonts[i]);
+            fprintf(stderr, "AiWriter: failed to load Workbench font '%s'\n", app.opts.extra_wb_fonts[i]);
         }
     }
 
@@ -243,12 +243,12 @@ int main(int argc, char **argv)
 
     if (app.opts.input_file) {
         if (!fw_load_document_auto(&app.doc, app.opts.input_file, err, sizeof(err))) {
-            fprintf(stderr, "AiWiter: %s\n", err);
+            fprintf(stderr, "AiWriter: %s\n", err);
             fw_app_free(&app);
             return 10;
         }
     } else {
-        fw_doc_insert_text(&app.doc, "Welcome to AiWiter 1.0");
+        fw_doc_insert_text(&app.doc, "Welcome to AiWriter 1.0");
         fw_doc_select_all(&app.doc);
         fw_doc_apply_style(&app.doc, 2);
         fw_doc_clear_sel(&app.doc);

@@ -433,7 +433,8 @@ typedef struct AgRibbonBtn {
 static const AgRibbonBtn s_rib_file[] = {
     { AG_CMD_NEW,                  AG_ICON_NEW,          "New"    },
     { AG_CMD_OPEN,                 AG_ICON_OPEN,         "Open"   },
-    { AG_CMD_SAVE_XCF,             AG_ICON_SAVE,         "XCF"    },
+    { AG_CMD_SAVE_XCF,             AG_ICON_SAVE,         "Save"   },
+    { AG_CMD_SAVE_AS,              AG_ICON_SAVE,         "SaveAs" },
     { AG_CMD_IMPORT_DT,            AG_ICON_IMPORT,       "ImpDT"  },
     { AG_CMD_EXPORT_PNG,           AG_ICON_EXPORT,       "PNG"    },
     { AG_CMD_EXPORT_ILBM,          AG_ICON_EXPORT,       "ILBM"   },
@@ -533,6 +534,39 @@ static const AgRibbonBtn *ribbon_for_tab(AgRibbonTab tab)
 
 /* ---- Render Sections ---- */
 
+typedef struct AgTipRect { int x, y, w, h, cmd; const char *lbl; } AgTipRect;
+static AgTipRect g_ag_tips[64];
+static int g_ag_tip_cnt = 0;
+static int g_ag_hover_x = -1, g_ag_hover_y = -1;
+
+int ag_set_hover_pos(int mx, int my)
+{
+    static int last_idx = -1;
+    g_ag_hover_x = mx;
+    g_ag_hover_y = my;
+    int idx = -1;
+    for (int i = g_ag_tip_cnt - 1; i >= 0; i--) {
+        if (mx >= g_ag_tips[i].x && mx < g_ag_tips[i].x + g_ag_tips[i].w &&
+            my >= g_ag_tips[i].y && my < g_ag_tips[i].y + g_ag_tips[i].h) {
+            idx = i; break;
+        }
+    }
+    if (idx != last_idx) { last_idx = idx; return 1; }
+    return 0;
+}
+
+static void ag_record_tip(int x, int y, int w, int h, int cmd, const char *lbl)
+{
+    if (g_ag_tip_cnt >= 64 || !lbl || !lbl[0]) return;
+    g_ag_tips[g_ag_tip_cnt].x = x;
+    g_ag_tips[g_ag_tip_cnt].y = y;
+    g_ag_tips[g_ag_tip_cnt].w = w;
+    g_ag_tips[g_ag_tip_cnt].h = h;
+    g_ag_tips[g_ag_tip_cnt].cmd = cmd;
+    g_ag_tips[g_ag_tip_cnt].lbl = lbl;
+    g_ag_tip_cnt++;
+}
+
 static void render_ribbon(AgApp *app)
 {
     static const char *tab_names[AG_TAB_COUNT] = {
@@ -562,6 +596,7 @@ static void render_ribbon(AgApp *app)
     fb_fill(app, app->rc_ribbon_bar.x, app->rc_ribbon_bar.y, app->rc_ribbon_bar.w, app->rc_ribbon_bar.h, COL_HEADER);
     fb_fill(app, 0, app->rc_ribbon_bar.y + app->rc_ribbon_bar.h - 1, app->fb_w, 1, COL_BORDER_DARK);
 
+    g_ag_tip_cnt = 0;
     btns = ribbon_for_tab(app->ribbon_tab);
     x = 4;
     for (i = 0; btns[i].label; i++) {
@@ -576,6 +611,7 @@ static void render_ribbon(AgApp *app)
             active = app->opts.enhanced_scaling;
         }
         fb_bevel(app, x, app->rc_ribbon_bar.y + 3, bw, 34, COL_BTN, active);
+        ag_record_tip(x, app->rc_ribbon_bar.y + 3, bw, 34, btns[i].cmd, btns[i].label);
         fb_icon(app, x + (bw - 16) / 2, app->rc_ribbon_bar.y + 6, btns[i].icon);
         {
             int lw = (int)strlen(btns[i].label) * 8;
@@ -718,7 +754,7 @@ static void render_right_dock(AgApp *app)
             }
             for (i = app->img.layer_count - 1; i >= 0; i--) {
                 AgLayer *ly = &app->img.layers[i];
-                int is_sel = (i == app->img.active_layer);
+                int is_sel = (i == app->img.active_layer) || ((app->img.sel_layers_mask & (1U << i)) != 0);
                 int row_h = 26;
                 int ty, txp;
                 if (ycur + row_h > uy + uh - 26) break;
@@ -994,6 +1030,23 @@ static void render_canvas(AgApp *app)
             }
         }
         fb_rect(app, ox - 1, oy - 1, disp_w + 2, disp_h + 2, COL_BORDER_LIGHT);
+        {
+            uint32_t mask = app->img.sel_layers_mask ? app->img.sel_layers_mask : (1U << app->img.active_layer);
+            int sel_cnt = 0;
+            for (int li = 0; li < app->img.layer_count; li++) if (mask & (1U << li)) sel_cnt++;
+            if (app->tool.active_tool == AG_TOOL_MOVE || sel_cnt > 1) {
+                for (int li = 0; li < app->img.layer_count; li++) {
+                    if (!(mask & (1U << li))) continue;
+                    AgLayer *ly = &app->img.layers[li];
+                    if (!ly->visible) continue;
+                    int lx = ox + (int)((int64_t)ly->offset_x * disp_w / (app->img.w ? app->img.w : 1));
+                    int ly_p = oy + (int)((int64_t)ly->offset_y * disp_h / (app->img.h ? app->img.h : 1));
+                    int lw_p = (int)((int64_t)ly->w * disp_w / (app->img.w ? app->img.w : 1));
+                    int lh_p = (int)((int64_t)ly->h * disp_h / (app->img.h ? app->img.h : 1));
+                    fb_rect(app, lx, ly_p, lw_p, lh_p, (li == app->img.active_layer) ? 0xFF38C8FFU : 0xFFFFC838U);
+                }
+            }
+        }
     }
 }
 
@@ -1065,5 +1118,37 @@ void ag_render_app(AgApp *app)
     render_canvas(app);
     render_right_dock(app);
     render_status_bar(app);
+    for (int ti = g_ag_tip_cnt - 1; ti >= 0; ti--) {
+        const AgTipRect *tr = &g_ag_tips[ti];
+        if (g_ag_hover_x >= tr->x && g_ag_hover_x < tr->x + tr->w &&
+            g_ag_hover_y >= tr->y && g_ag_hover_y < tr->y + tr->h && tr->lbl && tr->lbl[0]) {
+            const char *tip = tr->lbl;
+            switch (tr->cmd) {
+            case AG_CMD_OPEN:       tip = "Open Image / XCF (File Browser)"; break;
+            case AG_CMD_SAVE_XCF:   tip = "Save Image / XCF"; break;
+            case AG_CMD_SAVE_AS:    tip = "Save Image As... (File Browser)"; break;
+            case AG_CMD_NEW:        tip = "New Image Canvas"; break;
+            case AG_CMD_UNDO:       tip = "Undo Last Action (Ctrl+Z)"; break;
+            case AG_CMD_REDO:       tip = "Redo Action (Ctrl+Y)"; break;
+            case AG_CMD_CUT:        tip = "Cut Selection (Ctrl+X)"; break;
+            case AG_CMD_COPY:       tip = "Copy Selection (Ctrl+C)"; break;
+            case AG_CMD_PASTE:      tip = "Paste Clipboard (Ctrl+V)"; break;
+            case AG_CMD_TOGGLE_GRID:tip = "Toggle Pixel Grid"; break;
+            default: break;
+            }
+            int tw = (int)strlen(tip) * 8 + 12;
+            int th = 18;
+            int tx = g_ag_hover_x + 12;
+            int ty = tr->y + tr->h + 4;
+            if (tx + tw > app->fb_w - 4) tx = app->fb_w - tw - 4;
+            if (tx < 4) tx = 4;
+            if (ty + th > app->fb_h - 4) ty = tr->y - th - 4;
+            if (ty < 4) ty = 4;
+            fb_fill(app, tx, ty, tw, th, 0xFFFFF8D0U);
+            fb_rect(app, tx, ty, tw, th, 0xFF333333U);
+            fb_text(app, tx + 6, ty + 5, tip, 0xFF101010U);
+            break;
+        }
+    }
     app->dirty_render = 0;
 }

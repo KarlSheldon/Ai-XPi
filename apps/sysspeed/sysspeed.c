@@ -557,6 +557,17 @@ int main(int argc, char **argv) {
         if (rx_h >= 0) amiga_rexx_port_close(rx_h);
         return 1;
     }
+    {
+        amiga_wb_menu_spec_t ms;
+        memset(&ms, 0, sizeof(ms));
+        ms.attach_to_win = 1;
+        ms.menu_count = 1;
+        strcpy(ms.menu_titles[0], "Project");
+        ms.items[0].menu_idx = 0; strcpy(ms.items[0].label, "Print..."); ms.items[0].shortcut = 'P';
+        ms.items[1].menu_idx = 0; strcpy(ms.items[1].label, "Quit");     ms.items[1].shortcut = 'Q';
+        ms.item_count = 2;
+        (void)amiga_wb_win_chrome(win, 0, &ms, 1);
+    }
 
     refresh_sysinfo();
     int next_suite = (cli || report_path) ? NUM_SUITES : 0;
@@ -601,7 +612,15 @@ int main(int argc, char **argv) {
         amiga_wb_event_t ev;
         if (amiga_wb_win_poll_event(win, &ev, next_suite < NUM_SUITES ? 10 : 50) > 0) {
             if (ev.type == AMIGA_WB_EV_CLOSE) g_quit = 1;
-            else if (ev.type == AMIGA_WB_EV_KEY && (ev.code == 0x1BU || ev.code == 'q' || ev.code == 'Q')) g_quit = 1;
+            else if (ev.type == AMIGA_WB_EV_MENUPICK) {
+                int mn = (int)(ev.code & 0x1FU), it = (int)((ev.code >> 5) & 0x3FU);
+                if (mn == 0 && it == 0) (void)amiga_wb_print_window(win, "SysSpeed Benchmark Report", 0, 0);
+                else if (mn == 0 && it == 1) g_quit = 1;
+            } else if (ev.type == AMIGA_WB_EV_KEY) {
+                if (ev.code == 16 || ((ev.qual & 0x08U) && (ev.code == 'p' || ev.code == 'P')))
+                    (void)amiga_wb_print_window(win, "SysSpeed Benchmark Report", 0, 0);
+                else if (ev.code == 0x1BU || ev.code == 'q' || ev.code == 'Q') g_quit = 1;
+            }
             else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN && ev.y >= 446 && ev.y <= 480) {
                 if (ev.x >= 20 && ev.x <= 130) { refresh_sysinfo(); next_suite = 0; g_dirty = 1; }
                 else if (ev.x >= 142 && ev.x <= 272) (void)export_report(DEF_REPORT);

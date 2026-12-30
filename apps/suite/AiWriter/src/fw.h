@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "outline_font.h"
 
-#define FW_APP_NAME  "AiWiter"
+#define FW_APP_NAME  "AiWriter"
 #define FW_VERSION   "1.0"
 #define FW_DATE      "29.12.2026"
 
@@ -496,6 +496,7 @@ typedef struct FwGraphic {
     uint8_t  filled;
     uint8_t  arrow_end;
     uint8_t  locked;
+    uint8_t  selected;
     uint8_t  line_width;
     uint8_t  stroke_color;
     uint8_t  fill_color;
@@ -824,6 +825,8 @@ typedef struct FwApp {
     int         drag_gfx_orig_x, drag_gfx_orig_y, drag_gfx_orig_w, drag_gfx_orig_h;
     int         drag_handle;
     int         last_click_para, last_click_col;
+    int         hover_x, hover_y;
+    int         last_hover_hit;
 
     /* Active modal requester */
     int         dlg_id;

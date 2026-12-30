@@ -107,13 +107,14 @@ static void setup_chrome(int win) {
     amiga_wb_menu_spec_t ms;
     memset(&ms, 0, sizeof(ms));
     ms.attach_to_win = 1;
-    ms.menu_count = 6;
+    ms.menu_count = 7;
     strcpy(ms.menu_titles[0], "Repository");
     strcpy(ms.menu_titles[1], "Git");
     strcpy(ms.menu_titles[2], "GitHub");
     strcpy(ms.menu_titles[3], "Issues/PRs");
     strcpy(ms.menu_titles[4], "View");
     strcpy(ms.menu_titles[5], "Help");
+    strcpy(ms.menu_titles[6], "Edit");
     int k = 0;
     /* 0: Repository (7) */
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Open Local Repo...");
@@ -122,6 +123,7 @@ static void setup_chrome(int win) {
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Refresh (F5)");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Open Repo in Browser");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Set GitHub Slug...");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Print...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Quit");
     /* 1: Git (9) */
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Stage All (add -A)");
@@ -160,6 +162,10 @@ static void setup_chrome(int win) {
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "API Rate Limit");
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "Keyboard Shortcuts (F1)");
     ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "About AmI x64 GitHub");
+    /* 6: Edit (3) */
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "Cut");
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "Copy");
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "Paste");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
@@ -272,11 +278,22 @@ static void handle_toolbar(gh_app_t *app, uint16_t id) {
     }
 }
 
-static void handle_menu(gh_app_t *app, int menu, int item) {
+static void handle_menu(int win, gh_app_t *app, int menu, int item) {
     app->overlay = 0;
     if (menu == 0) { /* Repository */
         switch (item) {
-            case 0: start_prompt(app, GH_PROMPT_OPEN_PATH, "Open Repo Path:", app->repo_path); break;
+            case 0: {
+                char chosen[256];
+                if (amiga_wb_select_folder_dialog("Select Git Repository Folder",
+                                                  app->repo_path[0] ? app->repo_path : "/sys",
+                                                  chosen, sizeof(chosen)) > 0) {
+                    strncpy(app->repo_path, chosen, sizeof(app->repo_path) - 1);
+                    app->repo_path[sizeof(app->repo_path) - 1] = '\0';
+                    gh_git_refresh(app);
+                    gh_set_status(app, 0, "Opened repo: %s", app->repo_path);
+                }
+                break;
+            }
             case 1: start_prompt(app, GH_PROMPT_CLONE_URL, "Clone URL:", "https://github.com/KarlSheldon/AI-X.git"); break;
             case 2: gh_git_init_repo(app, app->repo_path); break;
             case 3: gh_git_refresh(app); break;
@@ -290,7 +307,11 @@ static void handle_menu(gh_app_t *app, int menu, int item) {
                 break;
             }
             case 5: start_prompt(app, GH_PROMPT_GH_REPO, "GitHub owner/repo:", app->gh_owner_repo); break;
-            case 6: app->running = 0; break;
+            case 6:
+                (void)amiga_wb_print_window(win, app->gh_owner_repo[0] ? app->gh_owner_repo : "AmiGitHub", 0, 0);
+                gh_set_status(app, 0, "Opened Print dialog (PDF default if no printer)");
+                break;
+            case 7: app->running = 0; break;
         }
     } else if (menu == 1) { /* Git */
         switch (item) {
@@ -340,6 +361,25 @@ static void handle_menu(gh_app_t *app, int menu, int item) {
             case 1: gh_api_fetch_rate_limit(app); break;
             case 2: app->overlay = 1; app->dirty = 1; break;
             case 3: app->overlay = 2; app->dirty = 1; break;
+        }
+    } else if (menu == 6) { /* Edit */
+        if (item == 0 && app->prompt != GH_PROMPT_NONE) {
+            (void)amiga_clip_write_ex(0, app->prompt_buf, (unsigned long)strlen(app->prompt_buf), 0, "AmIGitHub");
+            app->prompt_buf[0] = '\0'; app->prompt_len = 0; app->dirty = 1;
+        } else if (item == 1 || item == 0) {
+            const char *txt = (app->prompt != GH_PROMPT_NONE) ? app->prompt_buf : app->repo_path;
+            (void)amiga_clip_write_ex(0, txt, (unsigned long)strlen(txt), 0, "AmIGitHub");
+            gh_set_status(app, 0, "Copied to clipboard: %s", txt);
+        } else if (item == 2 && app->prompt != GH_PROMPT_NONE) {
+            char clip[200];
+            int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+            if (n > 0) {
+                clip[n] = '\0';
+                strncpy(app->prompt_buf, clip, sizeof(app->prompt_buf) - 1);
+                app->prompt_buf[sizeof(app->prompt_buf) - 1] = '\0';
+                app->prompt_len = (int)strlen(app->prompt_buf);
+                app->dirty = 1;
+            }
         }
     }
 }
@@ -837,7 +877,7 @@ int main(int argc, char **argv) {
             } else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
                 handle_toolbar(app, (uint16_t)ev.code);
             } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
-                handle_menu(app, (int)(ev.code & 0x1FU), (int)((ev.code >> 5) & 0x3FU));
+                handle_menu(win, app, (int)(ev.code & 0x1FU), (int)((ev.code >> 5) & 0x3FU));
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 handle_mouse_down(app, ev.x, ev.y);
             } else if (ev.type == AMIGA_WB_EV_KEY) {

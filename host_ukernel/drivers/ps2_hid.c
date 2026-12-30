@@ -114,10 +114,10 @@ static void ps2_handle_kbd(uint8_t data) {
             case 0x4D: rawkey = 0x4E; break; /* Right */
             case 0x53: rawkey = 0x46; ascii = 0x7F; break; /* Delete */
             case 0x52: rawkey = 0x5F; break; /* Insert -> Help */
-            case 0x47: rawkey = 0x4C; break; /* Home */
-            case 0x4F: rawkey = 0x4D; break; /* End */
-            case 0x49: rawkey = 0x4C; break; /* PgUp */
-            case 0x51: rawkey = 0x4D; break; /* PgDn */
+            case 0x47: rawkey = 0x70; break; /* Home */
+            case 0x4F: rawkey = 0x71; break; /* End */
+            case 0x49: rawkey = 0x48; break; /* PgUp */
+            case 0x51: rawkey = 0x49; break; /* PgDn */
             case 0x1C: rawkey = 0x43; ascii = '\n'; break; /* KP Enter */
             case 0x35: rawkey = 0x5C; ascii = '/';  break; /* KP / */
             case 0x1D: rawkey = 0x63; break; /* RCtrl */

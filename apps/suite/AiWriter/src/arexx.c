@@ -6,7 +6,7 @@
 #include <string.h>
 
 /* ARexx command processor, variable/stem store, macro recorder,
- * and self-contained ARexx script interpreter for AiWiter 1.0.
+ * and self-contained ARexx script interpreter for AiWriter 1.0.
  *
  * Return codes (RC):
  *   0   = OK
@@ -369,7 +369,7 @@ int fw_arexx_record_save(FwApp *app, const char *path, char *err, size_t errcap)
         if (err && errcap) snprintf(err, errcap, "Cannot write %s", path);
         return 0;
     }
-    fprintf(fp, "/* Recorded by AiWiter %s */\n", FW_VERSION);
+    fprintf(fp, "/* Recorded by AiWriter %s */\n", FW_VERSION);
     fprintf(fp, "ADDRESS '%s'\n", app->arexx_port_name[0] ? app->arexx_port_name : "AIWITER.1");
     fprintf(fp, "OPTIONS RESULTS\n\n");
     for (i = 0; i < app->arexx_rec_count; i++) {
@@ -498,7 +498,7 @@ int fw_arexx_exec(FwApp *app, const char *cmd_line, char *reply, size_t reply_ca
         return 0;
     }
     if (fw_strcasecmp(cmd, "VERSION") == 0) {
-        if (reply && reply_cap) snprintf(reply, reply_cap, "AiWiter %s (%s) Amiga 68060", FW_VERSION, FW_DATE);
+        if (reply && reply_cap) snprintf(reply, reply_cap, "AiWriter %s (%s) Amiga 68060", FW_VERSION, FW_DATE);
         return 0;
     }
     if (fw_strcasecmp(cmd, "PORTNAME") == 0 || fw_strcasecmp(cmd, "GETPORT") == 0) {
@@ -740,11 +740,11 @@ int fw_arexx_exec(FwApp *app, const char *cmd_line, char *reply, size_t reply_ca
     }
     if (fw_strcasecmp(cmd, "SAVEPREFS") == 0) {
         strip_quotes(arg);
-        return fw_save_prefs(&app->prefs, arg[0] ? arg : "Prefs/AiWiter.prefs") ? 0 : 10;
+        return fw_save_prefs(&app->prefs, arg[0] ? arg : "Prefs/AiWriter.prefs") ? 0 : 10;
     }
     if (fw_strcasecmp(cmd, "LOADPREFS") == 0) {
         strip_quotes(arg);
-        if (!fw_load_prefs(&app->prefs, arg[0] ? arg : "Prefs/AiWiter.prefs")) return 10;
+        if (!fw_load_prefs(&app->prefs, arg[0] ? arg : "Prefs/AiWriter.prefs")) return 10;
         finish_change(app);
         return 0;
     }

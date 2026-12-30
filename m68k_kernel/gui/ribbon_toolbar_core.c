@@ -1003,6 +1003,30 @@ BOOL win_rb_handle_hover(struct Window *win, APTR p, ULONG edge, LONG mx, LONG m
         g_rb_hover_hit = nh;
         if (out_changed) *out_changed = TRUE;
 #ifdef PFS3_FREESTANDING
+        extern void intuition_set_tooltip(LONG x, LONG y, const char *text);
+        extern void intuition_clear_tooltip(void);
+        if (nw && r && (r->flags & RBAF_SHOWTOOLTIPS) && nh.kind != 0) {
+            const char *tip = NULL;
+            if (nh.kind == 2) {
+                tip = (r->flags & RBAF_COLLAPSED) ? "Expand Ribbon" : "Collapse Ribbon";
+            } else if (nh.kind == 1 && nh.tab_idx >= 0 && nh.tab_idx < r->tab_cnt && r->tabs[nh.tab_idx]) {
+                rb_tab_entry_t *t = r->tabs[nh.tab_idx];
+                tip = t->tooltip[0] ? t->tooltip : t->label;
+            } else if (nh.kind == 3 && nh.tab_idx >= 0 && nh.tab_idx < r->tab_cnt && r->tabs[nh.tab_idx]) {
+                rb_tab_entry_t *t = r->tabs[nh.tab_idx];
+                if (nh.grp_idx >= 0 && nh.grp_idx < t->group_cnt && t->groups[nh.grp_idx]) {
+                    rb_group_entry_t *g = t->groups[nh.grp_idx];
+                    if (nh.item_idx >= 0 && nh.item_idx < g->item_cnt) {
+                        rb_item_entry_t *it = &g->items[nh.item_idx];
+                        tip = it->tooltip[0] ? it->tooltip : it->label;
+                    }
+                }
+            }
+            if (tip && tip[0]) intuition_set_tooltip(mx, my, tip);
+            else intuition_clear_tooltip();
+        } else if (old && !nw) {
+            intuition_clear_tooltip();
+        }
         if (old) intuition_redraw_window(old);
         if (nw && nw != old) intuition_redraw_window(nw);
 #else

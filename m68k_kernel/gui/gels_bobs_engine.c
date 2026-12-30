@@ -808,30 +808,55 @@ static void draw_vsprite_pixels(struct VSprite *vs, struct RastPort *rp, struct 
                     return;
                 }
             }
-            for (LONG r = 0; r < hp; r++) {
-                LONG dy = oy + r;
-                if (dy < 0 || dy >= bh) continue;
-                ULONG *drow = bm->bm_ARGB + (ULONG)dy * bm->bm_Stride;
-                const ULONG *srow = src + (ULONG)r * (ULONG)wp;
-                for (LONG c = 0; c < wp; c++) {
-                    LONG dx = ox + c;
-                    if (dx < 0 || dx >= bw) continue;
-                    if (mask && !(mask[(ULONG)r * ww + ((ULONG)c >> 4)] & (WORD)(0x8000U >> ((ULONG)c & 15U)))) {
-                        continue;
+            LONG r0 = (oy < 0) ? -oy : 0;
+            LONG r1 = (oy + hp > bh) ? (bh - oy) : hp;
+            LONG c0 = (ox < 0) ? -ox : 0;
+            LONG c1 = (ox + wp > bw) ? (bw - ox) : wp;
+            if (r1 <= r0 || c1 <= c0) return;
+
+            if (!mask) {
+                for (LONG r = r0; r < r1; r++) {
+                    ULONG *drow = bm->bm_ARGB + (ULONG)(oy + r) * bm->bm_Stride + (ULONG)(ox + c0);
+                    const ULONG *srow = src + (ULONG)r * (ULONG)wp + (ULONG)c0;
+                    LONG span = c1 - c0;
+                    for (LONG c = 0; c < span; c++) {
+                        ULONG sp = srow[c];
+                        ULONG a = sp >> 24;
+                        if (a == 255U) {
+                            drow[c] = sp;
+                        } else if (a > 0U) {
+                            ULONG dp = drow[c];
+                            ULONG inv = 255U - a;
+                            ULONG rr = (((sp >> 16) & 255U) * a + ((dp >> 16) & 255U) * inv + 127U) >> 8;
+                            ULONG gg = (((sp >> 8)  & 255U) * a + ((dp >> 8)  & 255U) * inv + 127U) >> 8;
+                            ULONG bb = ((sp & 255U)         * a + (dp & 255U)         * inv + 127U) >> 8;
+                            drow[c] = 0xFF000000U | (rr << 16) | (gg << 8) | bb;
+                        } else if (!strict_alpha && (sp & 0x00FFFFFFU) != 0U) {
+                            drow[c] = sp | 0xFF000000U;
+                        }
                     }
-                    ULONG sp = srow[c];
-                    ULONG a = (sp >> 24) & 0xFFU;
-                    if (a == 255U) {
-                        drow[dx] = sp;
-                    } else if (a > 0U) {
-                        ULONG dp = drow[dx];
-                        ULONG inv = 255U - a;
-                        ULONG rr = (((sp >> 16) & 255U) * a + ((dp >> 16) & 255U) * inv + 127U) >> 8;
-                        ULONG gg = (((sp >> 8)  & 255U) * a + ((dp >> 8)  & 255U) * inv + 127U) >> 8;
-                        ULONG bb = ((sp & 255U)         * a + (dp & 255U)         * inv + 127U) >> 8;
-                        drow[dx] = 0xFF000000U | (rr << 16) | (gg << 8) | bb;
-                    } else if (!strict_alpha && (sp & 0x00FFFFFFU) != 0U) {
-                        drow[dx] = sp | 0xFF000000U;
+                }
+            } else {
+                for (LONG r = r0; r < r1; r++) {
+                    ULONG *drow = bm->bm_ARGB + (ULONG)(oy + r) * bm->bm_Stride;
+                    const ULONG *srow = src + (ULONG)r * (ULONG)wp;
+                    const WORD *mrow = mask + (ULONG)r * ww;
+                    for (LONG c = c0; c < c1; c++) {
+                        if (!(mrow[(ULONG)c >> 4] & (WORD)(0x8000U >> ((ULONG)c & 15U)))) continue;
+                        ULONG sp = srow[c];
+                        ULONG a = sp >> 24;
+                        if (a == 255U) {
+                            drow[ox + c] = sp;
+                        } else if (a > 0U) {
+                            ULONG dp = drow[ox + c];
+                            ULONG inv = 255U - a;
+                            ULONG rr = (((sp >> 16) & 255U) * a + ((dp >> 16) & 255U) * inv + 127U) >> 8;
+                            ULONG gg = (((sp >> 8)  & 255U) * a + ((dp >> 8)  & 255U) * inv + 127U) >> 8;
+                            ULONG bb = ((sp & 255U)         * a + (dp & 255U)         * inv + 127U) >> 8;
+                            drow[ox + c] = 0xFF000000U | (rr << 16) | (gg << 8) | bb;
+                        } else if (!strict_alpha && (sp & 0x00FFFFFFU) != 0U) {
+                            drow[ox + c] = sp | 0xFF000000U;
+                        }
                     }
                 }
             }
@@ -943,17 +968,42 @@ void DrawGList(struct RastPort *rp, struct ViewPort *vp) {
             }
             UWORD wwords = (UWORD)((g->w_px + 15U) / 16U);
             ULONG plane_words = (ULONG)wwords * (ULONG)g->h_px;
-            for (UWORD row = 0; row < g->h_px; row++) {
-                for (UWORD col = 0; col < g->w_px; col++) {
-                    ULONG wi = (ULONG)row * wwords + (col >> 4);
-                    UWORD bit = (UWORD)(0x8000U >> (col & 15U));
-                    ULONG pen = 0;
-                    for (UBYTE pl = 0; pl < g->depth; pl++) {
-                        if (g->img[(ULONG)pl * plane_words + wi] & bit) pen |= (1UL << pl);
+            if ((rp->BitMap->Flags & BMF_RTG_ARGB32) && rp->BitMap->bm_ARGB) {
+                ULONG lut[256];
+                ULONG nlut = (g->depth >= 8U) ? 256U : (1UL << g->depth);
+                for (ULONG li = 0; li < nlut; li++) lut[li] = gfx_pen_to_argb(rp, li) | 0xFF000000U;
+                LONG bw = (LONG)rp->BitMap->bm_Width, bh = (LONG)rp->BitMap->bm_Height;
+                LONG ox = (LONG)g->x + rp->OriginX, oy = (LONG)g->y + rp->OriginY;
+                LONG r0 = (oy < 0) ? -oy : 0;
+                LONG r1 = (oy + (LONG)g->h_px > bh) ? (bh - oy) : (LONG)g->h_px;
+                LONG c0 = (ox < 0) ? -ox : 0;
+                LONG c1 = (ox + (LONG)g->w_px > bw) ? (bw - ox) : (LONG)g->w_px;
+                for (LONG row = r0; row < r1; row++) {
+                    ULONG *drow = rp->BitMap->bm_ARGB + (ULONG)(oy + row) * rp->BitMap->bm_Stride + (ULONG)ox;
+                    ULONG rw_off = (ULONG)row * wwords;
+                    for (LONG col = c0; col < c1; col++) {
+                        ULONG wi = rw_off + ((ULONG)col >> 4);
+                        UWORD bit = (UWORD)(0x8000U >> ((ULONG)col & 15U));
+                        ULONG pen = 0;
+                        for (UBYTE pl = 0; pl < g->depth; pl++) {
+                            if (g->img[(ULONG)pl * plane_words + wi] & bit) pen |= (1UL << pl);
+                        }
+                        if (pen != 0) drow[col] = lut[pen & 255U];
                     }
-                    if (pen != 0) {
-                        SetAPen(rp, pen);
-                        WritePixel(rp, (LONG)g->x + (LONG)col, (LONG)g->y + (LONG)row);
+                }
+            } else {
+                for (UWORD row = 0; row < g->h_px; row++) {
+                    for (UWORD col = 0; col < g->w_px; col++) {
+                        ULONG wi = (ULONG)row * wwords + (col >> 4);
+                        UWORD bit = (UWORD)(0x8000U >> (col & 15U));
+                        ULONG pen = 0;
+                        for (UBYTE pl = 0; pl < g->depth; pl++) {
+                            if (g->img[(ULONG)pl * plane_words + wi] & bit) pen |= (1UL << pl);
+                        }
+                        if (pen != 0) {
+                            SetAPen(rp, pen);
+                            WritePixel(rp, (LONG)g->x + (LONG)col, (LONG)g->y + (LONG)row);
+                        }
                     }
                 }
             }

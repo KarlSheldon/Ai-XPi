@@ -277,13 +277,23 @@ static void scan_picker_dir(const char *dir) {
     closedir(dp);
 }
 
+static int open_document(const char *path);
+
 static void open_picker(void) {
-    g_picker_cnt = 0;
-    g_picker_sel = 0;
-    scan_picker_dir("/sys/Documentation/PDF");
-    scan_picker_dir("/sys/Downloads");
-    scan_picker_dir("/sys/Samples/Web");
-    g_overlay = OVL_PICKER;
+    char chosen[256];
+    const char *dir = (g_doc && g_doc->path[0]) ? g_doc->path : "/sys/Documentation/PDF";
+    char init_dir[256];
+    strncpy(init_dir, dir, sizeof(init_dir) - 1);
+    init_dir[sizeof(init_dir) - 1] = '\0';
+    if (g_doc && g_doc->path[0]) {
+        char *sl = strrchr(init_dir, '/');
+        if (sl) *sl = '\0';
+    }
+    if (amiga_wb_open_file_dialog("Open PDF Document", init_dir[0] ? init_dir : "/sys/Documentation/PDF",
+                                  "*.pdf", chosen, sizeof(chosen)) > 0) {
+        (void)open_document(chosen);
+        return;
+    }
 }
 
 static void ensure_raster_decoded(void) {
@@ -711,16 +721,19 @@ static void handle_toolbar_or_menu(int win, int is_tb, int code, int menu_idx, i
     if (menu_idx == 0) { /* File */
         if (item_idx == 0) open_picker();
         else if (item_idx == 1 && g_doc) {
-            FILE *fp = fopen("/tmp/amigapdf_export.txt", "w");
-            if (fp) {
-                char *buf = (char *)malloc(262144);
-                if (buf) {
-                    int n = pdf_doc_export_text(g_doc, -1, buf, 262144);
-                    fwrite(buf, 1, (size_t)n, fp);
-                    free(buf);
+            char chosen[256];
+            if (amiga_wb_save_file_dialog("Export PDF Text", "/sys", "export.txt", "*.txt", chosen, sizeof(chosen)) > 0) {
+                FILE *fp = fopen(chosen, "w");
+                if (fp) {
+                    char *buf = (char *)malloc(262144);
+                    if (buf) {
+                        int n = pdf_doc_export_text(g_doc, -1, buf, 262144);
+                        fwrite(buf, 1, (size_t)n, fp);
+                        free(buf);
+                    }
+                    fclose(fp);
+                    snprintf(g_status, sizeof(g_status), "Exported text to %s", chosen);
                 }
-                fclose(fp);
-                snprintf(g_status, sizeof(g_status), "Exported text to /tmp/amigapdf_export.txt");
             }
         } else if (item_idx == 2) {
             (void)amiga_wb_print_window(win, g_doc ? g_doc->title : "AmigaPDF", AP_BAR_H, (unsigned long)(g_win_h - AP_BAR_H - AP_STATUS_H));
@@ -730,9 +743,23 @@ static void handle_toolbar_or_menu(int win, int is_tb, int code, int menu_idx, i
         else if (item_idx == 1) step_hit(1);
         else if (item_idx == 2) step_hit(-1);
         else if (item_idx == 3) {
-            FILE *fp = fopen("/tmp/amigapdf_clip.txt", "w");
-            if (fp) { fputs(g_text_buf, fp); fclose(fp); snprintf(g_status, sizeof(g_status), "Copied page %d text.", g_page + 1); }
+            if (g_text_buf[0]) (void)amiga_clip_write_ex(0, g_text_buf, (unsigned long)strlen(g_text_buf), 0, "AmigaPDF");
+            snprintf(g_status, sizeof(g_status), "Copied page %d text to clipboard.", g_page + 1);
         } else if (item_idx == 4) toggle_bookmark();
+        else if (item_idx == 5) {
+            (void)amiga_clip_write_ex(0, g_query, (unsigned long)strlen(g_query), 0, "AmigaPDF");
+            g_query[0] = '\0';
+            snprintf(g_status, sizeof(g_status), "Cut find query to clipboard.");
+        } else if (item_idx == 6) {
+            char clip[96];
+            int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+            if (n > 0) {
+                clip[n] = '\0';
+                strncpy(g_query, clip, sizeof(g_query) - 1);
+                g_query[sizeof(g_query) - 1] = '\0';
+                g_find_focus = 1;
+            }
+        }
     } else if (menu_idx == 2) { /* View */
         if (item_idx == 0) zoom_step(1);
         else if (item_idx == 1) zoom_step(-1);
@@ -874,6 +901,8 @@ int main(int argc, char **argv) {
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Find Prev");
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Copy Page Text");
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Toggle Bookmark");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Cut Query");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Paste into Find");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Zoom In");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Zoom Out");
     ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Fit Width 100%");

@@ -1187,7 +1187,7 @@ int fw_export_odt(const FwDocument *doc, const char *path, char *err, size_t err
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
         "<office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
         "xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\" office:version=\"1.2\">"
-        "<office:meta><meta:generator>AiWiter " FW_VERSION " (Amiga 68060)</meta:generator></office:meta>"
+        "<office:meta><meta:generator>AiWriter " FW_VERSION " (Amiga 68060)</meta:generator></office:meta>"
         "</office:document-meta>";
     static const char *const k_styles =
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
@@ -2077,7 +2077,7 @@ int fw_export_amigaguide(const FwDocument *doc, const char *path, char *err, siz
     int p, ok;
     if (!doc || !path) return 0;
     memset(&g, 0, sizeof(g));
-    dfb_str(&g, "@database AiWiter.guide\n@master AiWiter.guide\n\n@node Main \"");
+    dfb_str(&g, "@database AiWriter.guide\n@master AiWriter.guide\n\n@node Main \"");
     dfb_str(&g, doc->filename);
     dfb_str(&g, "\"\n");
     sec = &doc->secs[FW_SEC_BODY];

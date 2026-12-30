@@ -298,7 +298,7 @@ int aw_ui_pump_load(aw_app_t *app, int pct, unsigned long dl_now,
     }
 
     /* Cooperatively yield CPU so Workbench pointer and background apps run smoothly */
-    usleep(0);
+    usleep(2000);
     return app->load_cancel ? 1 : 0;
 }
 
@@ -726,9 +726,16 @@ static void aw_submit_form(aw_app_t *app, aw_tab_t *tab, int field_idx) {
         aw_navigate_ex(app, tab, base_action, true, "POST", query, strlen(query));
         return;
     }
+    char *hash = strchr(base_action, '#');
+    char frag[128]; frag[0] = '\0';
+    if (hash) {
+        strncpy(frag, hash, sizeof(frag) - 1);
+        frag[sizeof(frag) - 1] = '\0';
+        *hash = '\0';
+    }
     char target[AW_MAX_URL];
-    snprintf(target, sizeof(target), "%s%s%s", base_action,
-             strchr(base_action, '?') ? "&" : "?", query);
+    snprintf(target, sizeof(target), "%s%s%s%s", base_action,
+             strchr(base_action, '?') ? "&" : "?", query, frag);
     aw_navigate(app, tab, target, true);
 }
 
@@ -1207,7 +1214,7 @@ void aw_record_download(aw_app_t *app, const char *fname, const char *full_path,
     app->dirty = true;
 }
 
-int aw_save_current_page(aw_app_t *app, char *out_path, size_t cap, size_t *out_bytes) {
+int aw_save_current_page_to(aw_app_t *app, const char *dest_override, char *out_path, size_t cap, size_t *out_bytes) {
     if (out_bytes) *out_bytes = 0;
     if (!app || app->tab_count <= 0) return -1;
     aw_tab_t *tab = &app->tabs[app->active_tab];
@@ -1215,13 +1222,19 @@ int aw_save_current_page(aw_app_t *app, char *out_path, size_t cap, size_t *out_
     aw_mkdir_p(app->downloads_dir_posix);
 
     char fname[96];
-    aw_make_safe_filename(tab->title, fname, sizeof(fname));
     char dest[320];
-    snprintf(dest, sizeof(dest), "%s/%s", app->downloads_dir_posix, fname);
+    if (dest_override && dest_override[0]) {
+        snprintf(dest, sizeof(dest), "%s", dest_override);
+        const char *sl = strrchr(dest, '/');
+        snprintf(fname, sizeof(fname), "%s", sl ? sl + 1 : dest);
+    } else {
+        aw_make_safe_filename(tab->title, fname, sizeof(fname));
+        snprintf(dest, sizeof(dest), "%s/%s", app->downloads_dir_posix, fname);
+    }
 
     FILE *fp = fopen(dest, "wb");
     if (!fp) {
-        aw_set_toast(app, "Save failed: cannot open Downloads file", 3500U);
+        aw_set_toast(app, "Save failed: cannot open file", 3500U);
         return -1;
     }
 
@@ -1280,6 +1293,10 @@ int aw_save_current_page(aw_app_t *app, char *out_path, size_t cap, size_t *out_
     aw_set_toast(app, msg, 4000U);
     aw_log_console(app, 'I', msg);
     return 0;
+}
+
+int aw_save_current_page(aw_app_t *app, char *out_path, size_t cap, size_t *out_bytes) {
+    return aw_save_current_page_to(app, NULL, out_path, cap, out_bytes);
 }
 
 int aw_print_current_page(aw_app_t *app) {
@@ -1440,12 +1457,16 @@ static void aw_sync_win_menu(aw_app_t *app) {
     aw_add_menu_item(&ms, 0, 1, 0,   "-");
     aw_add_menu_item(&ms, 0, 0, 'Q', "Quit");
 
-    /* Menu 1: Edit (5) */
+    /* Menu 1: Edit (9) */
     aw_add_menu_item(&ms, 1, 0, 'L', "Focus Address Bar");
     aw_add_menu_item(&ms, 1, 0, 'F', "Find in Page...");
     aw_add_menu_item(&ms, 1, 0, 0,   "Search Web...");
     aw_add_menu_item(&ms, 1, 1, 0,   "-");
     aw_add_menu_item(&ms, 1, 0, 0,   "Clear HTTP & Image Cache");
+    aw_add_menu_item(&ms, 1, 1, 0,   "-");
+    aw_add_menu_item(&ms, 1, 0, 'X', "Cut");
+    aw_add_menu_item(&ms, 1, 0, 'C', "Copy");
+    aw_add_menu_item(&ms, 1, 0, 'V', "Paste");
 
     /* Menu 2: View (8) */
     aw_add_menu_item(&ms, 2, 0, 'R', "Reload");
@@ -1649,7 +1670,13 @@ static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
         case 0: /* File */
             if (item == 0) aw_tab_new(app, AW_HOME_URL);
             else if (item == 1) aw_tab_close(app, app->active_tab);
-            else if (item == 3) aw_save_current_page(app, NULL, 0, NULL);
+            else if (item == 3) {
+                char chosen[256];
+                if (amiga_wb_save_file_dialog("Save Web Page As", app->downloads_dir_posix[0] ? app->downloads_dir_posix : "/sys/Downloads",
+                                              "page.html", "*.html;*.htm;*.txt", chosen, sizeof(chosen)) > 0) {
+                    aw_save_current_page_to(app, chosen, NULL, 0, NULL);
+                }
+            }
             else if (item == 4) aw_print_current_page(app);
             else if (item == 5) {
                 aw_refresh_downloads_dir(app);
@@ -1676,6 +1703,32 @@ static void aw_exec_menu_cmd(aw_app_t *app, int m, int item) {
             } else if (item == 4) {
                 aw_trim_memory(app, true);
                 aw_set_toast(app, "HTTP & Image cache cleared", 2500U);
+            } else if (item == 6) { /* Cut */
+                const char *src = app->find_focused ? app->find_query : (app->url_focused ? app->url_edit : tab->url);
+                if (src && src[0]) (void)amiga_clip_write_ex(0, src, (unsigned long)strlen(src), 0, "AmigaWeb");
+                if (app->find_focused) app->find_query[0] = 0;
+                else if (app->url_focused) app->url_edit[0] = 0;
+                aw_set_toast(app, "Cut to clipboard", 1800U);
+            } else if (item == 7) { /* Copy */
+                const char *src = app->find_focused ? app->find_query : (app->url_focused ? app->url_edit : tab->url);
+                if (src && src[0]) (void)amiga_clip_write_ex(0, src, (unsigned long)strlen(src), 0, "AmigaWeb");
+                aw_set_toast(app, "Copied to clipboard", 1800U);
+            } else if (item == 8) { /* Paste */
+                char clip[256];
+                int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+                if (n > 0) {
+                    clip[n] = '\0';
+                    if (app->find_focused) {
+                        strncpy(app->find_query, clip, sizeof(app->find_query) - 1);
+                        app->find_query[sizeof(app->find_query) - 1] = '\0';
+                        aw_find_update(app, true);
+                    } else {
+                        app->url_focused = true;
+                        strncpy(app->url_edit, clip, sizeof(app->url_edit) - 1);
+                        app->url_edit[sizeof(app->url_edit) - 1] = '\0';
+                    }
+                    aw_set_toast(app, "Pasted from clipboard", 1800U);
+                }
             }
             break;
         case 2: /* View */

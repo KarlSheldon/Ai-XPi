@@ -1713,7 +1713,7 @@ void ap_render_app(ApApp *app)
         int show_spell = app->prefs.live_spell || app->spell_marks_active;
         for (i = 0; i < pg->box_count; i++) {
             const ApBox *b = &pg->boxes[i];
-            int is_sel = (b->id == app->doc.sel_box_id);
+            int is_sel = (b->id == app->doc.sel_box_id) || b->selected;
             draw_box_clipped(app->fb, app->fb_w, app->fb_h, view_x, view_y, view_x1, view_y1,
                              b, ox, oy, ap_eff_dpi_x(app), ap_eff_dpi_y(app), app->zoom_pct,
                              app->doc.cur_page + 1, is_sel,
@@ -1737,5 +1737,52 @@ void ap_render_app(ApApp *app)
     render_scrollbars(app, ox, oy, pw, ph);
     render_status_bar(app);
     render_dialog(app);
+    if (app->dlg_kind == AP_DLG_NONE) {
+        for (int bi = app->btn_count - 1; bi >= 0; bi--) {
+            const ApUiBtn *b = &app->btns[bi];
+            if (b->label && b->label[0] &&
+                app->mouse_x >= b->x && app->mouse_x < b->x + b->w &&
+                app->mouse_y >= b->y && app->mouse_y < b->y + b->h) {
+                const char *tip = b->label;
+                switch (b->cmd) {
+                case AP_CMD_NEW:              tip = "New Document"; break;
+                case AP_CMD_OPEN:             tip = "Open Document (File Browser)"; break;
+                case AP_CMD_SAVE:             tip = "Save Document"; break;
+                case AP_CMD_EXPORT_PDF_PAGE:  tip = "Export Page to PDF"; break;
+                case AP_CMD_SAVE_DOCX:        tip = "Export to DOCX"; break;
+                case AP_CMD_CUT:              tip = "Cut Selection (Ctrl+X)"; break;
+                case AP_CMD_COPY:             tip = "Copy Selection (Ctrl+C)"; break;
+                case AP_CMD_PASTE:            tip = "Paste from Clipboard (Ctrl+V)"; break;
+                case AP_CMD_UNDO:             tip = "Undo Last Change (Ctrl+Z)"; break;
+                case AP_CMD_ZOOM_OUT:         tip = "Zoom Out (-)"; break;
+                case AP_CMD_ZOOM_IN:          tip = "Zoom In (+)"; break;
+                case AP_CMD_VIEW_100:         tip = "Actual Size (100%)"; break;
+                case AP_CMD_VIEW_FIT_WIDTH:   tip = "Fit Page Width"; break;
+                case AP_CMD_VIEW_FIT_PAGE:    tip = "Fit Full Page"; break;
+                case AP_CMD_SPELL_CHECK:      tip = "Spell Check Document (Red Underline)"; break;
+                case AP_CMD_SPELL_TOGGLE_LIVE:tip = "Toggle Live Red-Underline Spell Check"; break;
+                case AP_CMD_TB_TABBED:        tip = "Toggle Tabbed / Stacked Toolbars"; break;
+                case AP_CMD_PAGE_FIRST:       tip = "First Page"; break;
+                case AP_CMD_PAGE_PREV:        tip = "Previous Page"; break;
+                case AP_CMD_PAGE_NEXT:        tip = "Next Page"; break;
+                case AP_CMD_PAGE_LAST:        tip = "Last Page"; break;
+                case AP_CMD_DPI_CYCLE:        tip = "Cycle Display DPI"; break;
+                default: break;
+                }
+                int tw = (int)strlen(tip) * 8 + 12;
+                int th = 18;
+                int tx = app->mouse_x + 12;
+                int ty = b->y + b->h + 4;
+                if (tx + tw > app->fb_w - 4) tx = app->fb_w - tw - 4;
+                if (tx < 4) tx = 4;
+                if (ty + th > app->fb_h - 4) ty = b->y - th - 4;
+                if (ty < 4) ty = 4;
+                fb_fill_rect(app->fb, app->fb_w, app->fb_h, tx, ty, tw, th, 0xFFFFF8D0U);
+                fb_stroke_rect(app->fb, app->fb_w, app->fb_h, tx, ty, tw, th, 1, 0xFF333333U);
+                fb_ui_text(app->fb, app->fb_w, app->fb_h, tx + 6, ty + 5, tip, 0xFF101010U);
+                break;
+            }
+        }
+    }
     app->dirty_render = 0;
 }

@@ -42,7 +42,7 @@
 #include <string.h>
 
 /* Embedded AmigaDOS version & stack cookies */
-const char fw_ver_cookie[]   = "$VER: AiWiter " FW_VERSION " (" FW_DATE ") Amiga 68060 (toolbar.library RTG/AGA)";
+const char fw_ver_cookie[]   = "$VER: AiWriter " FW_VERSION " (" FW_DATE ") Amiga 68060 (toolbar.library RTG/AGA)";
 const char fw_stack_cookie[] = "$STACK:262144";
 unsigned long __stack = 262144;
 
@@ -57,7 +57,7 @@ struct Library       *DataTypesBase = NULL;
 struct RxsLib        *RexxSysBase   = NULL;
 static int            s_amiga_own_gfx = 0;
 
-/* Complete 9-menu AiWiter menu strip */
+/* Complete 9-menu AiWriter menu strip */
 static struct NewMenu fw_newmenu[] = {
     { NM_TITLE, (STRPTR)"Project", 0, 0, 0, 0 },
     { NM_ITEM,  (STRPTR)"New",             (STRPTR)"N", 0, 0, (APTR)FW_CMD_NEW },
@@ -541,7 +541,7 @@ static void sync_chrome_cb(FwApp *app)
     snprintf(ctx->title_buf, sizeof(ctx->title_buf), "%.120s - %s%s",
              app->doc.filename, fw_section_name(app->doc.active_sec),
              app->doc.modified ? " *" : "");
-    SetWindowTitles(ctx->window, (CONST_STRPTR)ctx->title_buf, (CONST_STRPTR)"AiWiter 1.0 (Amiga 68060)");
+    SetWindowTitles(ctx->window, (CONST_STRPTR)ctx->title_buf, (CONST_STRPTR)"AiWriter 1.0 (Amiga 68060)");
     sync_toolbar_menu_checks(app, ctx);
     if (ToolbarBase && ctx->tb_top) {
         struct TagItem t[2];
@@ -882,7 +882,7 @@ int fw_plat_run_gui(FwApp *app)
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((CONST_STRPTR)"intuition.library", 39);
     GadToolsBase = OpenLibrary((CONST_STRPTR)"gadtools.library", 37);
     if (!GfxBase || !IntuitionBase || !GadToolsBase) {
-        fprintf(stderr, "AiWiter requires AmigaOS 3.1+ graphics/intuition/gadtools libraries\n");
+        fprintf(stderr, "AiWriter requires AmigaOS 3.1+ graphics/intuition/gadtools libraries\n");
         goto cleanup;
     }
     CyberGfxBase = OpenLibrary((CONST_STRPTR)CYBERGFXNAME, 40);
@@ -916,7 +916,7 @@ int fw_plat_run_gui(FwApp *app)
             ULONG ad = fw_cgx_GetCyberIDAttr(CyberGfxBase, CYBRIDATTR_DEPTH, mode_id);
             ctx.screen = OpenScreenTags(NULL,
                 SA_Width, aw, SA_Height, ah, SA_Depth, ad, SA_DisplayID, mode_id,
-                SA_Title, (ULONG)"AiWiter 1.0 (Amiga 68060 RTG)",
+                SA_Title, (ULONG)"AiWriter 1.0 (Amiga 68060 RTG)",
                 SA_ShowTitle, TRUE, SA_AutoScroll, TRUE, TAG_DONE);
             if (ctx.screen) { ctx.own_screen = 1; ctx.is_rtg = 1; req_w = (int)aw; req_h = (int)ah - ctx.screen->BarHeight - 2; }
         }
@@ -940,7 +940,7 @@ int fw_plat_run_gui(FwApp *app)
         req_w = 640; req_h = lace ? 480 : 240;
         ctx.screen = OpenScreenTags(NULL,
             SA_Width, req_w, SA_Height, lace ? 512 : 256, SA_Depth, 3,
-            SA_DisplayID, mode_id, SA_Title, (ULONG)"AiWiter 1.0 (Amiga 68060 AGA)",
+            SA_DisplayID, mode_id, SA_Title, (ULONG)"AiWriter 1.0 (Amiga 68060 AGA)",
             SA_ShowTitle, TRUE, TAG_DONE);
         if (ctx.screen) {
             ctx.own_screen = 1;

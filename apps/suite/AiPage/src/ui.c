@@ -298,9 +298,12 @@ void ap_exec_cmd(ApApp *app, int cmd)
     case AP_CMD_DOC_INFO:
         app->dlg_kind = AP_DLG_INFO;
         break;
-    case AP_CMD_PRINT:
+    case AP_CMD_PRINT: {
+        extern int ap_plat_print_doc(ApApp *app) __attribute__((weak));
+        if (ap_plat_print_doc && ap_plat_print_doc(app)) break;
         trigger_file_op(app, AP_DLG_EXPORT_PDF, 1, "Print to PDF 1.4", app->prefs.doc_drawer, "AiPage_Print.pdf");
         break;
+    }
     case AP_CMD_ABOUT:
         app->dlg_kind = AP_DLG_ABOUT;
         break;
@@ -925,6 +928,7 @@ void ap_handle_key(ApApp *app, int key, char ch, uint32_t mods)
 
     /* Inline text editing inside selected text box */
     if (app->doc.text_edit_active && sel && sel->type == AP_BOX_TEXT && !sel->locked) {
+        int is_shift = (mods & AP_MOD_SHIFT) != 0;
         if (key == AP_KEY_ESC) {
             app->doc.text_edit_active = 0;
             app->doc.sel_anchor = -1;
@@ -943,31 +947,83 @@ void ap_handle_key(ApApp *app, int key, char ch, uint32_t mods)
             if (lc == 'u') { ap_exec_cmd(app, AP_CMD_STYLE_UNDER); return; }
         }
         if (key == AP_KEY_LEFT) {
-            if (app->doc.caret_pos > 0) app->doc.caret_pos--;
-            app->doc.sel_anchor = -1;
+            if (is_shift) {
+                if (app->doc.sel_anchor < 0) app->doc.sel_anchor = app->doc.caret_pos;
+                if (app->doc.caret_pos > 0) app->doc.caret_pos--;
+            } else {
+                if (app->doc.sel_anchor >= 0 && app->doc.sel_anchor != app->doc.caret_pos) {
+                    app->doc.caret_pos = app->doc.sel_anchor < app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                } else if (app->doc.caret_pos > 0) {
+                    app->doc.caret_pos--;
+                }
+                app->doc.sel_anchor = -1;
+            }
         } else if (key == AP_KEY_RIGHT) {
-            if (app->doc.caret_pos < sel->text_len) app->doc.caret_pos++;
-            app->doc.sel_anchor = -1;
-        } else if (key == AP_KEY_HOME) {
-            app->doc.caret_pos = 0; app->doc.sel_anchor = -1;
-        } else if (key == AP_KEY_END) {
-            app->doc.caret_pos = sel->text_len; app->doc.sel_anchor = -1;
+            if (is_shift) {
+                if (app->doc.sel_anchor < 0) app->doc.sel_anchor = app->doc.caret_pos;
+                if (app->doc.caret_pos < sel->text_len) app->doc.caret_pos++;
+            } else {
+                if (app->doc.sel_anchor >= 0 && app->doc.sel_anchor != app->doc.caret_pos) {
+                    app->doc.caret_pos = app->doc.sel_anchor > app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                } else if (app->doc.caret_pos < sel->text_len) {
+                    app->doc.caret_pos++;
+                }
+                app->doc.sel_anchor = -1;
+            }
+        } else if (key == AP_KEY_HOME || key == AP_KEY_UP) {
+            if (is_shift) {
+                if (app->doc.sel_anchor < 0) app->doc.sel_anchor = app->doc.caret_pos;
+            } else app->doc.sel_anchor = -1;
+            app->doc.caret_pos = 0;
+        } else if (key == AP_KEY_END || key == AP_KEY_DOWN) {
+            if (is_shift) {
+                if (app->doc.sel_anchor < 0) app->doc.sel_anchor = app->doc.caret_pos;
+            } else app->doc.sel_anchor = -1;
+            app->doc.caret_pos = sel->text_len;
         } else if (key == AP_KEY_BACKSPACE) {
-            if (app->doc.caret_pos > 0) {
+            if (app->doc.sel_anchor >= 0 && app->doc.sel_anchor != app->doc.caret_pos) {
+                int s0 = app->doc.sel_anchor < app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                int s1 = app->doc.sel_anchor > app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                ap_box_delete_range(sel, s0, s1 - s0);
+                app->doc.caret_pos = s0;
+                app->doc.sel_anchor = -1;
+                app->doc.modified = 1;
+            } else if (app->doc.caret_pos > 0) {
                 ap_box_delete_range(sel, app->doc.caret_pos - 1, 1);
                 app->doc.caret_pos--;
                 app->doc.modified = 1;
             }
         } else if (key == AP_KEY_DELETE) {
-            if (app->doc.caret_pos < sel->text_len) {
+            if (app->doc.sel_anchor >= 0 && app->doc.sel_anchor != app->doc.caret_pos) {
+                int s0 = app->doc.sel_anchor < app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                int s1 = app->doc.sel_anchor > app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                ap_box_delete_range(sel, s0, s1 - s0);
+                app->doc.caret_pos = s0;
+                app->doc.sel_anchor = -1;
+                app->doc.modified = 1;
+            } else if (app->doc.caret_pos < sel->text_len) {
                 ap_box_delete_range(sel, app->doc.caret_pos, 1);
                 app->doc.modified = 1;
             }
         } else if (key == AP_KEY_RETURN) {
+            if (app->doc.sel_anchor >= 0 && app->doc.sel_anchor != app->doc.caret_pos) {
+                int s0 = app->doc.sel_anchor < app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                int s1 = app->doc.sel_anchor > app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                ap_box_delete_range(sel, s0, s1 - s0);
+                app->doc.caret_pos = s0;
+                app->doc.sel_anchor = -1;
+            }
             ap_box_insert_text(sel, app->doc.caret_pos, "\n", 1);
             app->doc.caret_pos++;
             app->doc.modified = 1;
         } else if (ch >= 32 && ch < 127) {
+            if (app->doc.sel_anchor >= 0 && app->doc.sel_anchor != app->doc.caret_pos) {
+                int s0 = app->doc.sel_anchor < app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                int s1 = app->doc.sel_anchor > app->doc.caret_pos ? app->doc.sel_anchor : app->doc.caret_pos;
+                ap_box_delete_range(sel, s0, s1 - s0);
+                app->doc.caret_pos = s0;
+                app->doc.sel_anchor = -1;
+            }
             ap_box_insert_text(sel, app->doc.caret_pos, &ch, 1);
             app->doc.caret_pos++;
             app->doc.modified = 1;
@@ -1131,12 +1187,66 @@ void ap_handle_mouse_down(ApApp *app, int mx, int my, int button, int dbl_click,
             return;
         }
 
-        app->doc.sel_box_id = hit->id;
+        if (app->active_tool != AP_TOOL_TEXT && !dbl_click) {
+            ApPage *pg = ap_doc_active_page(&app->doc);
+            if (mods & AP_MOD_SHIFT) {
+                hit->selected = !hit->selected;
+                app->doc.sel_box_id = hit->selected ? hit->id : 0;
+                if (app->doc.sel_box_id == 0 && pg) {
+                    for (int k = pg->box_count - 1; k >= 0; k--) {
+                        if (pg->boxes[k].selected) { app->doc.sel_box_id = pg->boxes[k].id; break; }
+                    }
+                }
+            } else {
+                if (!hit->selected && pg) {
+                    for (int k = 0; k < pg->box_count; k++) pg->boxes[k].selected = 0;
+                    hit->selected = 1;
+                }
+                app->doc.sel_box_id = hit->id;
+            }
+        } else {
+            ApPage *pg = ap_doc_active_page(&app->doc);
+            if (pg) {
+                for (int k = 0; k < pg->box_count; k++) pg->boxes[k].selected = 0;
+            }
+            hit->selected = 1;
+            app->doc.sel_box_id = hit->id;
+        }
         if ((app->active_tool == AP_TOOL_TEXT || dbl_click) && hit->type == AP_BOX_TEXT) {
+            int est_pos = hit->text_len;
+            if (hit->text && hit->text_len > 0) {
+                int bx = ox + ap_dp_to_px_x(app, hit->x + hit->pad_dp);
+                int by = oy + ap_dp_to_px_y(app, hit->y + hit->pad_dp);
+                int cw = ap_dp_to_px_x(app, (hit->attr.size_pt > 0 ? hit->attr.size_pt * 10 : 120) * 6 / 10);
+                int lh = ap_dp_to_px_y(app, (hit->leading_dp > 0 ? hit->leading_dp : 160));
+                if (cw < 5) cw = 5;
+                if (lh < 10) lh = 10;
+                int target_row = (my - by) / lh;
+                int target_col = (mx - bx) / cw;
+                if (target_row < 0) target_row = 0;
+                if (target_col < 0) target_col = 0;
+                int r = 0, c = 0, idx = 0;
+                while (idx < hit->text_len && r < target_row) {
+                    if (hit->text[idx] == '\n') r++;
+                    idx++;
+                }
+                while (idx < hit->text_len && hit->text[idx] != '\n' && c < target_col) {
+                    idx++; c++;
+                }
+                est_pos = idx;
+            }
             app->doc.text_edit_active = 1;
-            app->doc.caret_pos = hit->text_len;
-            app->doc.sel_anchor = -1;
-            ap_set_status(app, "Editing Text Box #%u (Esc to finish)", (unsigned)hit->id);
+            if (mods & AP_MOD_SHIFT) {
+                if (app->doc.sel_anchor < 0) app->doc.sel_anchor = app->doc.caret_pos;
+            } else {
+                app->doc.sel_anchor = est_pos;
+            }
+            app->doc.caret_pos = est_pos;
+            app->drag.active = 1;
+            app->drag.mode = 7;
+            app->drag.start_mx = mx;
+            app->drag.start_my = my;
+            ap_set_status(app, "Editing Text Box #%u (drag or Shift+Arrows to select, Esc to finish)", (unsigned)hit->id);
             app->dirty_render = 1;
             return;
         }
@@ -1156,7 +1266,13 @@ void ap_handle_mouse_down(ApApp *app, int mx, int my, int button, int dbl_click,
             app->drag.orig_y = hit->y;
         }
     } else {
-        app->doc.sel_box_id = 0;
+        if (!(mods & AP_MOD_SHIFT)) {
+            ApPage *pg = ap_doc_active_page(&app->doc);
+            if (pg) {
+                for (int k = 0; k < pg->box_count; k++) pg->boxes[k].selected = 0;
+            }
+            app->doc.sel_box_id = 0;
+        }
         app->doc.text_edit_active = 0;
     }
     app->dirty_render = 1;
@@ -1169,7 +1285,18 @@ void ap_handle_mouse_move(ApApp *app, int mx, int my, uint32_t mods)
     app->mouse_x = mx;
     app->mouse_y = my;
     if (!app->drag.active) {
-        if (app->prefs.show_rulers) app->dirty_render = 1;
+        static int last_btn = -1;
+        int cur_btn = -1;
+        for (int bi = app->btn_count - 1; bi >= 0; bi--) {
+            const ApUiBtn *b = &app->btns[bi];
+            if (mx >= b->x && mx < b->x + b->w && my >= b->y && my < b->y + b->h) {
+                cur_btn = bi; break;
+            }
+        }
+        if (cur_btn != last_btn || app->prefs.show_rulers) {
+            last_btn = cur_btn;
+            app->dirty_render = 1;
+        }
         return;
     }
 
@@ -1177,7 +1304,30 @@ void ap_handle_mouse_move(ApApp *app, int mx, int my, uint32_t mods)
     int32_t ddx = ap_px_to_dp_x(app, mx - app->drag.start_mx);
     int32_t ddy = ap_px_to_dp_y(app, my - app->drag.start_my);
 
-    if (app->drag.mode == 4) {
+    if (app->drag.mode == 7) {
+        ApBox *sel = ap_doc_selected_box(&app->doc);
+        if (sel && sel->type == AP_BOX_TEXT && sel->text && sel->text_len > 0) {
+            int bx = ox + ap_dp_to_px_x(app, sel->x + sel->pad_dp);
+            int by = oy + ap_dp_to_px_y(app, sel->y + sel->pad_dp);
+            int cw = ap_dp_to_px_x(app, (sel->attr.size_pt > 0 ? sel->attr.size_pt * 10 : 120) * 6 / 10);
+            int lh = ap_dp_to_px_y(app, (sel->leading_dp > 0 ? sel->leading_dp : 160));
+            if (cw < 5) cw = 5;
+            if (lh < 10) lh = 10;
+            int target_row = (my - by) / lh;
+            int target_col = (mx - bx) / cw;
+            if (target_row < 0) target_row = 0;
+            if (target_col < 0) target_col = 0;
+            int r = 0, c = 0, idx = 0;
+            while (idx < sel->text_len && r < target_row) {
+                if (sel->text[idx] == '\n') r++;
+                idx++;
+            }
+            while (idx < sel->text_len && sel->text[idx] != '\n' && c < target_col) {
+                idx++; c++;
+            }
+            app->doc.caret_pos = idx;
+        }
+    } else if (app->drag.mode == 4) {
         app->scroll_x = app->drag.orig_scroll_x - (mx - app->drag.start_mx);
         app->scroll_y = app->drag.orig_scroll_y - (my - app->drag.start_my);
         ap_clamp_scroll(app);
@@ -1191,11 +1341,22 @@ void ap_handle_mouse_move(ApApp *app, int mx, int my, uint32_t mods)
         app->drag.cur_w = snap_dp(app, ddx);
         app->drag.cur_h = snap_dp(app, ddy);
     } else if (app->drag.mode == 1) {
-        ApBox *sel = ap_doc_selected_box(&app->doc);
-        if (sel) {
-            sel->x = snap_dp(app, app->drag.orig_x + ddx);
-            sel->y = snap_dp(app, app->drag.orig_y + ddy);
-            app->doc.modified = 1;
+        ApPage *pg = ap_doc_active_page(&app->doc);
+        if (pg && (ddx != 0 || ddy != 0)) {
+            int32_t sdx = snap_dp(app, ddx);
+            int32_t sdy = snap_dp(app, ddy);
+            if (sdx != 0 || sdy != 0) {
+                for (int k = 0; k < pg->box_count; k++) {
+                    ApBox *bk = &pg->boxes[k];
+                    if ((bk->selected || bk->id == app->doc.sel_box_id) && !bk->locked) {
+                        bk->x += sdx;
+                        bk->y += sdy;
+                    }
+                }
+                app->drag.start_mx = mx;
+                app->drag.start_my = my;
+                app->doc.modified = 1;
+            }
         }
     } else if (app->drag.mode == 2) {
         ApBox *sel = ap_doc_selected_box(&app->doc);

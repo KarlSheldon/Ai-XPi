@@ -148,11 +148,15 @@ void ag_exec_cmd(AgApp *app, int cmd)
         app->dirty_composite = 1; app->dirty_render = 1;
         break;
     case AG_CMD_SAVE_XCF:
+        if (!app->img.filename[0]) {
+            if (!app->plat_file_req || !app->plat_file_req(app, "Save Image As (.xcf)...", 1, path, sizeof(path))) break;
+            ag_strlcpy(app->img.filename, path, sizeof(app->img.filename));
+        }
         if (ag_save_xcf(&app->img, app->img.filename)) {
             app->img.modified = 0;
             snprintf(app->status_msg, sizeof(app->status_msg), "Saved XCF: %.60s", app->img.filename);
         } else {
-            ag_strlcpy(app->status_msg, "Failed to save XCF", sizeof(app->status_msg));
+            snprintf(app->status_msg, sizeof(app->status_msg), "Failed to save: %.56s", app->img.filename);
         }
         app->dirty_render = 1;
         break;
@@ -498,7 +502,7 @@ void ag_handle_mouse_down(AgApp *app, int mx, int my, int btn, int dbl, uint32_t
 
     /* Ribbon Icon+Text Buttons */
     if (app->opts.show_ribbon && pt_in(app->rc_ribbon_bar, mx, my)) {
-        static const int cmds_file[]   = { AG_CMD_NEW, AG_CMD_OPEN, AG_CMD_SAVE_XCF, AG_CMD_IMPORT_DT, AG_CMD_EXPORT_PNG, AG_CMD_EXPORT_ILBM, AG_CMD_CUT, AG_CMD_COPY, AG_CMD_PASTE, AG_CMD_CLIP_UNIT_CYCLE, AG_CMD_UNDO, AG_CMD_REDO, AG_CMD_TOGGLE_ENHANCED_SCALE, AG_CMD_AREXX_RUN, AG_CMD_TOGGLE_GRID };
+        static const int cmds_file[]   = { AG_CMD_NEW, AG_CMD_OPEN, AG_CMD_SAVE_XCF, AG_CMD_SAVE_AS, AG_CMD_IMPORT_DT, AG_CMD_EXPORT_PNG, AG_CMD_EXPORT_ILBM, AG_CMD_CUT, AG_CMD_COPY, AG_CMD_PASTE, AG_CMD_CLIP_UNIT_CYCLE, AG_CMD_UNDO, AG_CMD_REDO, AG_CMD_TOGGLE_ENHANCED_SCALE, AG_CMD_AREXX_RUN, AG_CMD_TOGGLE_GRID };
         static const int cmds_paint[]  = { AG_CMD_TOOL_BASE+AG_TOOL_BRUSH, AG_CMD_TOOL_BASE+AG_TOOL_PENCIL, AG_CMD_TOOL_BASE+AG_TOOL_AIRBRUSH, AG_CMD_TOOL_BASE+AG_TOOL_ERASER, AG_CMD_TOOL_BASE+AG_TOOL_BUCKET, AG_CMD_TOOL_BASE+AG_TOOL_GRADIENT, AG_CMD_TOOL_BASE+AG_TOOL_CLONE, AG_CMD_TOOL_BASE+AG_TOOL_SMUDGE, AG_CMD_TOOL_BASE+AG_TOOL_DODGE, AG_CMD_TOOL_BASE+AG_TOOL_PATH, AG_CMD_TOOL_BASE+AG_TOOL_TEXT, AG_CMD_TOOL_BASE+AG_TOOL_EYEDROP, AG_CMD_COL_SWAP_FGBG, AG_CMD_AREXX_M3 };
         static const int cmds_select[] = { AG_CMD_TOOL_BASE+AG_TOOL_RECT_SEL, AG_CMD_TOOL_BASE+AG_TOOL_ELLIPSE_SEL, AG_CMD_TOOL_BASE+AG_TOOL_LASSO_SEL, AG_CMD_TOOL_BASE+AG_TOOL_WAND_SEL, AG_CMD_SEL_ALL, AG_CMD_SEL_NONE, AG_CMD_SEL_INVERT, AG_CMD_EXPORT_DT_SEL, AG_CMD_TOOL_BASE+AG_TOOL_CROP, AG_CMD_TOOL_BASE+AG_TOOL_MOVE, AG_CMD_IMG_FLIP_H, AG_CMD_IMG_FLIP_V, AG_CMD_IMG_ROTATE_CW, AG_CMD_IMG_SCALE_HALF };
         static const int cmds_layers[] = { AG_CMD_LAYER_NEW, AG_CMD_LAYER_NEW_VECTOR, AG_CMD_LAYER_NEW_TEXT, AG_CMD_LAYER_DUP, AG_CMD_LAYER_DEL, AG_CMD_LAYER_RASTERIZE, AG_CMD_IMG_FLATTEN, AG_CMD_COL_BRIGHT_UP, AG_CMD_COL_CONTRAST_UP, AG_CMD_COL_VIBRANCE_UP, AG_CMD_COL_INVERT, AG_CMD_COL_DESATURATE, AG_CMD_COL_AUTO_LEVELS };
@@ -506,7 +510,7 @@ void ag_handle_mouse_down(AgApp *app, int mx, int my, int btn, int dbl, uint32_t
         const int *arr = cmds_paint;
         int cnt = 14;
         int idx = (mx - 4) / 57;
-        if (app->ribbon_tab == AG_TAB_FILE)        { arr = cmds_file;   cnt = 15; }
+        if (app->ribbon_tab == AG_TAB_FILE)        { arr = cmds_file;   cnt = 16; }
         else if (app->ribbon_tab == AG_TAB_SELECT) { arr = cmds_select; cnt = 14; }
         else if (app->ribbon_tab == AG_TAB_LAYERS) { arr = cmds_layers; cnt = 13; }
         else if (app->ribbon_tab == AG_TAB_FILTERS){ arr = cmds_flt;    cnt = 13; }
@@ -605,8 +609,16 @@ void ag_handle_mouse_down(AgApp *app, int mx, int my, int btn, int dbl, uint32_t
                     if (mx >= rx + 7 && mx < rx + 24) {
                         app->img.layers[li].visible = !app->img.layers[li].visible;
                         app->dirty_composite = 1;
+                    } else if (mods & AG_MOD_SHIFT) {
+                        if (app->img.sel_layers_mask == 0)
+                            app->img.sel_layers_mask = (1U << app->img.active_layer);
+                        app->img.sel_layers_mask ^= (1U << li);
+                        if (app->img.sel_layers_mask == 0)
+                            app->img.sel_layers_mask = (1U << li);
+                        app->img.active_layer = li;
                     } else {
                         app->img.active_layer = li;
+                        app->img.sel_layers_mask = (1U << li);
                     }
                     app->dirty_render = 1;
                 }
@@ -714,9 +726,36 @@ void ag_handle_mouse_down(AgApp *app, int mx, int my, int btn, int dbl, uint32_t
             ag_paint_dab(app, cx, cy);
             app->drag_mode = 1;
             break;
-        case AG_TOOL_MOVE:
+        case AG_TOOL_MOVE: {
+            int hit = -1;
+            for (int li = app->img.layer_count - 1; li >= 0; li--) {
+                AgLayer *ly = &app->img.layers[li];
+                if (!ly->visible || !ly->pixels) continue;
+                int lx = cx - ly->offset_x;
+                int ly_y = cy - ly->offset_y;
+                if (lx >= 0 && lx < ly->w && ly_y >= 0 && ly_y < ly->h) {
+                    uint32_t px = ly->pixels[(size_t)ly_y * (size_t)ly->w + (size_t)lx];
+                    if ((px >> 24) > 16U) { hit = li; break; }
+                }
+            }
+            if (hit >= 0) {
+                if (mods & AG_MOD_SHIFT) {
+                    if (app->img.sel_layers_mask == 0)
+                        app->img.sel_layers_mask = (1U << app->img.active_layer);
+                    app->img.sel_layers_mask ^= (1U << hit);
+                    if (app->img.sel_layers_mask == 0)
+                        app->img.sel_layers_mask = (1U << hit);
+                    app->img.active_layer = hit;
+                } else {
+                    if (!(app->img.sel_layers_mask & (1U << hit)))
+                        app->img.sel_layers_mask = (1U << hit);
+                    app->img.active_layer = hit;
+                }
+            }
+            app->dirty_render = 1;
             app->drag_mode = 3;
             break;
+        }
         case AG_TOOL_RECT_SEL:
         case AG_TOOL_ELLIPSE_SEL:
         case AG_TOOL_LASSO_SEL:
@@ -745,6 +784,8 @@ void ag_handle_mouse_move(AgApp *app, int mx, int my, uint32_t mods)
     app->cursor_cx = cx;
     app->cursor_cy = cy;
 
+    extern int ag_set_hover_pos(int mx, int my);
+    if (ag_set_hover_pos(mx, my)) app->dirty_render = 1;
     if (!app->dragging) return;
 
     if (app->drag_mode == 1) {
@@ -752,9 +793,15 @@ void ag_handle_mouse_move(AgApp *app, int mx, int my, uint32_t mods)
         app->drag_last_cx = cx;
         app->drag_last_cy = cy;
     } else if (app->drag_mode == 3 && app->img.layer_count > 0) {
-        AgLayer *ly = &app->img.layers[app->img.active_layer];
-        ly->offset_x += (cx - app->drag_last_cx);
-        ly->offset_y += (cy - app->drag_last_cy);
+        int dcx = cx - app->drag_last_cx;
+        int dcy = cy - app->drag_last_cy;
+        uint32_t mask = app->img.sel_layers_mask ? app->img.sel_layers_mask : (1U << app->img.active_layer);
+        for (int li = 0; li < app->img.layer_count; li++) {
+            if ((mask & (1U << li)) && !app->img.layers[li].locked) {
+                app->img.layers[li].offset_x += dcx;
+                app->img.layers[li].offset_y += dcy;
+            }
+        }
         app->drag_last_cx = cx;
         app->drag_last_cy = cy;
         app->dirty_composite = 1;

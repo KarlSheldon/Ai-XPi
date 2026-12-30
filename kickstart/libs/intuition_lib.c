@@ -156,12 +156,70 @@ static struct Menu *g_default_menu = NULL;
 static void (*g_default_menu_cb)(UWORD code) = NULL;
 
 /* Drag / Resize / Scroll interaction state */
-enum { DRAG_NONE = 0, DRAG_WIN_MOVE, DRAG_WIN_SIZE, DRAG_VSCROLL, DRAG_HSCROLL, DRAG_DESKTOP, DRAG_GAD_SLIDER };
+enum { DRAG_NONE = 0, DRAG_WIN_MOVE, DRAG_WIN_SIZE, DRAG_VSCROLL, DRAG_HSCROLL, DRAG_DESKTOP, DRAG_GAD_SLIDER, DRAG_STR_SEL };
 static int g_drag_mode = DRAG_NONE;
 static struct Window *g_drag_win = NULL;
 static LONG g_drag_ox = 0, g_drag_oy = 0;
 static WORD g_drag_orig_x = 0, g_drag_orig_y = 0, g_drag_orig_w = 0, g_drag_orig_h = 0;
 static LONG g_scroll_grab_off = 0;
+
+/* System-wide GTYP_STRGADGET / STRING_KIND / INTEGER_KIND text selection state */
+static struct Window *g_str_sel_win = NULL;
+static struct Gadget *g_str_sel_gad = NULL;
+static int g_str_sel_anchor = -1;
+static LONG g_str_drag_gx = 0;
+
+static void str_sel_clear(void) {
+    g_str_sel_win = NULL;
+    g_str_sel_gad = NULL;
+    g_str_sel_anchor = -1;
+}
+
+static BOOL str_sel_get_range(const struct Window *w, const struct Gadget *g,
+                              const struct StringInfo *si, int *out_s0, int *out_s1) {
+    if (!w || !g || !si || !si->Buffer) return FALSE;
+    if (g_str_sel_win != w || g_str_sel_gad != g || g_str_sel_anchor < 0) return FALSE;
+    int len = (int)wb_strlen(si->Buffer);
+    int a = g_str_sel_anchor;
+    int b = si->BufferPos;
+    if (a < 0) a = 0;
+    if (a > len) a = len;
+    if (b < 0) b = 0;
+    if (b > len) b = len;
+    if (a == b) return FALSE;
+    if (out_s0) *out_s0 = (a < b) ? a : b;
+    if (out_s1) *out_s1 = (a > b) ? a : b;
+    return TRUE;
+}
+
+static int str_x_to_pos(struct RastPort *rp, const char *s, LONG local_x) {
+    if (!s || local_x <= 0) return 0;
+    int len = (int)wb_strlen(s);
+    LONG prev = 0;
+    for (int i = 1; i <= len; i++) {
+        LONG w = (LONG)(rp ? TextLength(rp, s, (ULONG)i) : (i * 8));
+        if (local_x < (prev + w) / 2) return i - 1;
+        prev = w;
+    }
+    return len;
+}
+
+static void str_sel_delete_range(struct Window *w, struct Gadget *g, struct StringInfo *si, int *io_pos, int *io_len) {
+    int s0 = 0, s1 = 0;
+    if (!str_sel_get_range(w, g, si, &s0, &s1)) return;
+    int len = *io_len;
+    if (s1 > len) s1 = len;
+    if (s0 < 0) s0 = 0;
+    if (s1 > s0) {
+        wb_memmove(si->Buffer + s0, si->Buffer + s1, (size_t)(len - s1 + 1));
+        len -= (s1 - s0);
+        *io_len = len;
+        *io_pos = s0;
+        si->BufferPos = (WORD)s0;
+        si->NumChars = (WORD)len;
+    }
+    str_sel_clear();
+}
 
 /* Pull-down & MagicMenu pop-up menu state */
 static BOOL g_menu_open = FALSE;
@@ -798,7 +856,18 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             rp->HasClip = TRUE;
             rp->ClipBounds.MinX = (WORD)(gx + 3); rp->ClipBounds.MinY = (WORD)(gy + 2);
             rp->ClipBounds.MaxX = (WORD)(gx + gw - 4); rp->ClipBounds.MaxY = (WORD)(gy + gh - 3);
+            int s0 = 0, s1 = 0;
+            BOOL has_sel = (win->ActiveStrGadget == g) && str_sel_get_range(win, g, si, &s0, &s1);
+            if (has_sel) {
+                WORD x0 = TextLength(rp, s, (ULONG)s0);
+                WORD x1 = TextLength(rp, s, (ULONG)s1);
+                gfx_fill_rect_argb(rp, gx + 5 + x0, gy + 3, (LONG)(x1 - x0), gh - 6, blue);
+            }
             gfx_draw_text_argb(rp, gx + 5, ty, s, -1, field_tx, 0, FALSE);
+            if (has_sel && s1 > s0) {
+                WORD x0 = TextLength(rp, s, (ULONG)s0);
+                gfx_draw_text_argb(rp, gx + 5 + x0, ty, s + s0, s1 - s0, 0xFFFFFFFFU, 0, FALSE);
+            }
             if (win->ActiveStrGadget == g) {
                 WORD curw = TextLength(rp, s, (ULONG)(si ? si->BufferPos : (int)wb_strlen(s)));
                 gfx_fill_rect_argb(rp, gx + 5 + curw, gy + 4, 2, gh - 8, blue);
@@ -867,7 +936,18 @@ static void draw_single_gadget(struct Window *win, struct RastPort *rp, struct G
             rp->HasClip = TRUE;
             rp->ClipBounds.MinX = (WORD)(gx + 3); rp->ClipBounds.MinY = (WORD)(gy + 2);
             rp->ClipBounds.MaxX = (WORD)(gx + gw - 4); rp->ClipBounds.MaxY = (WORD)(gy + gh - 3);
+            int s0 = 0, s1 = 0;
+            BOOL has_sel = (win->ActiveStrGadget == g) && str_sel_get_range(win, g, si, &s0, &s1);
+            if (has_sel) {
+                WORD x0 = TextLength(rp, s, (ULONG)s0);
+                WORD x1 = TextLength(rp, s, (ULONG)s1);
+                gfx_fill_rect_argb(rp, gx + 5 + x0, gy + 3, (LONG)(x1 - x0), gh - 6, blue);
+            }
             gfx_draw_text_argb(rp, gx + 5, ty, s, -1, field_tx, 0, FALSE);
+            if (has_sel && s1 > s0) {
+                WORD x0 = TextLength(rp, s, (ULONG)s0);
+                gfx_draw_text_argb(rp, gx + 5 + x0, ty, s + s0, s1 - s0, 0xFFFFFFFFU, 0, FALSE);
+            }
             if (win->ActiveStrGadget == g) {
                 WORD curw = TextLength(rp, s, (ULONG)(si ? si->BufferPos : (int)wb_strlen(s)));
                 gfx_fill_rect_argb(rp, gx + 5 + curw, gy + 4, 2, gh - 8, blue);
@@ -1664,6 +1744,57 @@ static void redraw_single_screen(struct Screen *scr) {
     draw_open_menus(scr);
 }
 
+static char g_tooltip_text[128];
+static LONG g_tooltip_x = 0, g_tooltip_y = 0;
+static BOOL g_tooltip_vis = FALSE;
+
+void intuition_set_tooltip(LONG x, LONG y, const char *text) {
+    if (!text || !text[0]) {
+        if (g_tooltip_vis) { g_tooltip_vis = FALSE; g_tooltip_text[0] = '\0'; }
+        return;
+    }
+    if (g_tooltip_vis && g_tooltip_x == x && g_tooltip_y == y && wb_strcmp(g_tooltip_text, text) == 0)
+        return;
+    g_tooltip_x = x;
+    g_tooltip_y = y;
+    wb_strncpy(g_tooltip_text, text, sizeof(g_tooltip_text) - 1);
+    g_tooltip_text[sizeof(g_tooltip_text) - 1] = '\0';
+    g_tooltip_vis = TRUE;
+}
+
+void intuition_clear_tooltip(void) {
+    g_tooltip_vis = FALSE;
+    g_tooltip_text[0] = '\0';
+}
+
+static void draw_tooltip_overlay(struct Screen *scr) {
+    if (!g_tooltip_vis || !g_tooltip_text[0] || !scr) return;
+    struct RastPort rp = scr->RastPort;
+    rp.OriginX = 0;
+    rp.OriginY = 0;
+    rp.HasClip = FALSE;
+    LONG tw = (LONG)wb_strlen(g_tooltip_text) * 8 + 12;
+    if (scr->sc_TextFont) {
+        SetFont(&rp, scr->sc_TextFont);
+        LONG measured = (LONG)TextLength(&rp, g_tooltip_text, (ULONG)wb_strlen(g_tooltip_text));
+        if (measured > 0) tw = measured + 12;
+    }
+    LONG th = (LONG)(rp.TxHeight > 0 ? rp.TxHeight : 10) + 8;
+    LONG tx = g_tooltip_x + 12;
+    LONG ty = g_tooltip_y + 18;
+    if (tx + tw + 4 > scr->Width) tx = scr->Width - tw - 4;
+    if (tx < 2) tx = 2;
+    if (ty + th + 4 > scr->Height) ty = g_tooltip_y - th - 6;
+    if (ty < 2) ty = 2;
+    gfx_fill_rect_argb(&rp, tx + 2, ty + 2, tw, th, 0x60000000U);
+    gfx_fill_rect_argb(&rp, tx, ty, tw, th, 0xFFFFFFD8U);
+    gfx_fill_rect_argb(&rp, tx, ty, tw, 1, 0xFF3A3A28U);
+    gfx_fill_rect_argb(&rp, tx, ty + th - 1, tw, 1, 0xFF3A3A28U);
+    gfx_fill_rect_argb(&rp, tx, ty, 1, th, 0xFF3A3A28U);
+    gfx_fill_rect_argb(&rp, tx + tw - 1, ty, 1, th, 0xFF3A3A28U);
+    gfx_draw_text_argb(&rp, tx + 6, ty + th - 6, g_tooltip_text, -1, 0xFF181810U, 0, FALSE);
+}
+
 void intuition_redraw_all(void) {
     struct Screen *scr = active_screen();
     if (!scr) return;
@@ -1688,12 +1819,14 @@ void intuition_redraw_all(void) {
             }
         }
         gfx_composite_screens_zorder(gfx_get_screen_bm(), g_front_screen);
+        draw_tooltip_overlay(g_front_screen);
         intuition_draw_pointer(g_busy);
         gfx_present_full();
         return;
     }
     /* Single-screen Workbench fast path */
     redraw_single_screen(scr);
+    draw_tooltip_overlay(scr);
     intuition_draw_pointer(g_busy);
     gfx_present_full();
 }
@@ -2128,6 +2261,7 @@ void CloseWindow(struct Window *w) {
         EndRequest((struct Requester *)w->FirstRequest, w);
     }
     if (g_drag_win == w) { g_drag_win = NULL; g_drag_mode = DRAG_NONE; }
+    if (g_str_sel_win == w) str_sel_clear();
     if (g_active_gad_win == w) { g_active_gad = NULL; g_active_gad_win = NULL; g_active_gad_req = NULL; }
     if (g_menu_win == w) { g_menu_open = FALSE; g_menu_win = NULL; g_open_menu_strip = NULL; g_sel_menu = -1; g_sel_item = -1; g_sel_sub = -1; }
     win_chrome_on_window_close(w);
@@ -3057,9 +3191,26 @@ static BOOL hit_gadget(struct Window *win, LONG mx, LONG my) {
             gt_gadget_ext_t *ex = gt_find_ext(g);
             if (!ex) {
                 if ((g->GadgetType & 7U) == GTYP_STRGADGET) {
-                    win->ActiveStrGadget = g;
                     struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
-                    if (si && si->Buffer) si->BufferPos = (WORD)wb_strlen(si->Buffer);
+                    BOOL was_same = (win->ActiveStrGadget == g);
+                    win->ActiveStrGadget = g;
+                    if (si && si->Buffer) {
+                        int npos = str_x_to_pos(win->RPort, si->Buffer, mx - (gx + 5));
+                        if ((g_cur_key_qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) && was_same) {
+                            if (g_str_sel_win != win || g_str_sel_gad != g || g_str_sel_anchor < 0)
+                                g_str_sel_anchor = si->BufferPos;
+                            g_str_sel_win = win; g_str_sel_gad = g;
+                        } else {
+                            g_str_sel_win = win; g_str_sel_gad = g;
+                            g_str_sel_anchor = npos;
+                        }
+                        si->BufferPos = (WORD)npos;
+                        g_str_drag_gx = gx + 5;
+                        g_drag_mode = DRAG_STR_SEL;
+                        g_drag_win = win;
+                    } else {
+                        str_sel_clear();
+                    }
                     intuition_redraw_window(win);
                     gfx_present();
                     if (g->Activation & GACT_IMMEDIATE)
@@ -3096,9 +3247,26 @@ static BOOL hit_gadget(struct Window *win, LONG mx, LONG my) {
                 gfx_present();
                 intuition_post_msg(win, IDCMP_GADGETUP, g->GadgetID, g_cur_key_qual, g);
             } else if (ex->gt_Kind == STRING_KIND || ex->gt_Kind == INTEGER_KIND) {
-                win->ActiveStrGadget = g;
                 struct StringInfo *si = (struct StringInfo *)g->SpecialInfo;
-                if (si && si->Buffer) si->BufferPos = (WORD)wb_strlen(si->Buffer);
+                BOOL was_same = (win->ActiveStrGadget == g);
+                win->ActiveStrGadget = g;
+                if (si && si->Buffer) {
+                    int npos = str_x_to_pos(win->RPort, si->Buffer, mx - (gx + 5));
+                    if ((g_cur_key_qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) && was_same) {
+                        if (g_str_sel_win != win || g_str_sel_gad != g || g_str_sel_anchor < 0)
+                            g_str_sel_anchor = si->BufferPos;
+                        g_str_sel_win = win; g_str_sel_gad = g;
+                    } else {
+                        g_str_sel_win = win; g_str_sel_gad = g;
+                        g_str_sel_anchor = npos;
+                    }
+                    si->BufferPos = (WORD)npos;
+                    g_str_drag_gx = gx + 5;
+                    g_drag_mode = DRAG_STR_SEL;
+                    g_drag_win = win;
+                } else {
+                    str_sel_clear();
+                }
                 intuition_redraw_window(win);
                 gfx_present();
             } else if (ex->gt_Kind == SLIDER_KIND || ex->gt_Kind == SCROLLER_KIND) {
@@ -3679,29 +3847,100 @@ static void handle_key_event(UWORD rawkey, UBYTE ascii, UWORD amiga_qual, BOOL i
         if (si && si->Buffer) {
             int len = (int)wb_strlen(si->Buffer);
             int pos = si->BufferPos;
+            BOOL is_shift = (amiga_qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+            BOOL is_ctrl_cmd = (amiga_qual & (IEQUALIFIER_CONTROL | IEQUALIFIER_RCOMMAND | IEQUALIFIER_LCOMMAND)) != 0;
             if (pos < 0) pos = 0;
             if (pos > len) pos = len;
+            if (g_str_sel_win != g_active_win || g_str_sel_gad != sg) str_sel_clear();
+
             if (rawkey == 0x4F) { /* Left arrow */
-                if (pos > 0) pos--;
+                if (is_shift) {
+                    if (g_str_sel_anchor < 0) { g_str_sel_win = g_active_win; g_str_sel_gad = sg; g_str_sel_anchor = pos; }
+                    if (pos > 0) pos--;
+                } else {
+                    int s0 = 0, s1 = 0;
+                    if (str_sel_get_range(g_active_win, sg, si, &s0, &s1)) { pos = s0; str_sel_clear(); }
+                    else if (pos > 0) pos--;
+                }
                 si->BufferPos = (WORD)pos;
             } else if (rawkey == 0x4E) { /* Right arrow */
-                if (pos < len) pos++;
+                if (is_shift) {
+                    if (g_str_sel_anchor < 0) { g_str_sel_win = g_active_win; g_str_sel_gad = sg; g_str_sel_anchor = pos; }
+                    if (pos < len) pos++;
+                } else {
+                    int s0 = 0, s1 = 0;
+                    if (str_sel_get_range(g_active_win, sg, si, &s0, &s1)) { pos = s1; str_sel_clear(); }
+                    else if (pos < len) pos++;
+                }
                 si->BufferPos = (WORD)pos;
+            } else if (rawkey == 0x70 || (rawkey == 0x4C && is_shift)) { /* Home / Shift+Up */
+                if (is_shift) {
+                    if (g_str_sel_anchor < 0) { g_str_sel_win = g_active_win; g_str_sel_gad = sg; g_str_sel_anchor = pos; }
+                } else str_sel_clear();
+                pos = 0; si->BufferPos = 0;
+            } else if (rawkey == 0x71 || (rawkey == 0x4D && is_shift)) { /* End / Shift+Down */
+                if (is_shift) {
+                    if (g_str_sel_anchor < 0) { g_str_sel_win = g_active_win; g_str_sel_gad = sg; g_str_sel_anchor = pos; }
+                } else str_sel_clear();
+                pos = len; si->BufferPos = (WORD)len;
+            } else if (is_ctrl_cmd && (ascii == 'a' || ascii == 'A' || ascii == 1)) {
+                g_str_sel_win = g_active_win; g_str_sel_gad = sg;
+                g_str_sel_anchor = 0;
+                si->BufferPos = (WORD)len;
+            } else if (is_ctrl_cmd && (ascii == 'c' || ascii == 'C' || ascii == 3)) {
+                extern ULONG sys_clip_write_ex(int unit, ULONG offset, const void *data, ULONG len, ULONG flags, const char *source_app);
+                int s0 = 0, s1 = 0;
+                if (str_sel_get_range(g_active_win, sg, si, &s0, &s1) && s1 > s0) {
+                    (void)sys_clip_write_ex(0, 0, si->Buffer + s0, (ULONG)(s1 - s0), 0U, "Intuition");
+                }
+            } else if (is_ctrl_cmd && (ascii == 'x' || ascii == 'X' || ascii == 24)) {
+                extern ULONG sys_clip_write_ex(int unit, ULONG offset, const void *data, ULONG len, ULONG flags, const char *source_app);
+                int s0 = 0, s1 = 0;
+                if (str_sel_get_range(g_active_win, sg, si, &s0, &s1) && s1 > s0) {
+                    (void)sys_clip_write_ex(0, 0, si->Buffer + s0, (ULONG)(s1 - s0), 0U, "Intuition");
+                    str_sel_delete_range(g_active_win, sg, si, &pos, &len);
+                } else if (amiga_qual & IEQUALIFIER_RCOMMAND) {
+                    si->Buffer[0] = 0; si->BufferPos = 0; si->NumChars = 0; str_sel_clear();
+                }
+            } else if (is_ctrl_cmd && (ascii == 'v' || ascii == 'V' || ascii == 22)) {
+                extern ULONG sys_clip_read(int unit, ULONG offset, void *data, ULONG len);
+                char pbuf[256];
+                ULONG got = sys_clip_read(0, 0, pbuf, sizeof(pbuf) - 1U);
+                if (got > 0) {
+                    str_sel_delete_range(g_active_win, sg, si, &pos, &len);
+                    for (ULONG i = 0; i < got && len < si->MaxChars - 1; i++) {
+                        unsigned char ch = (unsigned char)pbuf[i];
+                        if (ch < 32 || ch >= 127) continue;
+                        if (sg_is_int && !((ch >= '0' && ch <= '9') || (ch == '-' && pos == 0))) continue;
+                        wb_memmove(si->Buffer + pos + 1, si->Buffer + pos, (size_t)(len - pos + 1));
+                        si->Buffer[pos++] = (char)ch;
+                        len++;
+                    }
+                    si->BufferPos = (WORD)pos; si->NumChars = (WORD)len;
+                }
             } else if (ascii == '\t' || rawkey == 0x42) {
+                str_sel_clear();
                 g_active_win->ActiveStrGadget = next_string_gadget(g_active_win, sg);
                 intuition_post_msg(g_active_win, IDCMP_GADGETUP, sg->GadgetID, amiga_qual, sg);
             } else if (rawkey == 0x46) { /* Delete forward */
-                if (pos < len) {
+                int s0 = 0, s1 = 0;
+                if (str_sel_get_range(g_active_win, sg, si, &s0, &s1)) {
+                    str_sel_delete_range(g_active_win, sg, si, &pos, &len);
+                } else if (pos < len) {
                     wb_memmove(si->Buffer + pos, si->Buffer + pos + 1, (size_t)(len - pos));
                     len--; si->NumChars = (WORD)len;
                 }
             } else if (ascii == '\b' || ascii == 127 || rawkey == 0x41) {
-                if (pos > 0) {
+                int s0 = 0, s1 = 0;
+                if (str_sel_get_range(g_active_win, sg, si, &s0, &s1)) {
+                    str_sel_delete_range(g_active_win, sg, si, &pos, &len);
+                } else if (pos > 0) {
                     wb_memmove(si->Buffer + pos - 1, si->Buffer + pos, (size_t)(len - pos + 1));
                     pos--; len--;
                     si->BufferPos = (WORD)pos; si->NumChars = (WORD)len;
                 }
             } else if (ascii == '\n' || ascii == '\r' || rawkey == 0x44) {
+                str_sel_clear();
                 if (sg_is_int) {
                     si->LongInt = wb_atoi(si->Buffer);
                     if (sg_ex) sg_ex->gt_Value = si->LongInt;
@@ -3711,14 +3950,15 @@ static void handle_key_event(UWORD rawkey, UBYTE ascii, UWORD amiga_qual, BOOL i
                 gfx_present();
                 intuition_post_msg(g_active_win, IDCMP_GADGETUP, sg->GadgetID, amiga_qual, sg);
                 return;
-            } else if ((amiga_qual & IEQUALIFIER_RCOMMAND) && (ascii == 'x' || ascii == 'X')) {
-                si->Buffer[0] = 0; si->BufferPos = 0; si->NumChars = 0;
-            } else if (ascii >= 32 && ascii < 127 && len < si->MaxChars - 1) {
-                if (sg_is_int && !((ascii >= '0' && ascii <= '9') || (ascii == '-' && pos == 0))) return;
-                wb_memmove(si->Buffer + pos + 1, si->Buffer + pos, (size_t)(len - pos + 1));
-                si->Buffer[pos++] = (char)ascii;
-                len++;
-                si->BufferPos = (WORD)pos; si->NumChars = (WORD)len;
+            } else if (ascii >= 32 && ascii < 127) {
+                str_sel_delete_range(g_active_win, sg, si, &pos, &len);
+                if (len < si->MaxChars - 1) {
+                    if (sg_is_int && !((ascii >= '0' && ascii <= '9') || (ascii == '-' && pos == 0))) return;
+                    wb_memmove(si->Buffer + pos + 1, si->Buffer + pos, (size_t)(len - pos + 1));
+                    si->Buffer[pos++] = (char)ascii;
+                    len++;
+                    si->BufferPos = (WORD)pos; si->NumChars = (WORD)len;
+                }
             }
             if (sg_is_int) {
                 si->LongInt = wb_atoi(si->Buffer);
@@ -3729,7 +3969,7 @@ static void handle_key_event(UWORD rawkey, UBYTE ascii, UWORD amiga_qual, BOOL i
             return;
         }
     }
-    if (ascii) intuition_post_msg(g_active_win, IDCMP_VANILLAKEY, ascii, amiga_qual, NULL);
+    if (ascii && rawkey != 0x46) intuition_post_msg(g_active_win, IDCMP_VANILLAKEY, ascii, amiga_qual, NULL);
     else intuition_post_msg(g_active_win, IDCMP_RAWKEY, rawkey, amiga_qual, NULL);
 }
 
@@ -3942,12 +4182,27 @@ void intuition_poll_input(void) {
                 SizeWindow(g_drag_win, nw - g_drag_win->Width, nh - g_drag_win->Height);
                 intuition_redraw_all();
             }
+        } else if (g_drag_mode == DRAG_STR_SEL && g_drag_win && g_str_sel_win == g_drag_win && g_str_sel_gad) {
+            struct StringInfo *si = (struct StringInfo *)g_str_sel_gad->SpecialInfo;
+            if (si && si->Buffer) {
+                int npos = str_x_to_pos(g_drag_win->RPort, si->Buffer, g_mx - g_str_drag_gx);
+                if (npos != si->BufferPos) {
+                    si->BufferPos = (WORD)npos;
+                    intuition_redraw_window(g_drag_win);
+                }
+            }
+            restore_pointer_under();
+            intuition_draw_pointer(g_busy);
+            gfx_present();
         } else if (g_drag_mode == DRAG_DESKTOP && g_desktop_drag_move_cb) {
             g_desktop_drag_move_cb(g_mx, g_my);
         } else {
             (void)win_chrome_handle_hover(g_mx, g_my);
             if (g_active_win && (g_active_win->Flags & WFLG_REPORTMOUSE)) {
-                intuition_post_msg(g_active_win, IDCMP_MOUSEMOVE, 0, g_cur_key_qual, NULL);
+                UWORD mqual = (UWORD)(g_cur_key_qual |
+                                      (g_lmb ? IEQUALIFIER_LEFTBUTTON : 0) |
+                                      (g_rmb ? IEQUALIFIER_RBUTTON : 0));
+                intuition_post_msg(g_active_win, IDCMP_MOUSEMOVE, 0, mqual, NULL);
             }
             restore_pointer_under();
             intuition_draw_pointer(g_busy);

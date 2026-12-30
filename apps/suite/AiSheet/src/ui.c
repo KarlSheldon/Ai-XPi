@@ -75,6 +75,7 @@ static void start_edit_cell(AsApp *app, const char *initial)
         memcpy(app->edit_buf, src, len + 1);
         app->edit_len = len;
         app->edit_cursor = len;
+        app->edit_sel_anchor = -1;
     }
     app->need_redraw = 1;
 }
@@ -262,6 +263,15 @@ void as_ui_dispatch_cmd(AsApp *app, int cmd)
                     snprintf(app->status_msg, sizeof(app->status_msg), "Saved CSV: %s", path);
             }
             break;
+        case AS_CMD_PRINT: {
+            extern int as_plat_print_doc(AsApp *app) __attribute__((weak));
+            if (as_plat_print_doc && as_plat_print_doc(app)) break;
+            if (as_plat_file_dialog(app, "Export Sheet As PDF", 1, path, sizeof(path))) {
+                if (as_export_pdf(app->wb, app->wb->active_sheet, path, 0))
+                    snprintf(app->status_msg, sizeof(app->status_msg), "Exported Sheet PDF: %s", path);
+            }
+            break;
+        }
         case AS_CMD_EXPORT_PDF_SHEET:
             if (as_plat_file_dialog(app, "Export Sheet As PDF", 1, path, sizeof(path))) {
                 if (as_export_pdf(app->wb, app->wb->active_sheet, path, 0))
@@ -643,6 +653,7 @@ void as_ui_dispatch_cmd(AsApp *app, int cmd)
             break;
         case AS_CMD_TOGGLE_AUTOCALC:
             app->wb->auto_calc = !app->wb->auto_calc;
+            snprintf(app->status_msg, sizeof(app->status_msg), "AutoCalc: %s", app->wb->auto_calc ? "ON" : "OFF");
             break;
         case AS_CMD_AUTOSUM: {
             uint32_t c0, r0, c1, r1;
@@ -707,11 +718,12 @@ void as_ui_dispatch_cmd(AsApp *app, int cmd)
         case AS_CMD_OBJ_FRONT:  as_sheet_obj_bring_front(sh, app->selected_obj_id); break;
         case AS_CMD_OBJ_BACK:   as_sheet_obj_send_back(sh, app->selected_obj_id); break;
         case AS_CMD_OBJ_DELETE:
-            if (app->selected_obj_id > 0) {
-                as_sheet_delete_object(sh, app->selected_obj_id);
-                app->selected_obj_id = 0;
-                app->wb->dirty = 1;
+            for (int k = sh->obj_count - 1; k >= 0; k--) {
+                if (sh->objects[k].selected || sh->objects[k].id == app->selected_obj_id)
+                    as_sheet_delete_object(sh, sh->objects[k].id);
             }
+            app->selected_obj_id = 0;
+            app->wb->dirty = 1;
             break;
         case AS_CMD_OBJ_EDIT_TEXT: {
             AsObject *o = as_sheet_find_object(sh, app->selected_obj_id);
@@ -880,6 +892,10 @@ void as_ui_handle_event(AsApp *app, const AsEvent *ev_in)
         lev.y = (lev.y * lh) / app->win_h;
     }
     const AsEvent *ev = &lev;
+    if (ev->type == AS_EV_MOUSEMOVE) {
+        extern int as_set_hover_pos(int mx, int my);
+        if (as_set_hover_pos(ev->x, ev->y)) app->need_redraw = 1;
+    }
 
     AsSheet *sh = as_wb_active(app->wb);
     if (!sh) return;
@@ -919,22 +935,103 @@ void as_ui_handle_event(AsApp *app, const AsEvent *ev_in)
 
     if (ev->type == AS_EV_KEY) {
         if (app->editing_cell || app->editing_textblk) {
-            if (ev->key == AS_KEY_ESC) {
-                app->editing_cell = 0; app->editing_textblk = 0;
+            int is_shift = (ev->mod & AS_MOD_SHIFT) != 0;
+            int is_cmd = (ev->mod & (AS_MOD_CTRL | AS_MOD_AMIGA)) != 0;
+            if (is_cmd && (ev->key == 'a' || ev->key == 'A')) {
+                app->edit_sel_anchor = 0;
+                app->edit_cursor = app->edit_len;
+            } else if (is_cmd && (ev->key == 'c' || ev->key == 'C' || ev->key == 'x' || ev->key == 'X') && app->edit_buf) {
+                if (app->edit_sel_anchor >= 0 && (size_t)app->edit_sel_anchor != app->edit_cursor) {
+                    size_t s0 = (size_t)app->edit_sel_anchor < app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    size_t s1 = (size_t)app->edit_sel_anchor > app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    size_t n = s1 - s0;
+                    char *tmp = (char *)malloc(n + 1);
+                    if (tmp) {
+                        memcpy(tmp, app->edit_buf + s0, n); tmp[n] = '\0';
+                        as_plat_clip_write_text(tmp);
+                        free(tmp);
+                    }
+                    if (ev->key == 'x' || ev->key == 'X') {
+                        memmove(app->edit_buf + s0, app->edit_buf + s1, app->edit_len - s1 + 1);
+                        app->edit_len -= n;
+                        app->edit_cursor = s0;
+                        app->edit_sel_anchor = -1;
+                    }
+                }
+            } else if (is_cmd && (ev->key == 'v' || ev->key == 'V')) {
+                as_ui_dispatch_cmd(app, AS_CMD_PASTE);
+                return;
+            } else if (ev->key == AS_KEY_ESC) {
+                app->editing_cell = 0; app->editing_textblk = 0; app->edit_sel_anchor = -1;
             } else if (ev->key == AS_KEY_RETURN) {
+                app->edit_sel_anchor = -1;
                 commit_edit(app);
                 if (sh->cur_row + 1 < AS_MAX_ROWS) {
                     sh->cur_row++; sh->sel_r0 = sh->sel_r1 = sh->cur_row;
                 }
-            } else if (ev->key == AS_KEY_BACKSPACE && app->edit_cursor > 0 && app->edit_buf) {
-                memmove(app->edit_buf + app->edit_cursor - 1, app->edit_buf + app->edit_cursor,
-                        app->edit_len - app->edit_cursor + 1);
-                app->edit_cursor--; app->edit_len--;
-            } else if (ev->key == AS_KEY_LEFT && app->edit_cursor > 0) {
-                app->edit_cursor--;
-            } else if (ev->key == AS_KEY_RIGHT && app->edit_cursor < app->edit_len) {
-                app->edit_cursor++;
+            } else if (ev->key == AS_KEY_BACKSPACE && app->edit_buf) {
+                if (app->edit_sel_anchor >= 0 && (size_t)app->edit_sel_anchor != app->edit_cursor) {
+                    size_t s0 = (size_t)app->edit_sel_anchor < app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    size_t s1 = (size_t)app->edit_sel_anchor > app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    memmove(app->edit_buf + s0, app->edit_buf + s1, app->edit_len - s1 + 1);
+                    app->edit_len -= (s1 - s0);
+                    app->edit_cursor = s0;
+                    app->edit_sel_anchor = -1;
+                } else if (app->edit_cursor > 0) {
+                    memmove(app->edit_buf + app->edit_cursor - 1, app->edit_buf + app->edit_cursor,
+                            app->edit_len - app->edit_cursor + 1);
+                    app->edit_cursor--; app->edit_len--;
+                }
+            } else if (ev->key == AS_KEY_DELETE && app->edit_buf) {
+                if (app->edit_sel_anchor >= 0 && (size_t)app->edit_sel_anchor != app->edit_cursor) {
+                    size_t s0 = (size_t)app->edit_sel_anchor < app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    size_t s1 = (size_t)app->edit_sel_anchor > app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    memmove(app->edit_buf + s0, app->edit_buf + s1, app->edit_len - s1 + 1);
+                    app->edit_len -= (s1 - s0);
+                    app->edit_cursor = s0;
+                    app->edit_sel_anchor = -1;
+                } else if (app->edit_cursor < app->edit_len) {
+                    memmove(app->edit_buf + app->edit_cursor, app->edit_buf + app->edit_cursor + 1,
+                            app->edit_len - app->edit_cursor);
+                    app->edit_len--;
+                }
+            } else if (ev->key == AS_KEY_LEFT) {
+                if (is_shift) {
+                    if (app->edit_sel_anchor < 0) app->edit_sel_anchor = (int)app->edit_cursor;
+                    if (app->edit_cursor > 0) app->edit_cursor--;
+                } else {
+                    if (app->edit_sel_anchor >= 0 && (size_t)app->edit_sel_anchor != app->edit_cursor) {
+                        app->edit_cursor = (size_t)app->edit_sel_anchor < app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    } else if (app->edit_cursor > 0) app->edit_cursor--;
+                    app->edit_sel_anchor = -1;
+                }
+            } else if (ev->key == AS_KEY_RIGHT) {
+                if (is_shift) {
+                    if (app->edit_sel_anchor < 0) app->edit_sel_anchor = (int)app->edit_cursor;
+                    if (app->edit_cursor < app->edit_len) app->edit_cursor++;
+                } else {
+                    if (app->edit_sel_anchor >= 0 && (size_t)app->edit_sel_anchor != app->edit_cursor) {
+                        app->edit_cursor = (size_t)app->edit_sel_anchor > app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    } else if (app->edit_cursor < app->edit_len) app->edit_cursor++;
+                    app->edit_sel_anchor = -1;
+                }
+            } else if (ev->key == AS_KEY_HOME) {
+                if (is_shift) { if (app->edit_sel_anchor < 0) app->edit_sel_anchor = (int)app->edit_cursor; }
+                else app->edit_sel_anchor = -1;
+                app->edit_cursor = 0;
+            } else if (ev->key == AS_KEY_END) {
+                if (is_shift) { if (app->edit_sel_anchor < 0) app->edit_sel_anchor = (int)app->edit_cursor; }
+                else app->edit_sel_anchor = -1;
+                app->edit_cursor = app->edit_len;
             } else if (ev->key >= 32 && ev->key < 127) {
+                if (app->edit_buf && app->edit_sel_anchor >= 0 && (size_t)app->edit_sel_anchor != app->edit_cursor) {
+                    size_t s0 = (size_t)app->edit_sel_anchor < app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    size_t s1 = (size_t)app->edit_sel_anchor > app->edit_cursor ? (size_t)app->edit_sel_anchor : app->edit_cursor;
+                    memmove(app->edit_buf + s0, app->edit_buf + s1, app->edit_len - s1 + 1);
+                    app->edit_len -= (s1 - s0);
+                    app->edit_cursor = s0;
+                    app->edit_sel_anchor = -1;
+                }
                 edit_ensure(app, app->edit_len + 2);
                 if (app->edit_buf && app->edit_len + 1 < app->edit_cap) {
                     memmove(app->edit_buf + app->edit_cursor + 1, app->edit_buf + app->edit_cursor,
@@ -1007,6 +1104,10 @@ void as_ui_handle_event(AsApp *app, const AsEvent *ev_in)
             int row_tab = app->active_tab;
             if (!app->tabbed_toolbars) {
                 int rel = ev->y - tb_y;
+                if (rel < 29 && ev->x >= lw - 64) {
+                    as_ui_dispatch_cmd(app, AS_CMD_TOGGLE_TB_TABBED);
+                    return;
+                }
                 row_tab = (rel < 29) ? AS_TAB_HOME : (rel < 58 ? AS_TAB_FORMAT : AS_TAB_INSERT);
             }
             static const int cmds_home[] = {
@@ -1056,8 +1157,20 @@ void as_ui_handle_event(AsApp *app, const AsEvent *ev_in)
 
         /* 2. Formula Bar Click */
         if (ev->y >= fb_y && ev->y < fb_y + fb_h) {
-            if (ev->x >= 112) start_edit_cell(app, NULL);
-            else if (ev->x >= 84 && ev->x < 108) start_edit_cell(app, "=SUM(");
+            if (ev->x >= 112) {
+                if (!app->editing_cell) start_edit_cell(app, NULL);
+                int pos = (ev->x - 118 + 3) / 7;
+                if (pos < 0) pos = 0;
+                if ((size_t)pos > app->edit_len) pos = (int)app->edit_len;
+                if (ev->mod & AS_MOD_SHIFT) {
+                    if (app->edit_sel_anchor < 0) app->edit_sel_anchor = (int)app->edit_cursor;
+                } else {
+                    app->edit_sel_anchor = pos;
+                }
+                app->edit_cursor = (size_t)pos;
+                app->drag_mode = 6;
+                app->need_redraw = 1;
+            } else if (ev->x >= 84 && ev->x < 108) start_edit_cell(app, "=SUM(");
             return;
         }
 
@@ -1095,12 +1208,27 @@ void as_ui_handle_event(AsApp *app, const AsEvent *ev_in)
                 int ow = (o->w * sx_pct) / 100;
                 int oh = (o->h * sy_pct) / 100;
                 if (ev->x >= ox && ev->x <= ox + ow && ev->y >= oy && ev->y <= oy + oh) {
-                    if (app->selected_obj_id == o->id && o->type == AS_OBJ_TEXTBLOCK &&
+                    int shift_held = (ev->mod & AS_MOD_SHIFT) != 0;
+                    if (!shift_held && app->selected_obj_id == o->id && o->type == AS_OBJ_TEXTBLOCK &&
                         ev->x < ox + ow - 10 && ev->y < oy + oh - 10) {
                         as_ui_dispatch_cmd(app, AS_CMD_OBJ_EDIT_TEXT);
                         return;
                     }
-                    app->selected_obj_id = o->id;
+                    if (shift_held) {
+                        o->selected = !o->selected;
+                        app->selected_obj_id = o->selected ? o->id : 0;
+                        if (app->selected_obj_id == 0) {
+                            for (int k = sh->obj_count - 1; k >= 0; k--) {
+                                if (sh->objects[k].selected) { app->selected_obj_id = sh->objects[k].id; break; }
+                            }
+                        }
+                    } else {
+                        if (!o->selected) {
+                            for (int k = 0; k < sh->obj_count; k++) sh->objects[k].selected = 0;
+                            o->selected = 1;
+                        }
+                        app->selected_obj_id = o->id;
+                    }
                     app->drag_start_x = ev->x; app->drag_start_y = ev->y;
                     app->drag_orig_x = o->x; app->drag_orig_y = o->y;
                     app->drag_orig_w = o->w; app->drag_orig_h = o->h;
@@ -1109,7 +1237,10 @@ void as_ui_handle_event(AsApp *app, const AsEvent *ev_in)
                     return;
                 }
             }
-            app->selected_obj_id = 0;
+            if (!(ev->mod & AS_MOD_SHIFT)) {
+                for (int k = 0; k < sh->obj_count; k++) sh->objects[k].selected = 0;
+                app->selected_obj_id = 0;
+            }
 
             /* Locate cell using exact effective scale & minimum cell dimensions */
             uint32_t hit_c = sh->scroll_col, hit_r = sh->scroll_row;
@@ -1133,22 +1264,39 @@ void as_ui_handle_event(AsApp *app, const AsEvent *ev_in)
             app->need_redraw = 1;
         }
     } else if (ev->type == AS_EV_MOUSEMOVE && app->drag_mode != 0) {
-        if (app->drag_mode == 4 || app->drag_mode == 5) {
-            AsObject *o = as_sheet_find_object(sh, app->selected_obj_id);
-            if (o) {
-                int sx_pct = 100, sy_pct = 100;
-                as_app_effective_scale(app, &sx_pct, &sy_pct);
-                int dx = ((ev->x - app->drag_start_x) * 100) / (sx_pct ? sx_pct : 100);
-                int dy = ((ev->y - app->drag_start_y) * 100) / (sy_pct ? sy_pct : 100);
-                if (app->drag_mode == 4) {
-                    o->x = app->drag_orig_x + dx; if (o->x < 0) o->x = 0;
-                    o->y = app->drag_orig_y + dy; if (o->y < 0) o->y = 0;
-                } else {
+        if (app->drag_mode == 6 && app->editing_cell) {
+            int pos = (ev->x - 118 + 3) / 7;
+            if (pos < 0) pos = 0;
+            if ((size_t)pos > app->edit_len) pos = (int)app->edit_len;
+            app->edit_cursor = (size_t)pos;
+            app->need_redraw = 1;
+        } else if (app->drag_mode == 4 || app->drag_mode == 5) {
+            int sx_pct = 100, sy_pct = 100;
+            as_app_effective_scale(app, &sx_pct, &sy_pct);
+            int dx = ((ev->x - app->drag_start_x) * 100) / (sx_pct ? sx_pct : 100);
+            int dy = ((ev->y - app->drag_start_y) * 100) / (sy_pct ? sy_pct : 100);
+            if (app->drag_mode == 4) {
+                if (dx != 0 || dy != 0) {
+                    for (int k = 0; k < sh->obj_count; k++) {
+                        AsObject *ok = &sh->objects[k];
+                        if ((ok->selected || ok->id == app->selected_obj_id) && !ok->locked) {
+                            ok->x += dx; if (ok->x < 0) ok->x = 0;
+                            ok->y += dy; if (ok->y < 0) ok->y = 0;
+                        }
+                    }
+                    app->drag_start_x = ev->x;
+                    app->drag_start_y = ev->y;
+                    app->wb->dirty = 1;
+                    app->need_redraw = 1;
+                }
+            } else {
+                AsObject *o = as_sheet_find_object(sh, app->selected_obj_id);
+                if (o) {
                     o->w = app->drag_orig_w + dx; if (o->w < 32) o->w = 32;
                     o->h = app->drag_orig_h + dy; if (o->h < 24) o->h = 24;
+                    app->wb->dirty = 1;
+                    app->need_redraw = 1;
                 }
-                app->wb->dirty = 1;
-                app->need_redraw = 1;
             }
         }
     } else if (ev->type == AS_EV_MOUSEUP) {

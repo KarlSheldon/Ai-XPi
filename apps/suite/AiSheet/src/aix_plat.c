@@ -43,12 +43,16 @@ static void attach_as_menus(int wb_win)
     MI(0, 0, 'N', "New");
     MI(0, 0, 'O', "Open...");
     MI(0, 0, 'S', "Save");
-    MI(0, 0, 'P', "Export PDF...");
+    MI(0, 0, 'P', "Print...");
+    MI(0, 0, 0,   "Export PDF...");
     MI(0, 1, 0,   "");
     MI(0, 0, 'Q', "Quit");
     MI(1, 0, 'Z', "Undo");
+    MI(1, 1, 0,   "");
+    MI(1, 0, 'X', "Cut");
     MI(1, 0, 'C', "Copy");
     MI(1, 0, 'V', "Paste");
+    MI(1, 0, 'A', "Select All");
     MI(2, 0, 'B', "Bold");
     MI(2, 0, 'I', "Italic");
     MI(2, 0, 'U', "Underline");
@@ -67,12 +71,15 @@ static int menu_to_as_cmd(uint32_t code)
         if (it == 0) return AS_CMD_NEW;
         if (it == 1) return AS_CMD_OPEN;
         if (it == 2) return AS_CMD_SAVE;
-        if (it == 3) return AS_CMD_EXPORT_PDF_SHEET;
-        if (it == 5) return AS_CMD_QUIT;
+        if (it == 3) return AS_CMD_PRINT;
+        if (it == 4) return AS_CMD_EXPORT_PDF_SHEET;
+        if (it == 6) return AS_CMD_QUIT;
     } else if (m == 1) {
         if (it == 0) return AS_CMD_UNDO;
-        if (it == 1) return AS_CMD_COPY;
-        if (it == 2) return AS_CMD_PASTE;
+        if (it == 2) return AS_CMD_CUT;
+        if (it == 3) return AS_CMD_COPY;
+        if (it == 4) return AS_CMD_PASTE;
+        if (it == 5) return AS_CMD_SELECT_ALL;
     } else if (m == 2) {
         if (it == 0) return AS_CMD_STYLE_BOLD;
         if (it == 1) return AS_CMD_STYLE_ITALIC;
@@ -84,6 +91,48 @@ static int menu_to_as_cmd(uint32_t code)
         return AS_CMD_ABOUT;
     }
     return 0;
+}
+
+int as_plat_print_doc(AsApp *app)
+{
+    if (s_wb_win < 0 || !app) return 0;
+    if (amiga_wb_print_window(s_wb_win, "AiSheet Workbook", 0, 0) >= 0) {
+        snprintf(app->status_msg, sizeof(app->status_msg), "Sent sheet to Printer Requester");
+        return 1;
+    }
+    return 0;
+}
+
+static unsigned int qual_to_as_mods(uint32_t q)
+{
+    unsigned int m = 0;
+    if (q & 0x0003U) m |= AS_MOD_SHIFT;
+    if (q & 0x0008U) m |= AS_MOD_CTRL;
+    if (q & 0x00C0U) m |= AS_MOD_AMIGA;
+    return m;
+}
+
+static int rawkey_to_as_key(uint32_t rk)
+{
+    switch (rk & 0x7FU) {
+    case 0x4C: return AS_KEY_UP;
+    case 0x4D: return AS_KEY_DOWN;
+    case 0x4F: return AS_KEY_LEFT;
+    case 0x4E: return AS_KEY_RIGHT;
+    case 0x70: return AS_KEY_HOME;
+    case 0x71: return AS_KEY_END;
+    case 0x48: case 0x3F: return AS_KEY_PGUP;
+    case 0x49: case 0x1F: return AS_KEY_PGDN;
+    case 0x41: return AS_KEY_BACKSPACE;
+    case 0x46: return AS_KEY_DELETE;
+    case 0x44: return AS_KEY_RETURN;
+    case 0x42: return AS_KEY_TAB;
+    case 0x45: return AS_KEY_ESC;
+    case 0x50: return AS_KEY_F1;
+    case 0x51: return AS_KEY_F2;
+    case 0x58: return AS_KEY_F9;
+    default:   return 0;
+    }
 }
 
 int as_plat_init(AsApp *app)
@@ -157,6 +206,7 @@ int as_plat_poll_event(AsApp *app, AsEvent *ev)
     }
 
     if (s_wb_win >= 0 && amiga_wb_win_poll_event(s_wb_win, &wev, 25) > 0) {
+        unsigned int mods = qual_to_as_mods(wev.qual);
         if (wev.type == AMIGA_WB_EV_CLOSE) { ev->type = AS_EV_QUIT; return 1; }
         if (wev.type == AMIGA_WB_EV_RESIZE && wev.w >= 320 && wev.h >= 200) {
             ev->type = AS_EV_RESIZE; ev->w = (int)wev.w; ev->h = (int)wev.h; return 1;
@@ -165,17 +215,25 @@ int as_plat_poll_event(AsApp *app, AsEvent *ev)
             int cmd = menu_to_as_cmd(wev.code);
             if (cmd) { ev->type = AS_EV_MENU; ev->cmd = cmd; return 1; }
         }
-        if (wev.type == AMIGA_WB_EV_MOUSE_DOWN) { ev->type = AS_EV_MOUSEDOWN; ev->x = wev.x; ev->y = wev.y; return 1; }
-        if (wev.type == AMIGA_WB_EV_MOUSE_MOVE) { ev->type = AS_EV_MOUSEMOVE; ev->x = wev.x; ev->y = wev.y; return 1; }
-        if (wev.type == AMIGA_WB_EV_MOUSE_UP)   { ev->type = AS_EV_MOUSEUP;   ev->x = wev.x; ev->y = wev.y; return 1; }
+        if (wev.type == AMIGA_WB_EV_MOUSE_DOWN) { ev->type = AS_EV_MOUSEDOWN; ev->x = wev.x; ev->y = wev.y; ev->mod = mods; return 1; }
+        if (wev.type == AMIGA_WB_EV_MOUSE_MOVE) { ev->type = AS_EV_MOUSEMOVE; ev->x = wev.x; ev->y = wev.y; ev->mod = mods; return 1; }
+        if (wev.type == AMIGA_WB_EV_MOUSE_UP)   { ev->type = AS_EV_MOUSEUP;   ev->x = wev.x; ev->y = wev.y; ev->mod = mods; return 1; }
+        if (wev.type == AMIGA_WB_EV_RAWKEY) {
+            int k = rawkey_to_as_key(wev.code);
+            if (k) { ev->type = AS_EV_KEY; ev->key = k; ev->mod = mods; return 1; }
+        }
         if (wev.type == AMIGA_WB_EV_KEY) {
             uint32_t c = wev.code;
             ev->type = AS_EV_KEY;
+            ev->mod = mods;
             if (c == '\r' || c == '\n') ev->key = AS_KEY_RETURN;
             else if (c == '\b' || c == 127) ev->key = AS_KEY_BACKSPACE;
             else if (c == '\t') ev->key = AS_KEY_TAB;
             else if (c == 0x1B) ev->key = AS_KEY_ESC;
-            else ev->key = (int)(c & 0x7FU);
+            else {
+                if ((mods & AS_MOD_CTRL) && c >= 1 && c <= 26) c = 'a' + (c - 1);
+                ev->key = (int)(c & 0x7FU);
+            }
             return 1;
         }
     }
@@ -190,7 +248,11 @@ int as_plat_poll_event(AsApp *app, AsEvent *ev)
 void as_plat_set_title(AsApp *app, const char *title) { (void)app; (void)title; }
 void as_plat_sync_toolbar(AsApp *app) { (void)app; }
 int  as_plat_file_dialog(AsApp *app, const char *title, int save, char *path_out, size_t cap)
-{ (void)app; (void)title; (void)save; (void)path_out; (void)cap; return 0; }
+{
+    (void)app;
+    if (!path_out || cap == 0) return 0;
+    return amiga_wb_file_req(title, save, "/sys/Apps/AiSheet", path_out, path_out, (unsigned long)cap) > 0 ? 1 : 0;
+}
 int  as_plat_font_dialog(AsApp *app, char *font_name_out, size_t cap, int *size_out)
 { (void)app; (void)font_name_out; (void)cap; (void)size_out; return 0; }
 

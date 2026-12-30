@@ -38,6 +38,52 @@ static int g_sel_file = 0;
 static char g_cur_file[256] = "";
 static char g_buf[AIX_MAX_BUF];
 static int g_buf_len = 0;
+static int g_buf_pos = 0;
+static int g_buf_sel = -1;
+
+static void aix_move_cur(int npos, int shift) {
+    if (npos < 0) npos = 0;
+    if (npos > g_buf_len) npos = g_buf_len;
+    if (shift) {
+        if (g_buf_sel < 0) g_buf_sel = g_buf_pos;
+    } else {
+        g_buf_sel = -1;
+    }
+    g_buf_pos = npos;
+    if (shift && g_buf_sel == g_buf_pos) g_buf_sel = -1;
+}
+
+static void aix_del_sel(void) {
+    if (g_buf_sel < 0 || g_buf_sel == g_buf_pos) { g_buf_sel = -1; return; }
+    int s = g_buf_sel < g_buf_pos ? g_buf_sel : g_buf_pos;
+    int e = g_buf_sel < g_buf_pos ? g_buf_pos : g_buf_sel;
+    if (e > g_buf_len) e = g_buf_len;
+    memmove(g_buf + s, g_buf + e, (size_t)(g_buf_len - e + 1));
+    g_buf_len -= (e - s);
+    g_buf_pos = s;
+    g_buf_sel = -1;
+}
+
+static void aix_line_move(int dir, int shift) {
+    int ls = g_buf_pos;
+    while (ls > 0 && g_buf[ls - 1] != '\n') ls--;
+    int col = g_buf_pos - ls;
+    if (dir < 0) {
+        if (ls == 0) { aix_move_cur(0, shift); return; }
+        int pe = ls - 1, ps = pe;
+        while (ps > 0 && g_buf[ps - 1] != '\n') ps--;
+        int pl = pe - ps;
+        aix_move_cur(ps + (col < pl ? col : pl), shift);
+    } else {
+        int le = g_buf_pos;
+        while (le < g_buf_len && g_buf[le] != '\n') le++;
+        if (le >= g_buf_len) { aix_move_cur(g_buf_len, shift); return; }
+        int ns = le + 1, ne = ns;
+        while (ne < g_buf_len && g_buf[ne] != '\n') ne++;
+        int nl = ne - ns;
+        aix_move_cur(ns + (col < nl ? col : nl), shift);
+    }
+}
 static int g_scroll_line = 0;
 static int g_cursor_line = 0;
 static int g_err_line = 0;
@@ -431,6 +477,11 @@ static void render_ide(int win) {
         if (!nl) { p += strlen(p); break; }
         p = nl + 1; cur_ln++;
     }
+    int sel0 = -1, sel1 = -1;
+    if (g_buf_sel >= 0 && g_buf_sel != g_buf_pos) {
+        sel0 = g_buf_sel < g_buf_pos ? g_buf_sel : g_buf_pos;
+        sel1 = g_buf_sel < g_buf_pos ? g_buf_pos : g_buf_sel;
+    }
     for (int r = 0; r < max_rows; r++) {
         int ln_no = g_scroll_line + r + 1;
         int ry = 24 + r * 16;
@@ -442,12 +493,19 @@ static void render_ide(int win) {
         const char *nl = strchr(p, '\n');
         int ll = nl ? (int)(nl - p) : (int)strlen(p);
         if (ll > 0 && p[ll - 1] == '\r') ll--;
+        int loff = (int)(p - g_buf);
         int draw_len = ll < max_cols ? ll : max_cols;
         if (draw_len > 0) {
             aix_highlight_line(p, draw_len, use_lang, cls);
             for (int c = 0; c < draw_len; c++) {
-                ide_ch(ed_x + gutter_w + 6 + c * 8, ry, (unsigned char)p[c], aix_tok_color(cls[c]));
+                int is_sel = (sel0 >= 0 && loff + c >= sel0 && loff + c < sel1);
+                if (is_sel) ide_rect(ed_x + gutter_w + 6 + c * 8, ry, 8, 16, 0xFF2B60A8U);
+                ide_ch(ed_x + gutter_w + 6 + c * 8, ry, (unsigned char)p[c], is_sel ? 0xFFFFFFFFU : aix_tok_color(cls[c]));
             }
+        }
+        if (g_buf_pos >= loff && g_buf_pos <= loff + ll) {
+            int cx = ed_x + gutter_w + 6 + (g_buf_pos - loff) * 8;
+            if (cx < ed_x + ed_w - 4) ide_rect(cx, ry, 2, 16, 0xFF7FC8FFU);
         }
         if (!nl) { p += strlen(p); } else { p = nl + 1; }
     }
@@ -592,47 +650,63 @@ int main(int argc, char **argv) {
     amiga_wb_menu_spec_t ms;
     memset(&ms, 0, sizeof(ms));
     ms.attach_to_win = 1;
-    ms.menu_count = 6;
+    ms.menu_count = 7;
     strcpy(ms.menu_titles[0], "File");
-    strcpy(ms.menu_titles[1], "Project");
-    strcpy(ms.menu_titles[2], "Build");
-    strcpy(ms.menu_titles[3], "Language");
-    strcpy(ms.menu_titles[4], "Tools");
-    strcpy(ms.menu_titles[5], "Help");
+    strcpy(ms.menu_titles[1], "Edit");
+    strcpy(ms.menu_titles[2], "Project");
+    strcpy(ms.menu_titles[3], "Build");
+    strcpy(ms.menu_titles[4], "Language");
+    strcpy(ms.menu_titles[5], "Tools");
+    strcpy(ms.menu_titles[6], "Help");
     int k = 0;
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "New Source");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Open...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save As...");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Print...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Quit");
-    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Toggle Explorer");
-    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Import Legacy Project");
-    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Compile File");
-    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Build Project");
-    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Rebuild All");
-    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Run Binary");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "C / C++");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Pascal / BP7");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Fortran");
-    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Modula-2 / Ada");
-    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "AminetSearch");
-    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "BP7IDE");
-    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "About AmI x64 Dev");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Cut (Ctrl+X)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Copy (Ctrl+C)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Paste (Ctrl+V)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Select All (Ctrl+A)");
+    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Toggle Explorer");
+    ms.items[k].menu_idx = 2; strcpy(ms.items[k++].label, "Import Legacy Project");
+    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Compile File");
+    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Build Project (F5)");
+    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Rebuild All");
+    ms.items[k].menu_idx = 3; strcpy(ms.items[k++].label, "Run Binary");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "C / C++");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Pascal / BP7");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Fortran");
+    ms.items[k].menu_idx = 4; strcpy(ms.items[k++].label, "Modula-2 / Ada");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "AminetSearch");
+    ms.items[k].menu_idx = 5; strcpy(ms.items[k++].label, "BP7IDE");
+    ms.items[k].menu_idx = 6; strcpy(ms.items[k++].label, "About AmI x64 Dev (F1)");
     ms.item_count = (uint32_t)k;
     (void)amiga_wb_win_chrome(win, 0, &ms, 1);
 
     amiga_wb_tb_strip_spec_t tb;
     memset(&tb, 0, sizeof(tb));
-    tb.dock_edge = 0; tb.tile_w = 64; tb.tile_h = 28; tb.pad = 4; tb.gap = 4; tb.count = 8;
-    const struct { uint16_t id, icon; const char *lbl; } btns[8] = {
-        { 1, 1, "New" }, { 2, 3, "Save" }, { 3, 2, "Import" }, { 4, 15, "Compile" },
-        { 5, 14, "Build" }, { 6, 15, "Run" }, { 7, 13, "Explor" }, { 8, 21, "BP7IDE" }
+    tb.dock_edge = 0; tb.tile_w = 64; tb.tile_h = 28; tb.pad = 4; tb.gap = 4; tb.count = 9;
+    const struct { uint16_t id, icon; const char *lbl; const char *tip; } btns[9] = {
+        { 1, 1, "New",    "New source file" },
+        { 9, 2, "Open",   "Open source file (File Browser)" },
+        { 2, 3, "Save",   "Save current file" },
+        { 3, 2, "Import", "Import legacy project" },
+        { 4, 15, "Compile","Compile active file" },
+        { 5, 14, "Build", "Build project (F5)" },
+        { 6, 15, "Run",   "Run compiled binary" },
+        { 7, 13, "Explor","Toggle project explorer" },
+        { 8, 21, "BP7IDE","Launch Borland Pascal 7 IDE" }
     };
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         tb.tiles[i].tile_id = btns[i].id;
         tb.tiles[i].menu_code = 0xFFFF;
         tb.tiles[i].flags = 0x0010;
         tb.tiles[i].gfx_type = 3;
         tb.tiles[i].gfx_ptr = btns[i].icon;
         strcpy(tb.tiles[i].label, btns[i].lbl);
+        strcpy(tb.tiles[i].tooltip, btns[i].tip);
     }
     (void)amiga_wb_win_chrome(win, 1, &tb, 0);
 
@@ -707,8 +781,21 @@ int main(int argc, char **argv) {
             if (ev.type == AMIGA_WB_EV_CLOSE) {
                 running = 0;
             } else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
-                if (ev.code == 1) load_sample_buffer();
-                else if (ev.code == 2) (void)save_current_file();
+                if (ev.code == 1) { load_sample_buffer(); g_buf_pos = g_buf_len; g_buf_sel = -1; }
+                else if (ev.code == 9) {
+                    char p[256];
+                    if (amiga_wb_open_file_dialog("Open Source File", "/sys/Examples", "*.c;*.cpp;*.pas;*.f;*.h;*.txt", p, sizeof(p)) > 0) {
+                        open_source_file(p); g_buf_pos = 0; g_buf_sel = -1;
+                    }
+                }
+                else if (ev.code == 2) {
+                    if (!g_cur_file[0]) {
+                        char p[256];
+                        if (amiga_wb_save_file_dialog("Save Source File", "/sys/Examples", "untitled.c", "*.c;*.cpp;*.pas", p, sizeof(p)) > 0)
+                            snprintf(g_cur_file, sizeof(g_cur_file), "%s", p);
+                    }
+                    if (g_cur_file[0]) (void)save_current_file();
+                }
                 else if (ev.code == 3) { strcpy(g_status, "ARexx: Send IMPORT <src> <out> or run amigaconv"); g_console_tab = 1; }
                 else if (ev.code == 4) (void)start_async_build(0, 0, -1);
                 else if (ev.code == 5) (void)start_async_build(1, 0, -1);
@@ -719,22 +806,69 @@ int main(int argc, char **argv) {
             } else if (ev.type == AMIGA_WB_EV_MENUPICK) {
                 uint16_t mn = (uint16_t)(ev.code & 0x1F);
                 uint16_t it = (uint16_t)((ev.code >> 5) & 0x3F);
-                if (mn == 0 && it == 0) load_sample_buffer();
-                else if (mn == 0 && it == 1) (void)save_current_file();
-                else if (mn == 0 && it == 2) running = 0;
-                else if (mn == 1 && it == 0) g_show_explorer = !g_show_explorer;
-                else if (mn == 1 && it == 1) { strcpy(g_status, "ARexx: Send IMPORT <src> <out> or run amigaconv"); g_console_tab = 1; }
-                else if (mn == 2 && it == 0) (void)start_async_build(0, 0, -1);
-                else if (mn == 2 && it == 1) (void)start_async_build(1, 0, -1);
-                else if (mn == 2 && it == 2) (void)start_async_build(1, 1, -1);
-                else if (mn == 2 && it == 3) run_last_binary();
-                else if (mn == 3 && it == 0) g_lang = AIX_LANG_C;
-                else if (mn == 3 && it == 1) g_lang = AIX_LANG_PASCAL;
-                else if (mn == 3 && it == 2) g_lang = AIX_LANG_FORTRAN;
-                else if (mn == 3 && it == 3) g_lang = AIX_LANG_MODULA2;
-                else if (mn == 4 && it == 0) spawn_bg_exec("/usr/bin/aminetsearch", NULL);
-                else if (mn == 4 && it == 1) spawn_bg_exec("/usr/bin/bp", NULL);
-                else if (mn == 5 && it == 0) strcpy(g_status, "AmI x64 Dev 1.0 - AmI x64 v0.7 (GNU 13 + BP7 + amigaconv)");
+                if (mn == 0 && it == 0) { load_sample_buffer(); g_buf_pos = g_buf_len; g_buf_sel = -1; }
+                else if (mn == 0 && it == 1) {
+                    char p[256];
+                    if (amiga_wb_open_file_dialog("Open Source File", "/sys/Examples", "*.c;*.cpp;*.pas;*.f;*.h;*.txt", p, sizeof(p)) > 0) {
+                        open_source_file(p); g_buf_pos = 0; g_buf_sel = -1;
+                    }
+                }
+                else if (mn == 0 && it == 2) (void)save_current_file();
+                else if (mn == 0 && it == 3) {
+                    char p[256];
+                    if (amiga_wb_save_file_dialog("Save Source File As", "/sys/Examples", g_cur_file[0] ? g_cur_file : "untitled.c", "*.c;*.cpp;*.pas", p, sizeof(p)) > 0) {
+                        snprintf(g_cur_file, sizeof(g_cur_file), "%s", p);
+                        (void)save_current_file();
+                    }
+                }
+                else if (mn == 0 && it == 4) (void)amiga_wb_print_window(win, g_cur_file[0] ? g_cur_file : "AmI x64 Dev", 0, 0);
+                else if (mn == 0 && it == 5) running = 0;
+                else if (mn == 1 && (it == 0 || it == 1)) {
+                    int s = (g_buf_sel >= 0 && g_buf_sel != g_buf_pos) ? (g_buf_sel < g_buf_pos ? g_buf_sel : g_buf_pos) : 0;
+                    int e = (g_buf_sel >= 0 && g_buf_sel != g_buf_pos) ? (g_buf_sel < g_buf_pos ? g_buf_pos : g_buf_sel) : g_buf_len;
+                    if (e > s) {
+                        (void)amiga_clip_write_ex(0, g_buf + s, (unsigned long)(e - s), 0U, "AmIx64Dev");
+                        if (it == 0) { memmove(g_buf + s, g_buf + e, (size_t)(g_buf_len - e + 1)); g_buf_len -= (e - s); g_buf_pos = s; g_buf_sel = -1; }
+                    }
+                } else if (mn == 1 && it == 2) {
+                    char cb[2048]; int got = amiga_clip_read(0, cb, sizeof(cb) - 1);
+                    if (got > 0) {
+                        aix_del_sel();
+                        if (g_buf_len + got < AIX_MAX_BUF - 2) {
+                            memmove(g_buf + g_buf_pos + got, g_buf + g_buf_pos, (size_t)(g_buf_len - g_buf_pos + 1));
+                            memcpy(g_buf + g_buf_pos, cb, (size_t)got);
+                            g_buf_len += got; g_buf_pos += got;
+                        }
+                    }
+                } else if (mn == 1 && it == 3) { g_buf_sel = 0; g_buf_pos = g_buf_len; }
+                else if (mn == 2 && it == 0) g_show_explorer = !g_show_explorer;
+                else if (mn == 2 && it == 1) { strcpy(g_status, "ARexx: Send IMPORT <src> <out> or run amigaconv"); g_console_tab = 1; }
+                else if (mn == 3 && it == 0) (void)start_async_build(0, 0, -1);
+                else if (mn == 3 && it == 1) (void)start_async_build(1, 0, -1);
+                else if (mn == 3 && it == 2) (void)start_async_build(1, 1, -1);
+                else if (mn == 3 && it == 3) run_last_binary();
+                else if (mn == 4 && it == 0) g_lang = AIX_LANG_C;
+                else if (mn == 4 && it == 1) g_lang = AIX_LANG_PASCAL;
+                else if (mn == 4 && it == 2) g_lang = AIX_LANG_FORTRAN;
+                else if (mn == 4 && it == 3) g_lang = AIX_LANG_MODULA2;
+                else if (mn == 5 && it == 0) spawn_bg_exec("/usr/bin/aminetsearch", NULL);
+                else if (mn == 5 && it == 1) spawn_bg_exec("/usr/bin/bp", NULL);
+                else if (mn == 6 && it == 0) strcpy(g_status, "AmI x64 Dev 1.0 - AmI x64 (Arrows move, Shift+Arrows select, F5 Build, Ctrl+X/C/V/A)");
+                render_ide(win);
+            } else if (ev.type == AMIGA_WB_EV_RAWKEY) {
+                int shift = (ev.qual & 0x0003U) ? 1 : 0;
+                if (ev.code == 0x50) strcpy(g_status, "AmI x64 Dev Help: Arrows move, Shift+Arrows select, F5 Build, Ctrl+X/C/V/A");
+                else if (ev.code == 0x54) (void)start_async_build(1, 0, -1);
+                else if (ev.code == 0x4F) aix_move_cur(g_buf_pos - 1, shift);
+                else if (ev.code == 0x4E) aix_move_cur(g_buf_pos + 1, shift);
+                else if (ev.code == 0x4C) aix_line_move(-1, shift);
+                else if (ev.code == 0x4D) aix_line_move(1, shift);
+                else if (ev.code == 0x70) { int ls = g_buf_pos; while (ls > 0 && g_buf[ls - 1] != '\n') ls--; aix_move_cur(ls, shift); }
+                else if (ev.code == 0x71) { int le = g_buf_pos; while (le < g_buf_len && g_buf[le] != '\n') le++; aix_move_cur(le, shift); }
+                else if (ev.code == 0x46) {
+                    if (g_buf_sel >= 0 && g_buf_sel != g_buf_pos) aix_del_sel();
+                    else if (g_buf_pos < g_buf_len) { memmove(g_buf + g_buf_pos, g_buf + g_buf_pos + 1, (size_t)(g_buf_len - g_buf_pos)); g_buf_len--; }
+                }
                 render_ide(win);
             } else if (ev.type == AMIGA_WB_EV_MOUSE_DOWN) {
                 if (g_bld.show_popup) {
@@ -778,11 +912,17 @@ int main(int argc, char **argv) {
                     continue;
                 }
                 if (ch == 0x1B) running = 0;
-                else if ((ch == 8 || ch == 127) && g_buf_len > 0) g_buf[--g_buf_len] = 0;
-                else if (ch == '\r' || ch == '\n') {
-                    if (g_buf_len < AIX_MAX_BUF - 2) { g_buf[g_buf_len++] = '\n'; g_buf[g_buf_len] = 0; }
+                else if (ch == 1) { g_buf_sel = 0; g_buf_pos = g_buf_len; }
+                else if (ch == 8 || ch == 127) {
+                    if (g_buf_sel >= 0 && g_buf_sel != g_buf_pos) aix_del_sel();
+                    else if (g_buf_pos > 0) { memmove(g_buf + g_buf_pos - 1, g_buf + g_buf_pos, (size_t)(g_buf_len - g_buf_pos + 1)); g_buf_pos--; g_buf_len--; }
+                } else if (ch == '\r' || ch == '\n') {
+                    aix_del_sel();
+                    if (g_buf_len < AIX_MAX_BUF - 2) { memmove(g_buf + g_buf_pos + 1, g_buf + g_buf_pos, (size_t)(g_buf_len - g_buf_pos + 1)); g_buf[g_buf_pos++] = '\n'; g_buf_len++; }
                 } else if (ch >= 32 && ch <= 126 && g_buf_len < AIX_MAX_BUF - 2) {
-                    g_buf[g_buf_len++] = (char)ch; g_buf[g_buf_len] = 0;
+                    aix_del_sel();
+                    memmove(g_buf + g_buf_pos + 1, g_buf + g_buf_pos, (size_t)(g_buf_len - g_buf_pos + 1));
+                    g_buf[g_buf_pos++] = (char)ch; g_buf_len++;
                 }
                 render_ide(win);
             }

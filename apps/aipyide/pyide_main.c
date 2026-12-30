@@ -127,6 +127,7 @@ typedef struct py_buf {
     char text[PYIDE_MAX_BUF];
     int  len;
     int  cursor;
+    int  sel_anchor; /* -1 = no selection */
     int  scroll_line;
     int  dirty;
     int  err_line;
@@ -431,6 +432,7 @@ static int open_file_into_tab(const char *path, int new_tab) {
     strncpy(b->name, sl ? sl + 1 : path, sizeof(b->name) - 1);
     b->dirty = 0;
     b->cursor = 0;
+    b->sel_anchor = -1;
     b->scroll_line = 0;
     char msg[200];
     snprintf(msg, sizeof(msg), "Opened %s (%d bytes)", b->name, b->len);
@@ -532,6 +534,7 @@ static void new_blank_tab(void) {
     snprintf(b->path, sizeof(b->path), "/tmp/%s", b->name);
     strcpy(b->text, "# New Python 3 script\n\ndef main():\n    print(\"Hello AmI x64!\")\n\nif __name__ == \"__main__\":\n    main()\n");
     b->len = (int)strlen(b->text);
+    b->sel_anchor = -1;
     b->dirty = 1;
     set_status("Created new Python buffer.");
 }
@@ -951,13 +954,25 @@ static void render_editor_view(int y0, int h) {
             snprintf(lnum, sizeof(lnum), "%3d", line_no + 1);
             draw_str(10, ry, lnum, (line_no == cur_line) ? t->fg_accent : t->fg_dim, 4);
 
+            int sel0 = -1, sel1 = -1;
+            if (b->sel_anchor >= 0 && b->sel_anchor != b->cursor) {
+                sel0 = b->sel_anchor < b->cursor ? b->sel_anchor : b->cursor;
+                sel1 = b->sel_anchor < b->cursor ? b->cursor : b->sel_anchor;
+            }
+            int line_off = (int)(p - b->text);
             int cx = PY_GUTTER_W + 8;
             int draw_n = (hlen < maxc) ? hlen : maxc;
             for (int i = 0; i < draw_n; i++) {
                 unsigned char ch = (unsigned char)p[i];
-                if (ch == '\t') { cx += PY_CW * 4; continue; }
+                int is_sel = (sel0 >= 0 && line_off + i >= sel0 && line_off + i < sel1);
+                if (ch == '\t') {
+                    if (is_sel) rfill(cx, ry, PY_CW * 4, PY_CH, 0xFF285898U);
+                    cx += PY_CW * 4;
+                    continue;
+                }
+                if (is_sel) rfill(cx, ry, PY_CW, PY_CH, 0xFF285898U);
                 if (ch >= 32 && ch <= 126) {
-                    draw_ch(cx, ry, ch, py_tok_color(t, kinds[i]));
+                    draw_ch(cx, ry, ch, is_sel ? 0xFFFFFFFFU : py_tok_color(t, kinds[i]));
                 }
                 cx += PY_CW;
             }
@@ -1176,9 +1191,14 @@ static void setup_chrome(int win) {
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Open File...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save (Ctrl+S)");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Save As...");
+    ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Print...");
     ms.items[k].menu_idx = 0; strcpy(ms.items[k++].label, "Quit");
 
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Undo (Ctrl+Z)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Cut (Ctrl+X)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Copy (Ctrl+C)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Paste (Ctrl+V)");
+    ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Select All (Ctrl+A)");
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Find / Goto...");
     ms.items[k].menu_idx = 1; strcpy(ms.items[k++].label, "Toggle Theme (F9)");
 
@@ -1406,7 +1426,14 @@ int main(int argc, char **argv) {
         } else if (ev.type == AMIGA_WB_EV_TOOLBAR) {
             switch (ev.code) {
                 case 1:  new_blank_tab(); g_view = VIEW_EDITOR; break;
-                case 2:  open_modal(MOD_OPEN, "Open Python File", g_tabs[g_cur_tab].path); break;
+                case 2:  {
+                    char chosen[PYIDE_MAX_PATH];
+                    if (amiga_wb_open_file_dialog("Open Python File", "/sys/Examples/Python", "*.py;*.txt", chosen, sizeof(chosen)) > 0) {
+                        (void)open_file_into_tab(chosen, 1);
+                        g_view = VIEW_EDITOR;
+                    }
+                    break;
+                }
                 case 3:  (void)save_current_tab(); break;
                 case 4:  (void)run_python_script(NULL); g_view = VIEW_EDITOR; break;
                 case 5:  (void)run_python_script("check"); g_view = VIEW_EDITOR; break;
@@ -1427,14 +1454,59 @@ int main(int argc, char **argv) {
             uint16_t it = (uint16_t)((ev.code >> 5) & 0x3F);
             if (mn == 0) {
                 if (it == 0) { new_blank_tab(); g_view = VIEW_EDITOR; }
-                else if (it == 1) open_modal(MOD_OPEN, "Open Python File", g_tabs[g_cur_tab].path);
+                else if (it == 1) {
+                    char chosen[PYIDE_MAX_PATH];
+                    if (amiga_wb_open_file_dialog("Open Python File", "/sys/Examples/Python", "*.py;*.txt", chosen, sizeof(chosen)) > 0) {
+                        (void)open_file_into_tab(chosen, 1);
+                        g_view = VIEW_EDITOR;
+                    }
+                }
                 else if (it == 2) (void)save_current_tab();
-                else if (it == 3) open_modal(MOD_SAVEAS, "Save Python File As", g_tabs[g_cur_tab].path);
-                else if (it == 4) running = 0;
+                else if (it == 3) {
+                    char chosen[PYIDE_MAX_PATH];
+                    if (amiga_wb_save_file_dialog("Save Python File As", "/sys/Examples/Python",
+                                           g_tabs[g_cur_tab].name[0] ? g_tabs[g_cur_tab].name : "untitled.py",
+                                           "*.py", chosen, sizeof(chosen)) > 0) {
+                        snprintf(g_tabs[g_cur_tab].path, sizeof(g_tabs[g_cur_tab].path), "%s", chosen);
+                        (void)save_current_tab();
+                    }
+                }
+                else if (it == 4) (void)amiga_wb_print_window(win, g_tabs[g_cur_tab].name, 0, 0);
+                else if (it == 5) running = 0;
             } else if (mn == 1) {
-                if (it == 0) buf_undo(&g_tabs[g_cur_tab]);
-                else if (it == 1) open_modal(MOD_FIND, "Find Text or Line Number", "");
-                else if (it == 2) g_theme_idx = (g_theme_idx + 1) % 2;
+                py_buf_t *b = &g_tabs[g_cur_tab];
+                if (it == 0) buf_undo(b);
+                else if (it == 1 || it == 2) {
+                    int s = (b->sel_anchor >= 0 && b->sel_anchor != b->cursor)
+                          ? (b->sel_anchor < b->cursor ? b->sel_anchor : b->cursor) : 0;
+                    int e = (b->sel_anchor >= 0 && b->sel_anchor != b->cursor)
+                          ? (b->sel_anchor < b->cursor ? b->cursor : b->sel_anchor) : b->len;
+                    if (e > s) {
+                        (void)amiga_clip_write_ex(0, b->text + s, (unsigned long)(e - s), 0U, "PyIDE");
+                        if (it == 1) {
+                            buf_save_undo(b);
+                            memmove(b->text + s, b->text + e, (size_t)(b->len - e + 1));
+                            b->len -= (e - s); b->cursor = s; b->sel_anchor = -1; b->dirty = 1;
+                        }
+                    }
+                } else if (it == 3) {
+                    char pbuf[2048];
+                    int got = amiga_clip_read(0, pbuf, sizeof(pbuf) - 1U);
+                    if (got > 0) {
+                        buf_save_undo(b);
+                        if (b->sel_anchor >= 0 && b->sel_anchor != b->cursor) {
+                            int s = b->sel_anchor < b->cursor ? b->sel_anchor : b->cursor;
+                            int e = b->sel_anchor < b->cursor ? b->cursor : b->sel_anchor;
+                            memmove(b->text + s, b->text + e, (size_t)(b->len - e + 1));
+                            b->len -= (e - s); b->cursor = s; b->sel_anchor = -1;
+                        }
+                        buf_insert_str(b, pbuf, got);
+                    }
+                } else if (it == 4) {
+                    b->sel_anchor = 0; b->cursor = b->len;
+                }
+                else if (it == 5) open_modal(MOD_FIND, "Find Text or Line Number", "");
+                else if (it == 6) g_theme_idx = (g_theme_idx + 1) % 2;
             } else if (mn == 2) {
                 if (it == 0) { (void)run_python_script(NULL); g_view = VIEW_EDITOR; }
                 else if (it == 1) { (void)run_python_script("check"); g_view = VIEW_EDITOR; }
@@ -1581,23 +1653,55 @@ int main(int argc, char **argv) {
             else if (ev.code == 0x58) { g_theme_idx = (g_theme_idx + 1) % 2; }
             else if (g_view == VIEW_EDITOR) {
                 py_buf_t *b = &g_tabs[g_cur_tab];
-                if (ev.code == 0x4F && b->cursor > 0) b->cursor--;
-                else if (ev.code == 0x4E && b->cursor < b->len) b->cursor++;
-                else if (ev.code == 0x4C) {
-                    int ln = 0, cl = 0;
-                    buf_cursor_line_col(b, &ln, &cl);
-                    if (ln > 0) {
-                        int off = buf_line_offset(b, ln - 1);
-                        int ll = 0; while (off + ll < b->len && b->text[off + ll] != '\n') ll++;
-                        b->cursor = off + (cl < ll ? cl : ll);
+                int shift = (ev.qual & 0x0003U) ? 1 : 0;
+                if (ev.code == 0x4F || ev.code == 0x4E || ev.code == 0x4C || ev.code == 0x4D ||
+                    ev.code == 0x70 || ev.code == 0x71) {
+                    if (shift) {
+                        if (b->sel_anchor < 0) b->sel_anchor = b->cursor;
+                    } else {
+                        b->sel_anchor = -1;
                     }
-                } else if (ev.code == 0x4D) {
-                    int ln = 0, cl = 0;
-                    buf_cursor_line_col(b, &ln, &cl);
-                    if (ln + 1 < count_lines(b->text)) {
-                        int off = buf_line_offset(b, ln + 1);
-                        int ll = 0; while (off + ll < b->len && b->text[off + ll] != '\n') ll++;
-                        b->cursor = off + (cl < ll ? cl : ll);
+                    if (ev.code == 0x4F && b->cursor > 0) b->cursor--;
+                    else if (ev.code == 0x4E && b->cursor < b->len) b->cursor++;
+                    else if (ev.code == 0x70) {
+                        int ln = 0, cl = 0;
+                        buf_cursor_line_col(b, &ln, &cl);
+                        b->cursor = buf_line_offset(b, ln);
+                    } else if (ev.code == 0x71) {
+                        int ln = 0, cl = 0;
+                        buf_cursor_line_col(b, &ln, &cl);
+                        int off = buf_line_offset(b, ln);
+                        while (off < b->len && b->text[off] != '\n') off++;
+                        b->cursor = off;
+                    } else if (ev.code == 0x4C) {
+                        int ln = 0, cl = 0;
+                        buf_cursor_line_col(b, &ln, &cl);
+                        if (ln > 0) {
+                            int off = buf_line_offset(b, ln - 1);
+                            int ll = 0; while (off + ll < b->len && b->text[off + ll] != '\n') ll++;
+                            b->cursor = off + (cl < ll ? cl : ll);
+                        } else b->cursor = 0;
+                    } else if (ev.code == 0x4D) {
+                        int ln = 0, cl = 0;
+                        buf_cursor_line_col(b, &ln, &cl);
+                        if (ln + 1 < count_lines(b->text)) {
+                            int off = buf_line_offset(b, ln + 1);
+                            int ll = 0; while (off + ll < b->len && b->text[off + ll] != '\n') ll++;
+                            b->cursor = off + (cl < ll ? cl : ll);
+                        } else b->cursor = b->len;
+                    }
+                    if (shift && b->sel_anchor == b->cursor) b->sel_anchor = -1;
+                } else if (ev.code == 0x46) { /* Delete forward */
+                    if (b->sel_anchor >= 0 && b->sel_anchor != b->cursor) {
+                        int s = b->sel_anchor < b->cursor ? b->sel_anchor : b->cursor;
+                        int e = b->sel_anchor < b->cursor ? b->cursor : b->sel_anchor;
+                        buf_save_undo(b);
+                        memmove(b->text + s, b->text + e, (size_t)(b->len - e + 1));
+                        b->len -= (e - s); b->cursor = s; b->sel_anchor = -1; b->dirty = 1;
+                    } else if (b->cursor < b->len) {
+                        buf_save_undo(b);
+                        memmove(b->text + b->cursor, b->text + b->cursor + 1, (size_t)(b->len - b->cursor));
+                        b->len--; b->dirty = 1;
                     }
                 }
             } else if (g_view == VIEW_HELP) {
@@ -1639,7 +1743,38 @@ int main(int argc, char **argv) {
             else if (ch == 19) { (void)save_current_tab(); } /* Ctrl+S */
             else if (ch == 26) { buf_undo(&g_tabs[g_cur_tab]); } /* Ctrl+Z */
             else if (ch == 6)  { open_modal(MOD_FIND, "Find Text or Line Number", ""); } /* Ctrl+F */
-            else if (g_view == VIEW_EDITOR) {
+            else if (ch == 1 && g_view == VIEW_EDITOR) { /* Ctrl+A */
+                py_buf_t *b = &g_tabs[g_cur_tab];
+                b->sel_anchor = 0; b->cursor = b->len;
+            } else if ((ch == 3 || ch == 24) && g_view == VIEW_EDITOR) { /* Ctrl+C / Ctrl+X */
+                py_buf_t *b = &g_tabs[g_cur_tab];
+                if (b->sel_anchor >= 0 && b->sel_anchor != b->cursor) {
+                    int s = b->sel_anchor < b->cursor ? b->sel_anchor : b->cursor;
+                    int e = b->sel_anchor < b->cursor ? b->cursor : b->sel_anchor;
+                    (void)amiga_clip_write_ex(0, b->text + s, (unsigned long)(e - s), 0, "AiPyIDE");
+                    if (ch == 24) {
+                        buf_save_undo(b);
+                        memmove(b->text + s, b->text + e, (size_t)(b->len - e + 1));
+                        b->len -= (e - s); b->cursor = s; b->sel_anchor = -1; b->dirty = 1;
+                    }
+                    set_status(ch == 24 ? "Cut selection to clipboard." : "Copied selection to clipboard.");
+                }
+            } else if (ch == 22 && g_view == VIEW_EDITOR) { /* Ctrl+V */
+                py_buf_t *b = &g_tabs[g_cur_tab];
+                char clip[4096];
+                int n = amiga_clip_read(0, clip, sizeof(clip) - 1);
+                if (n > 0) {
+                    buf_save_undo(b);
+                    if (b->sel_anchor >= 0 && b->sel_anchor != b->cursor) {
+                        int s = b->sel_anchor < b->cursor ? b->sel_anchor : b->cursor;
+                        int e = b->sel_anchor < b->cursor ? b->cursor : b->sel_anchor;
+                        memmove(b->text + s, b->text + e, (size_t)(b->len - e + 1));
+                        b->len -= (e - s); b->cursor = s; b->sel_anchor = -1;
+                    }
+                    buf_insert_str(b, clip, n);
+                    set_status("Pasted from clipboard.");
+                }
+            } else if (g_view == VIEW_EDITOR) {
                 py_buf_t *b = &g_tabs[g_cur_tab];
                 if (ch == 8 || ch == 127) { buf_save_undo(b); buf_backspace(b); }
                 else if (ch == '\t') { buf_save_undo(b); buf_insert_str(b, "    ", 4); }

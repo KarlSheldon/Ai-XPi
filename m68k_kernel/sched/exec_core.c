@@ -3532,7 +3532,7 @@ void kickstart_register_all_modules(void) {
     exec_register_library("keymap.library",            47, 1,  "keymap 47.1 (OS3.2)",    NULL, 120);
     exec_register_library("iffparse.library",          47, 1,  "iffparse 47.1 (OS3.2)",  NULL, 300);
     exec_register_library("diskfont.library",          47, 3,  "diskfont 47.3 (Bmp/CG/TTF/OTF)", NULL, 180);
-    exec_register_library("icon.library",              47, 4,  "icon 47.4 (OS3.2 Planar/Glow)", NULL, 240);
+    exec_register_library("icon.library",              47, 5,  "icon 47.5 (TrueColor/PNG/OS4/Glow/NewIcon/Planar)", NULL, 240);
     exec_register_library("version.library",           47, 3,  "version 47.3",           NULL, 60);
     exec_register_library("realtime.library",          47, 1,  "realtime 47.1 (OS3.2)",  NULL, 120);
     exec_register_library("translator.library",        47, 1,  "translator 47.1 (OS3.2)",NULL, 60);
@@ -3974,12 +3974,57 @@ int prn_reset(char *status_out, size_t status_sz) {
     return (st == 0) ? 0 : -1;
 }
 
+int prn_resolve_effective_target(k68_prn_prefs_t *pp, char *status_out, size_t status_sz) {
+    if (!pp) return 0;
+    if (!pp->output_path[0]) {
+        k68_strcpy(pp->output_path, "/tmp/PrintSpool/output.pdf");
+    }
+    prn_discovered_t udev;
+    k68_memset(&udev, 0, sizeof(udev));
+    int usb_ok = (prn_usb_query_device(&udev) == 0);
+    if (pp->transport == PRN_TRANS_USB && !usb_ok) {
+        pp->transport   = PRN_TRANS_FILE;
+        pp->driver_mode = PRN_DRV_PDF;
+        if (status_out && status_sz) {
+            k68_snprintf(status_out, status_sz,
+                         "No USB printer detected - defaulting to PDF Print (%s)", pp->output_path);
+        }
+        return 1;
+    }
+    if (pp->transport >= PRN_TRANS_WIFI_IPP && !pp->net_host[0]) {
+        pp->transport   = PRN_TRANS_FILE;
+        pp->driver_mode = PRN_DRV_PDF;
+        if (status_out && status_sz) {
+            k68_snprintf(status_out, status_sz,
+                         "No WiFi printer configured - defaulting to PDF Print (%s)", pp->output_path);
+        }
+        return 1;
+    }
+    if (!usb_ok && pp->transport == PRN_TRANS_FILE && !pp->net_host[0]) {
+        if (status_out && status_sz) {
+            k68_snprintf(status_out, status_sz,
+                         "No printer detected - PDF Print default (%s)", pp->output_path);
+        }
+        return 0;
+    }
+    if (usb_ok && pp->transport == PRN_TRANS_USB && status_out && status_sz) {
+        k68_snprintf(status_out, status_sz,
+                     "USB printer ready: %s (%s)",
+                     udev.model[0] ? udev.model : prn_vendor_name(udev.vendor),
+                     prn_vendor_driver_name(pp->driver_mode));
+    }
+    return 0;
+}
+
 int prn_write_job_ex(const char *src_path, const uint8_t *raw_data, uint32_t raw_len,
                      const char *out_override, const k68_prn_prefs_t *prefs_override,
                      char *out_path_used, size_t out_path_sz,
                      struct prn_pdf_result *res_out,
                      char *summary_out, size_t summary_sz) {
     k68_prn_prefs_t pp = prefs_override ? *prefs_override : g_prn_prefs;
+    char fb_note[160] = "";
+    int fell_back = prn_resolve_effective_target(&pp, fb_note, sizeof(fb_note));
+    (void)fell_back;
     uint32_t job_id = ++g_prn_job_seq;
     char tinfo[96] = "via=FILE";
 
@@ -4171,6 +4216,7 @@ int prn_graphic_dump_ex(const uint32_t *argb, uint32_t w, uint32_t h,
                         char *summary_out, size_t summary_sz) {
     if (!argb || w == 0 || h == 0) return -1;
     k68_prn_prefs_t pp = prefs_override ? *prefs_override : g_prn_prefs;
+    (void)prn_resolve_effective_target(&pp, NULL, 0);
     char dir[48], out_path[160], tinfo[96] = "via=FILE";
 
     if (pp.driver_mode == PRN_DRV_PDF) {
@@ -4319,6 +4365,7 @@ int prn_print_test_page(const char *out_override, const k68_prn_prefs_t *prefs_o
                         struct prn_pdf_result *res_out,
                         char *summary_out, size_t summary_sz) {
     k68_prn_prefs_t pp = prefs_override ? *prefs_override : g_prn_prefs;
+    (void)prn_resolve_effective_target(&pp, NULL, 0);
     char tinfo[96] = "via=FILE";
     if (prn_is_vendor_drv(pp.driver_mode)) {
         char dir[48], out_path[160];

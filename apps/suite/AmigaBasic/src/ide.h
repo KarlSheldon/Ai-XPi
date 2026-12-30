@@ -55,6 +55,10 @@ typedef struct IdeState {
     int err_line;       /* highlighted error line, -1 if none */
     char edit_buf[AB_MAX_LINE_LEN + 1];
     int edit_dirty;
+    int sel_active;
+    int sel_anchor_line;
+    int sel_anchor_col;
+    int sel_dragging;
     char clipboard[AB_MAX_LINE_LEN + 1];
     char last_find[128];
 
