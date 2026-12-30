@@ -27,14 +27,21 @@ void k68_main(void) {
                 exec_avail_mem(MEMF_TOTAL) / (1024U * 1024U));
 
     /* 4. Bring up PV_BLK disks, Unified VFS (PFS3/OFS/FFS/FAT/exFAT/ext2-4/NTFS/HFS+/APFS), POSIX, ARexx, Plugins */
+    {
+        extern int k68_hmem_fastram_attach(uint32_t mib);
+        extern uint32_t exec_fast_total(void);
+        if (exec_fast_total() == 0) (void)k68_hmem_fastram_attach(64U);
+    }
     k68_blk_init();
     vfs_init();
     {
         extern void k68_hmem_boot_apply(void);
         k68_hmem_boot_apply();
     }
-    kcon_printf("[VFS] Discovered %d disk(s), mounted %d volume(s) (PFS3 primary SYS:)\n",
-                k68_blk_count(), vfs_mount_count());
+    kcon_printf("[VFS] Discovered %d disk(s), mounted %d volume(s) (PFS3 primary SYS:, ExecFree=%uK FastTotal=%uK)\n",
+                k68_blk_count(), vfs_mount_count(),
+                exec_avail_mem(MEMF_CHIP) / 1024U,
+                (exec_avail_mem(MEMF_TOTAL) - exec_avail_mem(MEMF_TOTAL | MEMF_CHIP)) / 1024U);
     for (int i = 0; i < vfs_mount_count(); i++) {
         k68_mount_t *mt = vfs_get_mount(i);
         kcon_printf("  %s: -> %s  [%s] '%s' on %s\n",

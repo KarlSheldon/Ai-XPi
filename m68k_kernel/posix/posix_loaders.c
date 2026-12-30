@@ -4650,8 +4650,9 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
         if (base < K68_POSIX_VA_BASE || base + plen > K68_POSIX_VA_END) return -ENOMEM;
         smap_sync_vma(p, base, base + plen);
         for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
-            mmu68_unmap_user_page(p->urp, va);
+            mmu68_unmap_user_page_noflush(p->urp, va);
         }
+        mmu68_flush_all();
         vma_remove_range(p, base, base + plen);
     } else {
         if (addr >= K68_POSIX_VA_BASE && addr + plen < K68_STACK_GROW_LIMIT) {
@@ -4726,14 +4727,16 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
             for (uint32_t i = 0; i < np; i++) {
                 uint32_t pa = of->shm_frames[start_pg + i];
                 mmu68_ref_frame(pa);
-                if (mmu68_map_user_page_shared(p->urp, base + i * PAGE_SZ, pa, writable) != 0) {
+                if (mmu68_map_user_page_shared_noflush(p->urp, base + i * PAGE_SZ, pa, writable) != 0) {
                     mmu68_free_frame(pa);
                     for (uint32_t j = 0; j < i; j++) {
-                        mmu68_unmap_user_page(p->urp, base + j * PAGE_SZ);
+                        mmu68_unmap_user_page_noflush(p->urp, base + j * PAGE_SZ);
                     }
+                    mmu68_flush_all();
                     return -ENOMEM;
                 }
             }
+            mmu68_flush_all();
             mapped_memfd_shm = true;
             eager = false;
         }
@@ -4742,10 +4745,11 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
         if (is_shared && plen > 8U * 1024U * 1024U) return -ENOMEM;
         for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
             uint32_t pa = mmu68_alloc_frame();
-            if (!pa) return -ENOMEM;
-            if (is_shared) mmu68_map_user_page_shared(p->urp, va, pa, true);
-            else mmu68_map_user_page(p->urp, va, pa, true);
+            if (!pa) { mmu68_flush_all(); return -ENOMEM; }
+            if (is_shared) mmu68_map_user_page_shared_noflush(p->urp, va, pa, true);
+            else mmu68_map_user_page_noflush(p->urp, va, pa, true);
         }
+        mmu68_flush_all();
     }
 
     if (!mapped_memfd_shm && !is_anon && fd >= 0 && !prot_none) {
@@ -7623,7 +7627,8 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             uint32_t s = PAGE_ALIGN_DOWN(d1), e = PAGE_ALIGN_UP(d1 + d2);
             if (s >= K68_POSIX_VA_BASE && e <= K68_POSIX_VA_END) {
                 smap_sync_vma(p, s, e);
-                for (uint32_t va = s; va < e; va += PAGE_SZ) mmu68_unmap_user_page(p->urp, va);
+                for (uint32_t va = s; va < e; va += PAGE_SZ) mmu68_unmap_user_page_noflush(p->urp, va);
+                mmu68_flush_all();
                 vma_remove_range(p, s, e);
             }
             res = 0; break;

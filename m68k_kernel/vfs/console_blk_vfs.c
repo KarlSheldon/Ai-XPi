@@ -259,19 +259,33 @@ static inline uint32_t pv_buf_to_pa(const void *ptr) {
     return k68_pv_buf_to_pa(ptr);
 }
 
+static uint8_t g_pv_blk_bounce[32768];
+
+static inline int pv_is_hmem_va(const void *ptr) {
+    uint32_t va = (uint32_t)(uintptr_t)ptr;
+    return (va >= 0x80000000U && va < 0xCF000000U);
+}
+
 static int pv_bdev_read(fs_bdev_t *bd, uint64_t lba, uint32_t count, void *buf) {
     k68_disk_t *dk = (k68_disk_t *)bd->ctx;
     uint32_t done = 0;
     uint8_t *dst = (uint8_t *)buf;
+    uint32_t ssz = bd->sector_size ? bd->sector_size : 512U;
+    uint32_t max_ch = (uint32_t)(sizeof(g_pv_blk_bounce) / ssz);
+    if (max_ch > 64U) max_ch = 64U;
+    if (max_ch == 0U) max_ch = 1U;
+    int bounce = pv_is_hmem_va(buf);
     while (done < count) {
-        uint32_t ch = count - done; if (ch > 64) ch = 64;
+        uint32_t ch = count - done;
+        if (ch > max_ch) ch = max_ch;
         pv_w32(KPV_BLK_BASE + 0x04, (uint32_t)dk->pv_index);
         pv_w32(KPV_BLK_BASE + 0x14, (uint32_t)(lba + done));
         pv_w32(KPV_BLK_BASE + 0x18, (uint32_t)((lba + done) >> 32));
         pv_w32(KPV_BLK_BASE + 0x1C, ch);
-        pv_w32(KPV_BLK_BASE + 0x20, pv_buf_to_pa(dst + done * bd->sector_size));
+        pv_w32(KPV_BLK_BASE + 0x20, bounce ? pv_buf_to_pa(g_pv_blk_bounce) : pv_buf_to_pa(dst + done * ssz));
         pv_w32(KPV_BLK_BASE + 0x24, 1); /* READ */
         if (pv_r32(KPV_BLK_BASE + 0x28) != 0) return -1;
+        if (bounce) k68_memcpy(dst + done * ssz, g_pv_blk_bounce, (size_t)ch * ssz);
         done += ch;
     }
     return 0;
@@ -281,13 +295,20 @@ static int pv_bdev_write(fs_bdev_t *bd, uint64_t lba, uint32_t count, const void
     k68_disk_t *dk = (k68_disk_t *)bd->ctx;
     uint32_t done = 0;
     const uint8_t *src = (const uint8_t *)buf;
+    uint32_t ssz = bd->sector_size ? bd->sector_size : 512U;
+    uint32_t max_ch = (uint32_t)(sizeof(g_pv_blk_bounce) / ssz);
+    if (max_ch > 64U) max_ch = 64U;
+    if (max_ch == 0U) max_ch = 1U;
+    int bounce = pv_is_hmem_va(buf);
     while (done < count) {
-        uint32_t ch = count - done; if (ch > 64) ch = 64;
+        uint32_t ch = count - done;
+        if (ch > max_ch) ch = max_ch;
+        if (bounce) k68_memcpy(g_pv_blk_bounce, src + done * ssz, (size_t)ch * ssz);
         pv_w32(KPV_BLK_BASE + 0x04, (uint32_t)dk->pv_index);
         pv_w32(KPV_BLK_BASE + 0x14, (uint32_t)(lba + done));
         pv_w32(KPV_BLK_BASE + 0x18, (uint32_t)((lba + done) >> 32));
         pv_w32(KPV_BLK_BASE + 0x1C, ch);
-        pv_w32(KPV_BLK_BASE + 0x20, pv_buf_to_pa(src + done * bd->sector_size));
+        pv_w32(KPV_BLK_BASE + 0x20, bounce ? pv_buf_to_pa(g_pv_blk_bounce) : pv_buf_to_pa(src + done * ssz));
         pv_w32(KPV_BLK_BASE + 0x24, 2); /* WRITE */
         if (pv_r32(KPV_BLK_BASE + 0x28) != 0) return -1;
         done += ch;

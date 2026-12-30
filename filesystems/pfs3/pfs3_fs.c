@@ -56,6 +56,8 @@ typedef struct {
     char     label[32];
     /* Cached inode table + bitmap (allocated by caller pool/heap) */
     uint8_t  *inode_buf;
+    uint32_t  inode_buf_sz;
+    int       inode_in_exec;
     uint8_t  *bmp_buf;
     uint8_t  *io_buf;      /* 4 KiB heap bounce buffer (keeps m68k stack small) */
     uint16_t *hash_head;   /* [PFS3_HASH_BUCKETS], 0 = empty */
@@ -74,15 +76,21 @@ typedef struct {
 #ifdef PFS3_FREESTANDING
 extern void    *k68_malloc(size_t n);
 extern void     k68_free(void *p);
+extern void    *exec_alloc_mem(uint32_t size, uint32_t flags);
+extern void     exec_free_mem(void *ptr, uint32_t size);
 extern uint32_t k68_rtc_now_sec(void);
-#define FS_ALLOC(n) k68_malloc(n)
-#define FS_FREE(p)  k68_free(p)
+#define FS_ALLOC(n)          k68_malloc(n)
+#define FS_FREE(p)           k68_free(p)
+#define FS_BIG_ALLOC(n)      exec_alloc_mem((uint32_t)(n), 0x00000004U) /* MEMF_FAST */
+#define FS_BIG_FREE(p, sz)   exec_free_mem((p), (uint32_t)(sz))
 static uint64_t pfs3_now_sec(void) { return (uint64_t)k68_rtc_now_sec(); }
 #else
 #include <stdlib.h>
 #include <time.h>
-#define FS_ALLOC(n) calloc(1, (n))
-#define FS_FREE(p)  free(p)
+#define FS_ALLOC(n)          calloc(1, (n))
+#define FS_FREE(p)           free(p)
+#define FS_BIG_ALLOC(n)      calloc(1, (n))
+#define FS_BIG_FREE(p, sz)   ((void)(sz), free(p))
 static uint64_t pfs3_now_sec(void) { return (uint64_t)time(NULL); }
 #endif
 
@@ -251,6 +259,7 @@ static int pfs3_format(fs_bdev_t *bd, const char *label, int fs_type) {
     if (bd->total_sectors < 128) return -1;
     uint32_t ino_count = PFS3_MAX_INODES;
     if (bd->total_sectors < 4096) ino_count = 512;
+    else if (fs_type != -FS_TYPE_PFS3 && bd->total_sectors >= 1048576ULL) ino_count = 32768; /* >= 512 MiB: 32K inodes (8 MiB table) */
     else if (fs_type != -FS_TYPE_PFS3 && bd->total_sectors >= 262144ULL) ino_count = 16384; /* >= 128 MiB: 16K inodes (4 MiB table) */
     uint32_t ino_lba  = 4;
     uint32_t ino_secs = (ino_count + PFS3_INODES_PER_SEC - 1) / PFS3_INODES_PER_SEC;
@@ -420,7 +429,10 @@ static int pfs3_mount(fs_bdev_t *bd, fs_mount_t **out) {
     p_copy(p->label, rb + 48, 31); p->label[31] = '\0';
 
     uint32_t ino_secs = (p->inode_count + PFS3_INODES_PER_SEC - 1) / PFS3_INODES_PER_SEC;
-    p->inode_buf = (uint8_t *)FS_ALLOC((size_t)ino_secs * 512);
+    p->inode_buf_sz = ino_secs * 512U;
+    p->inode_buf = (uint8_t *)FS_BIG_ALLOC(p->inode_buf_sz);
+    p->inode_in_exec = (p->inode_buf != NULL) ? 1 : 0;
+    if (!p->inode_buf) p->inode_buf = (uint8_t *)FS_ALLOC(p->inode_buf_sz);
     p->bmp_buf   = (uint8_t *)FS_ALLOC((size_t)p->bitmap_secs * 512);
     p->io_buf    = (uint8_t *)FS_ALLOC(PFS3_CLUSTER_BYTES);
     if (!p->inode_buf || !p->bmp_buf || !p->io_buf) return -1;
@@ -457,7 +469,10 @@ static void pfs3_unmount(fs_mount_t *m) {
     pfs3_priv_t *p = (pfs3_priv_t *)m->priv;
     if (p) {
         if (p->meta_dirty || p->bmp_dirty) pfs3_flush_meta_now(m);
-        if (p->inode_buf) FS_FREE(p->inode_buf);
+        if (p->inode_buf) {
+            if (p->inode_in_exec) FS_BIG_FREE(p->inode_buf, p->inode_buf_sz);
+            else FS_FREE(p->inode_buf);
+        }
         if (p->bmp_buf) FS_FREE(p->bmp_buf);
         if (p->io_buf) FS_FREE(p->io_buf);
         if (p->hash_head) FS_FREE(p->hash_head);

@@ -32,6 +32,7 @@ void     m68060_jit_set_threshold(m68060_cpu_t *cpu, uint32_t thresh);
 void     m68060_jit_get_stats(const m68060_cpu_t *cpu, m68k_jit_stats_t *out);
 bool     m68060_jit_page_has_code(const m68060_cpu_t *cpu, uint32_t pa_page);
 void     m68060_jit_on_write(m68060_cpu_t *cpu, uint32_t pa, uint32_t size);
+void     m68060_jit_invalidate_page(m68060_cpu_t *cpu, uint32_t pa);
 void     m68060_jit_on_pflush(m68060_cpu_t *cpu);
 void     m68060_jit_note_interp(m68060_cpu_t *cpu);
 uint64_t m68060_jit_exec_block(m68060_cpu_t *cpu, uint64_t max_insns);

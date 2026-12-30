@@ -93,6 +93,7 @@
 #define KPV_CPUCTL_INSNS_LO  0x4CU
 #define KPV_CPUCTL_INSNS_HI  0x50U
 #define KPV_CPUCTL_FLUSH     0x54U
+#define KPV_CPUCTL_INV_PAGE  0x58U
 
 #define KCPUCTL_MAGIC_VAL    0x43505536U
 
@@ -323,7 +324,10 @@ void     mmu68_ref_frame(uint32_t pa);
 uint32_t mmu68_create_user_space(void);
 void     mmu68_free_user_space(uint32_t urp);
 int      mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable);
+int      mmu68_map_user_page_noflush(uint32_t urp, uint32_t va, uint32_t pa, bool writable);
 int      mmu68_map_user_page_shared(uint32_t urp, uint32_t va, uint32_t pa, bool writable);
+int      mmu68_map_user_page_shared_noflush(uint32_t urp, uint32_t va, uint32_t pa, bool writable);
+void     mmu68_unmap_user_page_noflush(uint32_t urp, uint32_t va);
 uint32_t mmu68_translate_pa(uint32_t urp, uint32_t va);
 void     mmu68_unmap_user_page(uint32_t urp, uint32_t va);
 int      mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable);

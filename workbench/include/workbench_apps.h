@@ -143,6 +143,7 @@ void wb_app_rexxmast(void);
 void wb_app_aminetsearch(const char *arg);
 void wb_app_aixdev(const char *arg);
 void wb_app_aixasm(const char *arg);
+void wb_app_aipyide(const char *arg);
 void wb_app_amigaweb(const char *url);
 void wb_app_bp7ide(const char *file);
 void wb_app_amigawebirc(const char *arg);

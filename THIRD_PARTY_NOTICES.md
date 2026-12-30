@@ -63,6 +63,9 @@ Fetched and built by `posix_gnu/recipes/build_gnu_*.sh` and `build_ncurses_git.s
 | **zlib / bzip2 / xz** | `1.3.1` / `1.0.8` / `5.6.2` | zlib / BSD-style / 0BSD & GPL-2.0+ |
 | **flex / pkgconf** | `2.6.4` / `2.2.0` | BSD-style / ISC |
 | **Mesa 3D** | `24.3` bridge | MIT / BSD / Apache-2.0 (see [mesa3d.org](https://mesa3d.org/)) |
+| **CPython** (`python3`, `libpython3.12`) | `3.12.16` | PSF License Agreement v2 (`posix_gnu/recipes/build_python3.sh`) |
+| **libffi / Expat / SQLite / GNU Readline** | `3.4.6` / `2.6.4` / `3.47.2` / `8.2` | MIT / MIT / Public Domain / GPL-3.0-or-later |
+| **Pure-Python Wheelhouse** (`/usr/share/python-wheels`) | `pip`, `setuptools`, `wheel`, `requests`, `httpx`, `flask`, `jinja2`, `werkzeug`, `rich`, `pygments`, `click`, `beautifulsoup4`, `pyyaml`, `toml`, `pytest`, `sympy`, `mpmath`, `networkx`, `tabulate`, `tqdm`, `markdown`, `sqlparse`, `defusedxml`, `python-dateutil`, `attrs`, `pyparsing` (+ deps) | Respective upstream permissive licenses (MIT / BSD-3-Clause / Apache-2.0 / PSF / MPL-2.0) |
 
 ---
 

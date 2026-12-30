@@ -42,12 +42,12 @@ _Static_assert(offsetof(fp80_t, exp_sign) == 8, "fp80_t.exp_sign must be at offs
 #define JIT_MAX_EDGES     (JIT_CACHE_SLOTS * JIT_MAX_CHAINS) /* 65536 */
 #define JIT_NONE          0xFFFFU
 #define JIT_NO_EDGE       0xFFFFFFFFU
-#define JIT_MAX_PAGES     65536U  /* 256 MiB physical range @ 4 KiB */
+#define JIT_MAX_PAGES     131072U /* 512 MiB physical range @ 4 KiB */
 #define JIT_MAX_INSNS     64U
 #define JIT_MAX_BAILS     256U
-#define JIT_CODE_CAP_BIG  (16U * 1024U * 1024U)
-#define JIT_CODE_CAP_MED  (4U * 1024U * 1024U)
-#define JIT_CODE_CAP_SML  (1U * 1024U * 1024U)
+#define JIT_CODE_CAP_BIG  (64U * 1024U * 1024U)
+#define JIT_CODE_CAP_MED  (16U * 1024U * 1024U)
+#define JIT_CODE_CAP_SML  (4U * 1024U * 1024U)
 #define JIT_CODE_HEADROOM 16384U
 #define JIT_LOOP_BUDGET   16384ULL
 
@@ -2783,6 +2783,20 @@ void m68060_jit_on_write(m68060_cpu_t *cpu, uint32_t pa, uint32_t size) {
     if (invalidated) jit->stats.flushes++;
 }
 
+void m68060_jit_invalidate_page(m68060_cpu_t *cpu, uint32_t pa) {
+    if (!cpu || !cpu->jit) return;
+    struct m68k_jit *jit = cpu->jit;
+    uint32_t pg = pa >> 12;
+    if (pg >= JIT_MAX_PAGES) return;
+    if (!(jit->code_page_bitmap[pg >> 3] & (uint8_t)(1U << (pg & 7U)))) return;
+    uint16_t idx = jit->page_head[pg];
+    while (idx != JIT_NONE) {
+        uint16_t next = jit->slot_next[idx];
+        jit_slot_unlink(cpu, idx);
+        idx = next;
+    }
+}
+
 void m68060_jit_on_pflush(m68060_cpu_t *cpu) {
     if (!cpu || !cpu->jit) return;
     struct m68k_jit *jit = cpu->jit;
@@ -2923,6 +2937,7 @@ void     m68060_jit_get_stats(const m68060_cpu_t *cpu, m68k_jit_stats_t *out) {
 }
 bool     m68060_jit_page_has_code(const m68060_cpu_t *cpu, uint32_t pa_page) { (void)cpu; (void)pa_page; return false; }
 void     m68060_jit_on_write(m68060_cpu_t *cpu, uint32_t pa, uint32_t size) { (void)cpu; (void)pa; (void)size; }
+void     m68060_jit_invalidate_page(m68060_cpu_t *cpu, uint32_t pa) { (void)cpu; (void)pa; }
 void     m68060_jit_on_pflush(m68060_cpu_t *cpu) { (void)cpu; }
 void     m68060_jit_note_interp(m68060_cpu_t *cpu) { (void)cpu; }
 uint64_t m68060_jit_exec_block(m68060_cpu_t *cpu, uint64_t max_insns) { (void)cpu; (void)max_insns; return 0; }

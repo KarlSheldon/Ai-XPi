@@ -446,6 +446,7 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_CPUCTL_INSNS_LO    0x4CU /* RO: executed instructions (low 32) */
 #define PV_CPUCTL_INSNS_HI    0x50U /* RO: executed instructions (high 32) */
 #define PV_CPUCTL_FLUSH       0x54U /* WO: bit0=ATC flush, bit1=JIT flush */
+#define PV_CPUCTL_INV_PAGE    0x58U /* WO: invalidate JIT slots for physical page addr */
 
 #define PV_CPUCTL_MAGIC_VAL   0x43505536U
 

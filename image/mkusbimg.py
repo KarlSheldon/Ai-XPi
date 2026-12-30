@@ -487,7 +487,7 @@ def main():
             print(f"[mkusbimg] Staged /usr/bin/amigaweb ({os.path.getsize(aw_dst) // 1024} KiB)")
         for aw_app in ("amigawebirc", "amitelnet", "amigaftp60", "amijs", "amiwork",
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
-                       "aminetsearch", "aixdev", "amigaconv", "aixasm",
+                       "aminetsearch", "aixdev", "amigaconv", "aixasm", "aipyide",
                        "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
                        "amigithub", "mesa3ddemo", "aixpacker", "aixopus", "iffcheck", "aerion", "clipman", "clipprefs"):
             sp = os.path.join(build_dir, aw_app)
@@ -511,6 +511,42 @@ def main():
                 if os.path.lexists(sp):
                     os.unlink(sp)
                 os.symlink("aixasm", sp)
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "aipyide")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("PyIDE", "pyide", "pythonide", "aipyide3"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("aipyide", sp)
+            _py_ex_src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                      "apps", "aipyide", "examples")
+            if os.path.isdir(_py_ex_src):
+                _py_ex_dst = os.path.join(sys_dir, "Examples", "Python")
+                os.makedirs(_py_ex_dst, exist_ok=True)
+                copy_tree_symlinks(_py_ex_src, _py_ex_dst)
+                print("[mkusbimg] Staged SYS:Examples/Python/")
+            _rexx_dir_py = os.path.join(sys_dir, "REXX")
+            os.makedirs(_rexx_dir_py, exist_ok=True)
+            with open(os.path.join(_rexx_dir_py, "pyide_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
+                rf.write(
+                    "/* AmI x64 PyIDE ARexx Automation Demo */\n"
+                    "OPTIONS RESULTS\n"
+                    "IF SHOW('P', 'PYIDE.1') THEN DO\n"
+                    "  ADDRESS 'PYIDE.1'\n"
+                    "  STATUS; SAY 'STATUS:' RESULT\n"
+                    "  CHECK; SAY 'CHECK:' RESULT\n"
+                    "  RUN; SAY 'RUN:' RESULT\n"
+                    "  HELP arexx; SAY 'HELP:' RESULT\n"
+                    "  PIP LIST; SAY 'PIP:' RESULT\n"
+                    "  GIT STATUS; SAY 'GIT:' RESULT\n"
+                    "END\n"
+                    "ELSE DO\n"
+                    "  ADDRESS COMMAND\n"
+                    "  '/usr/bin/aipyide --rexx-cmd \"STATUS\"'\n"
+                    "  '/usr/bin/aipyide --rexx-cmd \"CHECK\"'\n"
+                    "  '/usr/bin/aipyide --rexx-cmd \"HELP arexx\"'\n"
+                    "END\n"
+                )
         if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "memacs")):
             ub = os.path.join(sys_dir, "usr", "bin")
             for sym_nm in ("MEmacs", "emacs", "uemacs"):
@@ -835,9 +871,15 @@ def main():
             out.write(src.read())
 
         # Format & populate PFS3 partition 2 directly inside the GPT disk image!
-        subprocess.check_call([
+        mk_res = subprocess.run([
             fs_tool, "mkpfs3", out_img, str(sys_lba), str(sys_secs), "AmigaSys", sys_dir
-        ])
+        ], capture_output=True, text=True)
+        if mk_res.stdout:
+            print(mk_res.stdout, end="")
+        if mk_res.stderr:
+            print(mk_res.stderr, end="")
+        if mk_res.returncode != 0 or "error: create failed" in (mk_res.stdout + mk_res.stderr):
+            raise RuntimeError("mkpfs3 failed or ran out of inodes!")
     print(f"Built bootable GPT UEFI USB image: {out_img} ({os.path.getsize(out_img) // (1024*1024)} MiB)")
 
 if __name__ == "__main__":

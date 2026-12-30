@@ -330,7 +330,7 @@ APTR exec_alloc_mem(ULONG size, ULONG flags) {
     size = (size + 7U) & ~7U;
     APTR p = NULL;
     bool fast_ok = fast_allowed(flags);
-    if (fast_ok && (size >= EXEC_FAST_MIN || (flags & MEMF_FAST))) {
+    if (fast_ok && (flags & MEMF_FAST)) {
         p = pool_alloc(g_fh, EXEC_FAST_MAGIC, size, &g_fast_free);
     }
     if (!p) p = pool_alloc(g_eh, 0x45584543U, size, &g_exec_free);
@@ -456,6 +456,7 @@ void mmu68_free_frame(uint32_t pa) {
         if (g_frame_ref[i] == 0) {
             g_free_frames++;
             if (i < g_alloc_hint) g_alloc_hint = i;
+            pv_w32(KPV_CPUCTL_BASE + KPV_CPUCTL_INV_PAGE, pa);
         }
     }
 }
@@ -578,24 +579,32 @@ void mmu68_free_user_space(uint32_t urp) {
     k68_pflusha_asm();
 }
 
-int mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
+int mmu68_map_user_page_noflush(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
     uint32_t *pte_p = lookup_pte(urp, va);
     if (pte_p && (*pte_p & 3U) != 0 && va >= K68_POSIX_VA_BASE && va < K68_POSIX_VA_END) {
         uint32_t old_pa = *pte_p & 0xFFFFF000U;
         if (old_pa != (pa & 0xFFFFF000U)) mmu68_free_frame(old_pa);
     }
-    int rc = map_4k(urp, va, pa, writable ? 0 : PTE_WP);
+    return map_4k(urp, va, pa, writable ? 0 : PTE_WP);
+}
+
+int mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
+    int rc = mmu68_map_user_page_noflush(urp, va, pa, writable);
     if (urp == g_urp) k68_pflusha_asm();
     return rc;
 }
 
-int mmu68_map_user_page_shared(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
+int mmu68_map_user_page_shared_noflush(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
     uint32_t *pte_p = lookup_pte(urp, va);
     if (pte_p && (*pte_p & 3U) != 0 && va >= K68_POSIX_VA_BASE && va < K68_POSIX_VA_END) {
         uint32_t old_pa = *pte_p & 0xFFFFF000U;
         if (old_pa != (pa & 0xFFFFF000U)) mmu68_free_frame(old_pa);
     }
-    int rc = map_4k(urp, va, pa, (writable ? 0 : PTE_WP) | PTE_SHARED);
+    return map_4k(urp, va, pa, (writable ? 0 : PTE_WP) | PTE_SHARED);
+}
+
+int mmu68_map_user_page_shared(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
+    int rc = mmu68_map_user_page_shared_noflush(urp, va, pa, writable);
     if (urp == g_urp) k68_pflusha_asm();
     return rc;
 }
@@ -606,13 +615,17 @@ uint32_t mmu68_translate_pa(uint32_t urp, uint32_t va) {
     return (*pte_p & 0xFFFFF000U) | (va & 0xFFFU);
 }
 
-void mmu68_unmap_user_page(uint32_t urp, uint32_t va) {
+void mmu68_unmap_user_page_noflush(uint32_t urp, uint32_t va) {
     uint32_t *pte_p = lookup_pte(urp, va);
     if (!pte_p || (*pte_p & 3U) == 0) return;
     if (va >= K68_POSIX_VA_BASE && va < K68_POSIX_VA_END) {
         mmu68_free_frame(*pte_p & 0xFFFFF000U);
     }
     *pte_p = 0;
+}
+
+void mmu68_unmap_user_page(uint32_t urp, uint32_t va) {
+    mmu68_unmap_user_page_noflush(urp, va);
     if (urp == g_urp) k68_pflusha_asm();
 }
 

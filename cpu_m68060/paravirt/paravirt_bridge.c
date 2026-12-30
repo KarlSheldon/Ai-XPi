@@ -1199,6 +1199,9 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 if (val & 1U) m68060_atc_flush_all(&g_cpu);
                 if (val & 2U) m68060_jit_flush(&g_cpu);
                 break;
+            case PV_CPUCTL_INV_PAGE:
+                m68060_jit_invalidate_page(&g_cpu, val);
+                break;
             default: break;
         }
     } else if (page == PV_USBSER_BASE) {
