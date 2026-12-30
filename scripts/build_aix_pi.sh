@@ -209,8 +209,9 @@ echo "  Writing FAT32 boot partition (p1 @ LBA $PART1_LBA)..."
 dd if="$FAT_IMG" of="$IMG" bs=512 seek="$PART1_LBA" conv=notrunc status=none
 rm -f "$FAT_IMG"
 
-echo "  Copying full 592 MiB PFS3 AmigaSys partition (p2 @ LBA $PART2_LBA)..."
-dd if="$SRC_USB_IMG" of="$IMG" bs=1M skip=65 seek=65 count=592 conv=notrunc status=none
+PART2_MB=$(( PART2_SECS / 2048 ))
+echo "  Copying full ${PART2_MB} MiB PFS3 AmigaSys partition (p2 @ LBA $PART2_LBA)..."
+dd if="$SRC_USB_IMG" of="$IMG" bs=1M skip=65 seek=65 count="$PART2_MB" conv=notrunc status=none
 
 echo "[5/5] Generating SHA-256 checksums..."
 (cd "$OUT_DIR" && \
