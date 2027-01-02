@@ -41,3 +41,7 @@ All incorporated upstream software, libraries, fonts, and technical standards â€
 ## AiProText
 
 Included in `SYS:Apps`: a ProText-style editor (split screen, tab ruler, ribbon + toolbar, inline spell check, syntax highlighting, ARexx, .txt/.asc/.rtf/.doc, print layout). See `apps/suite/AiProText/docs/AiProText.md`. Inspired by Arnor ProText; no code copied.
+
+## Host-Staged Aminet Applications (`SYS:AminetApps/`)
+
+12 full m68k apps staged into individual hard-drive folders (22.09 MiB extracted, **0 B in ROM**, *not* committed to Git â€” fetch via `scripts/fetch_aminet_apps.py` or set `AMINET_APPS_DIR`): `AddBase`, `AmigaBase 2.6`, `AnalytiCalc 25.03B`, `FileX 2.7a`, `JanoEditor 1.01d`, `MCAmiga 1.1`, `Scout 3.6`, `AmigaMARK 1.1`, `MysticView 1.07`, `AmiDraw 0.04 beta`, `HippoPlayer 2.45`, and `AmiFire 0.9.704`.
